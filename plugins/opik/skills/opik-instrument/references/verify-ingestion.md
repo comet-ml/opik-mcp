@@ -1,6 +1,6 @@
 ---
-last_updated: "2026-09-10"
-source_commit: "2.0.0"
+last_updated: "2026-11-30"
+source_commit: "2.3.9"
 ---
 
 # Verifying ingestion
@@ -21,6 +21,7 @@ spans = client.search_spans(
     project_name=project, trace_id=tid
 )  # SEPARATE call; without project_name it searches the default project and returns nothing
 # Reconstruct the tree via each span's parent_span_id (the root span has none); check the expected types (general -> tool/llm).
+assert (detail.llm_span_count or 0) > 0  # 0 means no LLM calls in the trace
 ```
 
 ## Common ingestion traps
