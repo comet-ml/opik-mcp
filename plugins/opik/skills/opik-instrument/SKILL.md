@@ -20,7 +20,7 @@ The entry point is just `/opik-instrument` (optionally `/opik-instrument <path>`
 
 - target path (default: project root) · project name (default: inferred from the repo) · run command (default: an inferred safe path) · `migrate_prompts` (default: **false**).
 
-**Opik settings in the prompt.** The Opik onboarding page gives `OPIK_API_KEY`, `OPIK_WORKSPACE`, `OPIK_PROJECT_NAME` and, for self-hosted only, `OPIK_URL_OVERRIDE`. When they are present they win over inference and over any existing config, and `OPIK_PROJECT_NAME` is the project. That page watches the project and its first traces, and turns each step green as you go: project exists → trace arrived → LLM calls captured → trace has a comment. No `OPIK_URL_OVERRIDE` means Opik Cloud: both SDKs default to `https://www.comet.com/opik/api`.
+**Opik settings in the prompt.** The Opik onboarding page gives `OPIK_API_KEY`, `OPIK_WORKSPACE`, `OPIK_PROJECT_NAME` and, for self-hosted only, `OPIK_URL_OVERRIDE`. When they are present they win over inference and over any existing config, and `OPIK_PROJECT_NAME` is the project. That page watches the project and its first traces, and turns each step green as you go: project exists → trace arrived → trace has a comment. No `OPIK_URL_OVERRIDE` means Opik Cloud: both SDKs default to `https://www.comet.com/opik/api`.
 
 Never turn inference into a questionnaire. Ask only when you hit a genuine, non-inferable blocker (see **Blockers**).
 
@@ -64,7 +64,7 @@ Add **only** the required Opik package(s) via the repo's detected package manage
 
 ### 4. Add the minimum tracing
 Decision policy, in order:
-1. Prefer the **framework-native integration** for provider LLM spans. **Each model call needs an `llm` span** — `@opik.track` on the top function alone gives none, and the onboarding page then warns "No LLM calls in the trace". With no supported provider (a local model, a raw HTTP call), put `@opik.track(type="llm")` on the function that calls the model. Never add an `llm` span where no model is called.
+1. Prefer the **framework-native integration** for provider LLM spans. **Each model call needs an `llm` span** — `@opik.track` on the top function alone gives none. With no supported provider (a local model, a raw HTTP call), put `@opik.track(type="llm")` on the function that calls the model. Never add an `llm` span where no model is called.
 2. Add manual `@opik.track` spans only for orchestration/tools the integration doesn't cover (`type="tool"` / `"llm"` / `"guardrail"`). A bare `@opik.track` produces the default span type, **`general`** — the right choice for an entrypoint/orchestrator.
 3. Never instrument the same operation twice (no `@opik.track(type="llm")` on top of `track_openai`).
 4. Mark **one entrypoint per independently-runnable agent/service** — not necessarily one per repo.
