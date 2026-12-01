@@ -11,4 +11,4 @@ source_commit: "2.0.0"
 - `blocker`: `reason`, `next_step`
 - `expansion_opportunities`: `prompts`, `threads`, `spans`
 
-Invariants: `verified` must carry a `trace_id`/`trace_url`, `llm_span_count` > 0 and `comment_added`; `blocked` must carry exactly one `next_step` **and** still report `changes`; `already_verified` = existing instrumentation exercised and confirmed; `unsupported` explains the unsupported language/shape and **modifies nothing**.
+Invariants: `verified` must carry a `trace_id`/`trace_url`, `comment_added`, and `llm_span_count` > 0 when the path called a model; `blocked` must carry exactly one `next_step` **and** still report `changes`; `already_verified` = existing instrumentation exercised and confirmed; `unsupported` explains the unsupported language/shape and **modifies nothing**.

@@ -21,7 +21,7 @@ spans = client.search_spans(
     project_name=project, trace_id=tid
 )  # SEPARATE call; without project_name it searches the default project and returns nothing
 # Reconstruct the tree via each span's parent_span_id (the root span has none); check the expected types (general -> tool/llm).
-assert (detail.llm_span_count or 0) > 0  # 0 means no LLM calls in the trace
+llm_calls = detail.llm_span_count or 0  # > 0 when the path called a model
 ```
 
 ## Common ingestion traps

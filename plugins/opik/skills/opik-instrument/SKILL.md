@@ -10,7 +10,7 @@ metadata:
 
 # Instrument — Add Opik Tracing and Verify a Real Trace
 
-**Definition of done:** a representative, safely-executed path produces a trace with at least one LLM span, confirmed in Opik and commented on, and a direct trace link is returned. If verification can't be completed safely or autonomously, stop at the **first** genuine blocker and return **exactly one** concrete next step. Code edits alone are not success.
+**Definition of done:** a representative, safely-executed path produces a trace, with an LLM span for each model call on that path, confirmed in Opik and commented on, and a direct trace link is returned. If verification can't be completed safely or autonomously, stop at the **first** genuine blocker and return **exactly one** concrete next step. Code edits alone are not success.
 
 Operate: **opinionated in execution, conservative in code changes, automatic in routine decisions, uncompromising about verifying value — but never by running something unsafe.**
 
@@ -64,7 +64,7 @@ Add **only** the required Opik package(s) via the repo's detected package manage
 
 ### 4. Add the minimum tracing
 Decision policy, in order:
-1. Prefer the **framework-native integration** for provider LLM spans. **The trace must hold at least one `llm` span** — the onboarding page warns "No LLM calls in the trace" otherwise, and `@opik.track` on the top function alone gives none. With no supported provider (a local model, a raw HTTP call), put `@opik.track(type="llm")` on the function that calls the model.
+1. Prefer the **framework-native integration** for provider LLM spans. **Each model call needs an `llm` span** — `@opik.track` on the top function alone gives none, and the onboarding page then warns "No LLM calls in the trace". With no supported provider (a local model, a raw HTTP call), put `@opik.track(type="llm")` on the function that calls the model. Never add an `llm` span where no model is called.
 2. Add manual `@opik.track` spans only for orchestration/tools the integration doesn't cover (`type="tool"` / `"llm"` / `"guardrail"`). A bare `@opik.track` produces the default span type, **`general`** — the right choice for an entrypoint/orchestrator.
 3. Never instrument the same operation twice (no `@opik.track(type="llm")` on top of `track_openai`).
 4. Mark **one entrypoint per independently-runnable agent/service** — not necessarily one per repo.
@@ -75,7 +75,7 @@ Decision policy, in order:
 Make the **smallest change** that lets one representative path emit a trace.
 
 ### 5. Run a safe representative path
-Infer a safe command — prefer an existing **test, example, or dev script**, then a bounded single-request entrypoint. **Never** run anything that looks like production or does irreversible/expensive work (writes, emails, purchases, mass API calls). If no safe path is inferable → **Blocker** ("which dev command safely exercises this agent?"). Print the command, then run it. The path must call the model, or no LLM span can appear.
+Infer a safe command — prefer an existing **test, example, or dev script**, then a bounded single-request entrypoint. **Never** run anything that looks like production or does irreversible/expensive work (writes, emails, purchases, mass API calls). If no safe path is inferable → **Blocker** ("which dev command safely exercises this agent?"). Print the command, then run it. If the app calls a model, prefer a path that does.
 
 If the run needs an **LLM provider credential** (e.g. `OPENAI_API_KEY`) and it's absent, that's a Blocker — the app can't produce a trace. Note some SDK clients raise at **construction** (module load), before any span runs, so there is **no partial trace** to wait on: return blocked with the one next step, don't wait on a flush that never happened.
 
@@ -91,7 +91,7 @@ Traces are asynchronous — allow a few seconds after the run and make sure the 
 **Verify coverage, not just arrival.** A trace arriving is necessary but not sufficient — batching can silently drop or truncate spans, so a trace can land *incomplete* and still look fine. Before reporting `verified`:
 - **Count vs. expected.** Compare `len(spans)` (the `search_spans` call in the SDK check, `project_name` included) against the call sites you instrumented on the path you ran (entrypoint + each traced tool/LLM). Fewer spans than expected means spans were dropped — do not report `verified`.
 - **Every span is well-formed.** Each span has a non-empty `name` and `type`; LLM spans carry input/output (and usage where the integration provides it). A span returned with an empty `name`/`type` is the batching-race symptom in the SDK check's traps, not a real span.
-- **LLM calls captured.** The trace's `llm_span_count` is above 0. Zero means a missing integration or a run that never called the model; fix it before reporting `verified`.
+- **LLM calls captured.** If the path called a model, the trace's `llm_span_count` is above 0; zero means a missing integration, so fix it before reporting `verified`. If the app calls no model, zero is correct: say so in the report.
 
 **With the Opik MCP connected, verify there instead.** `read(entity_type="trace", id=tid)` returns `{trace, spans, spansTruncated}` with the span tree inlined (up to 200 spans), so both checks above run over that one call, no script needed: count the spans against the instrumented call sites, and confirm each has a `name`/`type` and the LLM spans carry input/output. If `spansTruncated` is true, count with the SDK instead. The SDK stays the default because it is already installed; the MCP is the shortcut when it is there.
 
@@ -136,7 +136,7 @@ When you add threading and the app already knows its stage (e.g. an `APP_ENV` or
 Worked runs (no LLM framework, OpenAI, already instrumented): [`references/examples.md`](https://raw.githubusercontent.com/comet-ml/opik-skills/main/skills/opik-instrument/references/examples.md).
 
 ## Anti-patterns
-Double-wrapping (integration + manual span on the same call); a trace with no LLM span; orphaned LiteLLM traces (missing `current_span_data`); missing flush in scripts; overwriting or duplicating config; the API key in code or output; **running an unsafe/production path just to force a trace**; broad dependency upgrades when only `opik` is needed; migrating prompts during activation.
+Double-wrapping (integration + manual span on the same call); a model call with no LLM span, or an LLM span with no model call; orphaned LiteLLM traces (missing `current_span_data`); missing flush in scripts; overwriting or duplicating config; the API key in code or output; **running an unsafe/production path just to force a trace**; broad dependency upgrades when only `opik` is needed; migrating prompts during activation.
 
 ## References
 
