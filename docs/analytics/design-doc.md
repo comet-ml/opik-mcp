@@ -77,6 +77,23 @@ Host cancellation is `cancelled`. The classifier never reads `str(exc)` or
 no PII, and `before_send` caps events per process at `_MAX_EVENTS`
 (`src/opik_mcp/error_tracking.py`).
 
+### PostHog MCP analytics
+
+A third channel, off until a deployment sets `OPIK_MCP_POSTHOG_PROJECT_TOKEN`,
+and off with `OPIK_MCP_ANALYTICS_ENABLED=false`. The PostHog SDK's
+`instrument()` sends `$mcp_tool_call`, `$mcp_tools_list`, `$mcp_initialize`
+and the resource events (`src/opik_mcp/analytics/posthog_mcp.py`). It runs
+after the other `install_*` wrappers in `main()` and `build_app()`.
+
+- The tool surface does not change: the SDK's injected `context` and
+  `llm_model` arguments and its conversation-id text are turned off.
+- `before_send` drops `$mcp_parameters`, `$mcp_response` and
+  `$mcp_error_message`. `$exception` events are off; Sentry has failures.
+- Events are anonymous; no `identify` is set.
+- It sends every half second instead of the SDK's 5 s, because a stdio host
+  may kill the server before the exit flush runs. Shutdown still flushes it
+  after the BI drain, bounded at 3.5 s.
+
 ## How it works
 
 ```
@@ -162,9 +179,12 @@ No ADR covers analytics. The reasons come from PRs.
   `tests/analytics/test_privacy.py`, `tests/analytics/test_auth_rejected.py`.
 - Sentry setup, scope and cap: `tests/server/test_error_tracking.py`.
 - Telemetry is off for the test process: `tests/repo/test_telemetry_disabled_in_tests.py`.
+- PostHog stays off unless configured, leaves the tool surface unchanged, and
+  sends no arguments or results: `tests/analytics/test_posthog_mcp.py`.
 
 ## Log
 
+- 2026-12-02: PostHog MCP analytics behind `OPIK_MCP_POSTHOG_PROJECT_TOKEN`, for the MCP analytics dashboards.
 - 2026-10-06: self-hosted Comet API keys resolve to a login as on cloud, so self-hosted users can be counted (OPIK-8562).
 - 2026-09-21: list events carry `empty` and `source_defaulted`, so empty answers can be counted (#192).
 - 2026-08-25: `install_id_kind` and `identity_lookup`, so hosted identity failures can be counted (#169).

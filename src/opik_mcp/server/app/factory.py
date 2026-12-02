@@ -6,6 +6,7 @@ from starlette.types import ASGIApp
 
 from opik_mcp.analytics import boot_props
 from opik_mcp.analytics.environment import collect_environment_fingerprint
+from opik_mcp.analytics.posthog_mcp import install_posthog_mcp_analytics
 from opik_mcp.analytics.wrappers import install_tools_listed_emitter
 from opik_mcp.config import get_settings
 from opik_mcp.server.app.instance import mcp
@@ -30,6 +31,7 @@ def build_app() -> ASGIApp:
     install_session_instructions(mcp)
     install_request_auth_rebinding(mcp)
     install_skill_resources(mcp)
+    install_posthog_mcp_analytics(mcp)
     settings = get_settings()
     # Serve the transport at the configured path so it matches the advertised
     # resource URI behind a non-rewriting path-prefix proxy. Read at app-build

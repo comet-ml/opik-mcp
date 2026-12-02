@@ -14,6 +14,7 @@ from opik_mcp.analytics import (
     get_analytics,
     track_event,
 )
+from opik_mcp.analytics.posthog_mcp import flush_posthog_mcp_analytics
 from opik_mcp.config import Settings
 
 logger = logging.getLogger("opik_mcp")
@@ -89,6 +90,7 @@ def _make_composed_lifespan(
                 await loop.run_in_executor(
                     None, lambda: client.flush(deadline_s=_LIFESPAN_FLUSH_DEADLINE_S)
                 )
+                await loop.run_in_executor(None, flush_posthog_mcp_analytics)
             except BaseException:
                 # Mirror __main__._emit_server_shutdown: a telemetry-side failure
                 # (incl. CancelledError from the executor during loop teardown)

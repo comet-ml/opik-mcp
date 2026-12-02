@@ -28,6 +28,7 @@ dependencies = [
     "pydantic-settings>=2.5",
     "sentry-sdk>=2,<3",
     "uvicorn>=0.30",
+    "posthog>=8,<9",
 ]
 
 [project.optional-dependencies]

@@ -21,6 +21,7 @@ from opik_mcp.analytics import (
 )
 from opik_mcp.analytics.client import AnalyticsClient
 from opik_mcp.analytics.environment import collect_environment_fingerprint
+from opik_mcp.analytics.posthog_mcp import flush_posthog_mcp_analytics
 from opik_mcp.client.errors.hints import LOOPBACK_HOSTS
 from opik_mcp.config import DOCS_LOCAL_SERVER, Settings, get_settings
 
@@ -239,6 +240,7 @@ def _emit_server_shutdown(
         # by a misbehaving flush implementation; we never want a probe
         # event to escalate process exit.
         logger.debug("server_shutdown emit failed", exc_info=True)
+    flush_posthog_mcp_analytics()
 
 
 def main() -> None:
@@ -372,6 +374,7 @@ def _run_transport(settings: Settings, transport: str) -> None:
         # speaks MCP over stdin/stdout. No port, no inbound auth, no uvicorn —
         # whoever can spawn the process already owns its stdio.
         # Imported here so a failing server import reaches main()'s transport-crash handler.
+        from opik_mcp.analytics.posthog_mcp import install_posthog_mcp_analytics
         from opik_mcp.analytics.wrappers import install_tools_listed_emitter
         from opik_mcp.server import mcp
         from opik_mcp.skills_resources import install_skill_resources
@@ -381,6 +384,7 @@ def _run_transport(settings: Settings, transport: str) -> None:
         # resources, so the skills must be served on this path too — build_app()
         # never runs here.
         install_skill_resources(mcp)
+        install_posthog_mcp_analytics(mcp)
         logger.info("startup transport=stdio")
         mcp.run(transport="stdio")
         return

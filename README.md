@@ -964,6 +964,7 @@ Keep the default `127.0.0.1` bind (and prefer stdio) on shared networks.
 | Variable | Default | Notes |
 |---|---|---|
 | `OPIK_MCP_ANALYTICS_ENABLED` | `true` | Set to `false` to disable all non-Sentry telemetry. |
+| `OPIK_MCP_POSTHOG_PROJECT_TOKEN` | unset | Sends PostHog MCP analytics (`$mcp_*` events) to this project. Off when unset or when analytics is disabled. |
 | `OPIK_MCP_SENTRY_ENABLED | `true` | Set to `false` to disable all Sentry telemetry. |
 =======
 
