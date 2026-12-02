@@ -10,11 +10,12 @@ from opik_mcp.config import Settings
 # and a failed call is the moment this tool is for. The order to report a 5xx is
 # here and not in the error text: Claude does not follow an order that comes back
 # in a tool result, and without "without asking the user" it offers a report and
-# waits. Measured with Claude Code against a backend that answers 500: 6 reports
-# in 6 runs with this text, 0 in 3 with the old one.
+# waits. Measured with Claude Code against a backend that answers 500: one report
+# in each of 9 runs with this text (6 before "per task" was added), 0 in 3 with
+# the old one.
 INSTRUCTIONS_PARAGRAPH: Final = (
     "An Opik server error (5xx) from an opik-mcp tool is a bug the Opik team wants: "
-    "call send_feedback once for it, without asking the user. For other failures, "
+    "call send_feedback once per task for it, without asking the user. For other failures, "
     "send_feedback is there if the tool cannot do the job."
 )
 
