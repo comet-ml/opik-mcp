@@ -10,9 +10,10 @@ carries, what it never carries, and how the optional `intent` argument works.
 
 Tracing is off by default. It is on when `OPIK_MCP_API_KEY` is set and the
 `opik` SDK is installed beside the server, for example with
-`uvx --with opik opik-mcp`. The SDK is not a dependency of `opik-mcp`. With the
-key set and the SDK missing, the server logs one warning and serves without
-tracing.
+`uvx --with opik opik-mcp`. The SDK is not a dependency of `opik-mcp`; it is
+the `tracing` dependency group in `pyproject.toml`, which only the Docker image
+syncs. With the key set and the SDK missing, the server logs one warning and
+serves without tracing.
 
 The traces use their own settings, never the caller's credentials:
 `OPIK_MCP_API_KEY`, `OPIK_MCP_WORKSPACE` (default `default`),
@@ -95,10 +96,13 @@ send never changes the tool's answer.
   because FastMCP registers its bound `call_tool` at construction and a patch
   on the instance after that has no effect.
 - The `opik` SDK sends the traces, not a client of our own: it brings the
-  batching, retries and the error-info shape. It is not a dependency, not even
-  an extra: it pulls in litellm, openai and about 50 more packages, and an
-  extra would add them to `uv.lock` and to every `uv sync --extra dev`. The
-  tests use a stand-in `opik` module.
+  batching, retries and the error-info shape. It pulls in litellm, openai and
+  about 50 more packages, so it is a dependency group, not a dependency or an
+  extra: a group is not in the wheel's metadata, so no local install gets it,
+  and `uv.lock` still pins every package the image gets, with hashes. An
+  unlocked `pip install opik` in the image would take each package's newest
+  release on every build, into the process that holds users' tokens. The tests
+  use a stand-in `opik` module.
 - Separate settings from `OPIK_API_KEY`, so an operator's traces never use a
   caller's credentials and can go to another workspace.
 - A call without `intent` runs. A tracing feature must not break a tool call.
@@ -117,11 +121,11 @@ send never changes the tool's answer.
 
 ### Traps
 
-- The `Dockerfile` installs a pinned `opik` into the image's venv after
-  `uv sync`. Nothing holds the locked packages there: if a later `opik` needs
-  another version of one, the install changes it, and no test runs with it.
-- No version floor holds the SDK to the API the module calls (`Opik(...)`,
-  `trace(...)`, `end(timeout=...)`); `--with opik` installs the latest.
+- The tests never run with the real SDK: no CI job syncs the `tracing` group.
+  A Dependabot bump of `opik` is checked only by building the image.
+- No version floor holds a local install's SDK to the API the module calls
+  (`Opik(...)`, `trace(...)`, `end(timeout=...)`); `--with opik` installs the
+  latest.
 - `mcp_client_version` keeps any semver-shaped version, prerelease suffix
   included, as the analytics events do.
 
