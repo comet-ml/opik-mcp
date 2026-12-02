@@ -71,6 +71,18 @@ env:
 
 envFrom: []
 
+# Copies one AWS Secrets Manager entry into a Secret and adds that Secret to
+# envFrom, for settings that must not sit in values, such as OPIK_MCP_API_KEY.
+# Each key of the entry becomes an env var. Needs the External Secrets Operator
+# and the ClusterSecretStore named below. The secretRef is optional: a pod
+# starts without it, so a missing or unsynced entry turns those settings off
+# instead of blocking the rollout. A changed value reaches a pod on its restart.
+externalSecret:
+  enabled: false
+  remoteKey: ""
+  secretStoreName: cluster-secret-store
+  refreshInterval: 1h
+
 ingress:
   enabled: false
   ingressClassName: ""

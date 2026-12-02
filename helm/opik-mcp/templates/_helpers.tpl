@@ -30,3 +30,7 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 app.kubernetes.io/name: {{ include "opik-mcp.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
+
+{{- define "opik-mcp.externalSecretName" -}}
+{{- printf "%s-env" (include "opik-mcp.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}

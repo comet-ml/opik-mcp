@@ -297,6 +297,11 @@ jobs:
         run: helm lint helm/opik-mcp -f helm/opik-mcp/values.yaml
       - name: Helm template
         run: helm template opik-mcp helm/opik-mcp -f helm/opik-mcp/values.yaml > /dev/null
+      - name: Helm template with the external secret
+        run: >-
+          helm template opik-mcp helm/opik-mcp -f helm/opik-mcp/values.yaml
+          --set externalSecret.enabled=true --set externalSecret.remoteKey=example/opik-mcp
+          > /dev/null
 
   # release.yaml publishes server.json to the MCP Registry, which takes each
   # version once and only after PyPI has it. An invalid file found there costs
