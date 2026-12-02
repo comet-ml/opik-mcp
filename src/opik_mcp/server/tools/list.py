@@ -6,12 +6,13 @@ from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.session import ServerSession
 from pydantic import Field
 
+from opik_mcp.analytics.events import known_label
 from opik_mcp.analytics.wrappers import instrument_tool
 from opik_mcp.read_list.entities.project_metric.catalog import INTERVALS as METRIC_INTERVALS
 from opik_mcp.read_list.entities.project_metric.catalog import METRICS as METRIC_TYPES
 from opik_mcp.read_list.list_tool import page_facts, run_list
 from opik_mcp.read_list.oql import filter_field_names
-from opik_mcp.read_list.registry import VOCABULARIES
+from opik_mcp.read_list.registry import ENTITY_ALIASES, ENTITY_REGISTRY, VOCABULARIES
 from opik_mcp.read_list.sorting import sort_field_label
 from opik_mcp.read_list.visibility import DEFAULT_LISTABLE_TYPES
 from opik_mcp.server.tools.description import described
@@ -39,7 +40,7 @@ def _list_props(_result: Any, kwargs: dict[str, Any]) -> dict[str, str]:
         # default hid the traces", and a dashboard needs to see that apart
         # from "there were none".
         **page_facts(),
-        "entity_type": kwargs.get("entity_type", ""),
+        "entity_type": known_label(kwargs.get("entity_type"), {*ENTITY_REGISTRY, *ENTITY_ALIASES}),
         "had_name_filter": str(kwargs.get("name") is not None).lower(),
         "page": str(kwargs.get("page", 1)),
         "size": str(kwargs.get("size", 25)),

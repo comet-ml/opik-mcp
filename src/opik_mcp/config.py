@@ -247,6 +247,16 @@ class Settings(BaseSettings):
         "https://0b191296a0c2e1369da34e7d8fa85322@o168229.ingest.us.sentry.io/4511450607910912"
     )
 
+    # Tool-call tracing (``tool_tracing.py``): one Opik trace per tool call, with
+    # no input or output. On when the key is set. It is not OPIK_API_KEY, so the
+    # traces can go to a different workspace than the data the tools read.
+    opik_mcp_api_key: str | None = None
+    opik_mcp_workspace: str | None = None
+    opik_mcp_tracing_url: str = "https://www.comet.com/opik/api"
+    opik_mcp_project_name: str = "opik-mcp"
+    # Every tool then requires an ``intent`` argument, which the trace keeps.
+    opik_mcp_intent: bool = False
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

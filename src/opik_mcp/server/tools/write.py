@@ -6,7 +6,7 @@ from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.session import ServerSession
 from pydantic import Field
 
-from opik_mcp.analytics.events import bucket_count
+from opik_mcp.analytics.events import bucket_count, known_label
 from opik_mcp.analytics.wrappers import instrument_tool
 from opik_mcp.server.tools.description import described
 from opik_mcp.server.tools.hints import writes
@@ -27,7 +27,7 @@ def _write_props(_result: Any, kwargs: dict[str, Any]) -> dict[str, str]:
     is_batch = isinstance(data, list)
     batch_size = len(data) if isinstance(data, list) else 1
     return {
-        "operation": str(kwargs.get("operation", "")),
+        "operation": known_label(kwargs.get("operation"), WRITE_OPERATIONS),
         "is_batch": str(is_batch).lower(),
         "batch_size_bucket": bucket_count(batch_size),
         "dry_run": str(bool(kwargs.get("dry_run", False))).lower(),

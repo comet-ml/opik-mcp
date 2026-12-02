@@ -9,7 +9,9 @@ from __future__ import annotations
 import functools
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, ParamSpec, TypeVar
 from weakref import WeakSet
 
@@ -67,6 +69,25 @@ _USER_SIDE_ERROR_KINDS: frozenset[str] = frozenset(
 # This list stays as a defensive backstop — a future re-classification of the
 # class (e.g. to ``"unknown"``) would silently start paging Sentry otherwise.
 _USER_SIDE_EXCEPTIONS: tuple[type[BaseException], ...] = (MissingConfigError,)
+
+
+# The dict a ``capture_call_props`` block collects into. Set only inside one,
+# and reset on the way out, so it never outlives the call it is for.
+_call_props_sink: ContextVar[dict[str, str] | None] = ContextVar("call_props_sink", default=None)
+
+
+@contextmanager
+def capture_call_props() -> Iterator[dict[str, str]]:
+    """Collect the ``props_fn`` labels of the tool call made inside the block.
+
+    Filled on success and on failure, unlike the event, which carries them on
+    success only. The privacy contract below holds for them too."""
+    sink: dict[str, str] = {}
+    token = _call_props_sink.set(sink)
+    try:
+        yield sink
+    finally:
+        _call_props_sink.reset(token)
 
 
 # Indirection so tests can patch the singleton.
@@ -303,11 +324,17 @@ def instrument_tool(
                     props["cause_type"] = cause_type
                 if http_status is not None:
                     props["http_status"] = str(http_status)
-                if props_fn is not None and completed:
+                call_props_sink = _call_props_sink.get()
+                if props_fn is not None and (completed or call_props_sink is not None):
                     try:
-                        props.update(props_fn(result, kwargs))
+                        call_props = props_fn(result, kwargs)
                     except Exception:
                         logger.debug("props_fn raised; skipping extras", exc_info=True)
+                        call_props = {}
+                    if completed:
+                        props.update(call_props)
+                    if call_props_sink is not None:
+                        call_props_sink.update(call_props)
                 try:
                     _client().track_event(EVENT_TOOL_CALLED, props)
                 except Exception:

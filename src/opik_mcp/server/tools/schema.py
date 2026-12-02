@@ -6,6 +6,7 @@ from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.session import ServerSession
 from pydantic import Field
 
+from opik_mcp.analytics.events import known_label
 from opik_mcp.analytics.wrappers import instrument_tool
 from opik_mcp.server.tools.description import described
 from opik_mcp.server.tools.hints import reads
@@ -16,7 +17,7 @@ TITLE = "Show a write operation's input"
 
 
 def _schema_props(_result: Any, kwargs: dict[str, Any]) -> dict[str, str]:
-    return {"operation": str(kwargs.get("operation", ""))}
+    return {"operation": known_label(kwargs.get("operation"), SCHEMA_KEYS)}
 
 
 SCHEMA_KEY_ENUM: list[str] = list(SCHEMA_KEYS)

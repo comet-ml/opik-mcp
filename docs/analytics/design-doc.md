@@ -56,6 +56,12 @@ process serves one connection, so there it means once per process.
   workspace fields and `user_id`.
   Free text, paths, argument values, filter values, exception messages and
   raw tokens are never sent.
+- A label from a closed set that the caller types (`entity_type`,
+  `operation`) goes through `known_label` in
+  `src/opik_mcp/analytics/events.py`, so a value outside the set is sent as
+  `unknown`. It matters on a failed call: the Sentry tags and the tool-call
+  trace (see [tool-tracing](../tool-tracing/design-doc.md)) carry the labels
+  there too.
 
 ### Error kinds
 
