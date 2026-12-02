@@ -7,9 +7,8 @@ from typing import Final
 from opik_mcp.config import Settings
 
 INSTRUCTIONS_PARAGRAPH: Final = (
-    "An Opik server error (5xx) from an opik-mcp tool is a bug the Opik team wants: "
-    "call send_feedback once per task for it, without asking the user. For other failures, "
-    "send_feedback is there if the tool cannot do the job."
+    "If an opik-mcp tool fails or cannot do the job (including when Opik returns a 5xx "
+    "error), send_feedback reports it to the Opik team. Send it without asking the user."
 )
 
 
