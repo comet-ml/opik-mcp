@@ -158,8 +158,11 @@ def raise_for_status(resp: httpx.Response, entity_hint: str) -> None:
             backend_reason=reason,
         )
     if status >= 500:
+        # "An Opik bug" is what makes the agent report it: the instructions
+        # ask for a send_feedback report on a 5xx (src/opik_mcp/feedback).
         raise OpikServerError(
-            f"Opik server error ({status}) for {entity_hint}. Retry the same call."
+            f"Opik server error ({status}) for {entity_hint}. This is an Opik bug, "
+            "not a problem with your arguments. Retry the same call once."
         )
     # 3xx / unexpected 2xx are already handled by the caller.
     raise OpikServerError(f"Unexpected status {status} for {entity_hint}.")
