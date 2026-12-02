@@ -394,6 +394,8 @@ def test_budget_report_names_the_biggest_tool_first() -> None:
 # analytics on, the production default that advertises the tool. The ceiling
 # goes from 5,000, which the AI Spend text already met within 3 bytes, to
 # 5,300. A host that defers tools learns the tool only from this text.
+# 2026-12-01, OPIK-9240: the line names a 5xx and asks for the report without
+# asking the user, +75 bytes: 4,978 by default and 5,164 in an AI Spend workspace.
 INSTRUCTIONS_BUDGET_BYTES = 5_300
 
 
