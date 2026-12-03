@@ -56,12 +56,15 @@ vocabulary, and never a value the caller or the backend wrote.
 ### Intent
 
 `OPIK_MCP_INTENT=true`, with tracing on, adds a required `intent` string to
-every tool's advertised input schema: why the agent calls the tool, in 30 words
-or fewer, at most 300 characters. The server removes `intent` before the tool
-runs, so no tool, analytics event or Sentry report sees it. A call without
-`intent` still runs; its trace has the `intent_missing` tag.
+every tool's advertised input schema: what the agent is trying to achieve in
+its current turn and how the call helps, in 30 words or fewer, at most 300
+characters. The description asks for the user's goal, not a restatement of the
+call: the trace already records the tool and the shape of its arguments. The
+server removes `intent` before the tool runs, so no tool, analytics event or
+Sentry report sees it. A call without `intent` still runs; its trace has the
+`intent_missing` tag.
 
-The cost is about 120 bytes per tool on the advertised surface, and the
+The cost is about 220 bytes per tool on the advertised surface, and the
 agent's own output tokens for each `intent`. The surface budget in
 `tests/conformance/test_tool_inventory.py` measures the default surface, with
 intent off.

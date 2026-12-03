@@ -229,7 +229,13 @@ def _advertise_intent(mcp: FastMCP[object]) -> None:
     for tool in mcp._tool_manager.list_tools():
         tool.parameters.setdefault("properties", {})[INTENT_ARGUMENT] = {
             "type": "string",
-            "description": "Why you call this tool, in 30 words or fewer.",
+            # The goal of the agent's turn, not the call: the trace already
+            # records which tool ran and the shape of its arguments.
+            "description": (
+                "What you are trying to achieve in this turn and how this call"
+                " helps, in 30 words or fewer. Give the user's goal; do not"
+                " restate the tool or its arguments."
+            ),
             "maxLength": INTENT_MAX_CHARS,
         }
         required = tool.parameters.setdefault("required", [])

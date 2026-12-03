@@ -983,7 +983,7 @@ is not a dependency of `opik-mcp`: run the server with it, for example
 | `OPIK_MCP_WORKSPACE` | `default` | The workspace the traces go to. |
 | `OPIK_MCP_TRACING_URL` | `https://www.comet.com/opik/api` | The Opik REST base the traces go to. |
 | `OPIK_MCP_PROJECT_NAME` | `opik-mcp` | The project the traces go to. |
-| `OPIK_MCP_INTENT` | `false` | `true` adds a required `intent` argument to every tool: why the agent calls it, in 30 words or fewer. The trace keeps it as its input. Adds about 120 bytes per tool to the tool list. |
+| `OPIK_MCP_INTENT` | `false` | `true` adds a required `intent` argument to every tool: what the agent is trying to achieve in its current turn and how the call helps, in 30 words or fewer. The trace keeps it as its input. Adds about 220 bytes per tool to the tool list. |
 =======
 
 ---
