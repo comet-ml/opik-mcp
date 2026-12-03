@@ -263,6 +263,9 @@ class ParentPage:
     subpath: str
     noun: str
     """What the parent is called in the note: "the dataset 'cases' these belong to"."""
+    page_of: Callable[[Mapping[str, object]], tuple[ProjectArea, str]] | None = None
+    """The area and noun for one parent record, when its kind picks the page.
+    Without it, ``area`` and ``noun`` hold for every parent."""
 
 
 @dataclass(frozen=True)
