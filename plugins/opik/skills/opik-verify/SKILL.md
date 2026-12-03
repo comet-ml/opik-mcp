@@ -39,7 +39,7 @@ Skip a **failed-judge run** (a run whose judge had no credential is not a candid
 
 ### 3. Read both runs, item by item
 An experiment holds **one item per run**: with `runs_per_item: 3` a dataset item appears three times, same `dataset_item_id`, different `trace_id`. Group — a dict keyed on `dataset_item_id` silently keeps one run and loses the counts.
-When the MCP is connected, `list('dataset_item', experiment_ids=['<baseline_id>', '<candidate_id>'])` does this in one call: the cases side by side with each run's passed count, the per-case delta, and a warning when the runs covered different cases or dataset versions. Without the MCP, the SDK read, grouped per item, with the pass thresholds taken from the suite: `references/sdk-reads.md` (**Read both runs**).
+When the MCP is connected, `list('dataset_item', experiment_ids=['<baseline_id>', '<candidate_id>'])` returns the cases side by side, up to 100 per page: each experiment's `passed/total` runs per case, the score deltas, and a warning when the run counts or dataset versions differ. Read every page. It does not show the pass thresholds; take them from the suite as `references/sdk-reads.md` (**Read both runs**) does. Without the MCP, use that SDK read, grouped per item.
 **Comparability first:** same `dataset_version_id`, same item set, same judge model (experiment config). Different → **Blocker** ("rerun the candidate on suite version X with judge Y, then `/opik-verify`") — a verdict on non-comparable runs is not a verdict.
 
 ### 4. Evaluate every criterion, in this order

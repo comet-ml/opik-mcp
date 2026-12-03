@@ -86,7 +86,7 @@ if not existing:
 
 The `description` carries the **entrypoint** (root span name) because `/opik-compare` needs to know which function to call to run the item; the `source_trace_id` key is what keeps a second `/opik-test` on the same trace from duplicating it.
 
-When the hosted MCP is connected, the `write` tool's `dataset.create` (with `type="test_suite"`) and `dataset_item.upsert` operations do the same thing — call `schema("dataset_item.upsert")` for the exact envelope. Either transport ends in the same suite; the SDK path needs no MCP.
+When the hosted MCP is connected, the `write` tool's `dataset.create` (with `type="test_suite"`) can create the suite. Add the item with the SDK call above: `dataset_item.upsert` has no field for assertions. The SDK path needs no MCP.
 
 ### 5. Verify
 Read the item back — `suite.get_items(filter_string=…)` returns it with an `id` — and note the suite's current version (`suite.get_current_version_name()`). Don't report success from the insert call alone.
