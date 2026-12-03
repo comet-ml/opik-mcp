@@ -98,6 +98,7 @@ Return the suite, the item, the assertions, and one next step (see **Output**). 
 
 Stop at the **earliest** blocker and return **exactly one** next step:
 - "Run `opik configure`, then rerun `/opik-test <trace-id>`."
+- "`ImportError: LiteLLM is required for LLM-as-a-judge metrics…`: assertions need the `evaluation` extra. Install `opik[evaluation]` in place of `opik`, then rerun `/opik-test <trace-id>`."
 - "No trace found for `<id>` in project `<name>` — confirm the id and project, or describe the failure and I'll capture it from that."
 - "The trace has no recorded input — pass the input and expected behavior and I'll capture it from those."
 - "Which behavior is wrong here? Tell me what the output should have done and I'll write the assertion."

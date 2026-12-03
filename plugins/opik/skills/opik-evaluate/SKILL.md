@@ -26,6 +26,7 @@ Ask only at a genuine, non-inferable blocker (see **Blockers**).
 
 ### 1. Resolve the target
 Confirm Opik is reachable (`~/.opik.config` or `OPIK_API_KEY`; otherwise → **Blocker**). Find the entrypoint to evaluate (the function a trace's root span names, or the one the user points at). Check what already exists — `client.get_test_suites(project_name=…)`, `client.get_datasets()` — and reuse before creating.
+In Python, LLM judges (suite assertions, LLM metrics, `evaluate_prompt`) need the `evaluation` extra: install `opik[evaluation]`, not `opik`.
 
 **Have an eval already?** Audit it first (`references/eval-audit.md`): unvalidated judges, no error analysis, vanity metrics. Fix the worst gap, then run.
 
@@ -69,6 +70,7 @@ Experiment link, the score table, the three worst items with their reasons, what
 
 Stop at the **earliest** blocker and return **exactly one** next step:
 - "Run `opik configure`, then rerun `/opik-evaluate`."
+- "`ImportError: LiteLLM is required for LLM-as-a-judge metrics…`: install `opik[evaluation]` in place of `opik`, then rerun `/opik-evaluate`."
 - "Which function should I evaluate? Point me at the entrypoint (e.g. `answer(question)`)."
 - "The runner needs a provider credential — set `OPENAI_API_KEY` (or the relevant key) and rerun."
 - "No traces and no cases yet — give me 5–10 example inputs (with expected behavior if known), or say `synthetic` and I'll generate them."

@@ -80,6 +80,7 @@ If the user wants the finding kept beside the data: a comment on a regressed cas
 
 Stop at the **earliest** blocker and return **exactly one** next step:
 - "Run `opik configure`, then rerun `/opik-compare <suite>`."
+- "`ImportError: LiteLLM is required for LLM-as-a-judge metrics…`: the assertion judge needs the `evaluation` extra. Install `opik[evaluation]` in place of `opik`, then rerun `/opik-compare <suite>`."
 - "No test suite named `<suite>` in project `<name>` — run `/opik-test <trace-id>` to create one, or name the suite."
 - "The suite's items don't say which function to call — pass the entrypoint (`/opik-compare <suite> --entrypoint answer`) and I'll build the runner."
 - "The runner needs a provider credential — set `OPENAI_API_KEY` (or the relevant key) and rerun."
