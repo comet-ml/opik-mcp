@@ -10,3 +10,12 @@ appVersion: "0.0.0"
 maintainers:
   - name: Comet ML
     url: https://github.com/comet-ml/opik-mcp
+dependencies:
+  # Comet's shared ExternalSecret chart, which the other Comet apps use from
+  # helm.dev.comet.com. This public chart's CI cannot reach that repo, so it
+  # takes the copy published to GHCR.
+  - name: comet-external-secret-resources
+    version: "0.1.9"
+    repository: oci://ghcr.io/comet-ml/charts
+    alias: externalSecrets
+    condition: externalSecrets.enabled

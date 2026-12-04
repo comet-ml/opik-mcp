@@ -71,6 +71,14 @@ env:
 
 envFrom: []
 
+# ExternalSecrets from AWS Secrets Manager, rendered by Comet's shared
+# comet-external-secret-resources subchart (dependency alias `externalSecrets`);
+# its values.yaml documents an entry. Load a secret into the pod with `envFrom`,
+# for example `- secretRef: {name: opik-mcp, optional: true}`.
+externalSecrets:
+  enabled: false
+  secrets: []
+
 ingress:
   enabled: false
   ingressClassName: ""

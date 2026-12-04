@@ -69,3 +69,7 @@ skills-lock.json
 .claude/settings.local.json
 /demo/
 /presentation/
+
+# helm dependency update output
+helm/opik-mcp/charts/
+helm/opik-mcp/Chart.lock
