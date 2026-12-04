@@ -15,6 +15,7 @@ from opik_mcp.analytics import (
     track_event,
 )
 from opik_mcp.config import Settings
+from opik_mcp.tool_tracing import end_tool_tracing
 
 logger = logging.getLogger("opik_mcp")
 
@@ -45,9 +46,13 @@ def _make_composed_lifespan(
     @contextlib.asynccontextmanager
     async def _composed(app: Any) -> AsyncIterator[Any]:
         if boot_props.lifecycle_owned_by_main():
-            # main() emits the lifecycle events; just run the session manager.
-            async with inner_lifespan(app) as state:
-                yield state
+            # main() emits the lifecycle events; run only the session manager
+            # and the tool-tracing flush.
+            try:
+                async with inner_lifespan(app) as state:
+                    yield state
+            finally:
+                await _end_tool_tracing()
             return
 
         # Anchor at lifespan enter (when serving actually starts), not at
@@ -94,5 +99,16 @@ def _make_composed_lifespan(
                 # (incl. CancelledError from the executor during loop teardown)
                 # must NEVER mask the real shutdown reason or leak out of finally.
                 logger.debug("lifespan server_shutdown emit failed", exc_info=True)
+            await _end_tool_tracing()
 
     return _composed
+
+
+async def _end_tool_tracing() -> None:
+    # Here and not in atexit: after a graceful stop uvicorn sends SIGTERM to its
+    # own process again, and the process dies before atexit hooks run.
+    try:
+        await asyncio.get_running_loop().run_in_executor(None, end_tool_tracing)
+    except BaseException:
+        # As above: a telemetry-side failure must never leak out of shutdown.
+        logger.debug("lifespan tool tracing end failed", exc_info=True)
