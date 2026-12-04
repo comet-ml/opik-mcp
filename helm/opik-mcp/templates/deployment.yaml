@@ -33,16 +33,8 @@ spec:
               value: {{ $v | quote }}
             {{- end }}
           {{- end }}
-          {{- if or .Values.envFrom .Values.externalSecret.enabled }}
-          envFrom:
-            {{- with .Values.envFrom }}
-            {{- toYaml . | nindent 12 }}
-            {{- end }}
-            {{- if .Values.externalSecret.enabled }}
-            - secretRef:
-                name: {{ include "opik-mcp.externalSecretName" . }}
-                optional: true
-            {{- end }}
+          {{- with .Values.envFrom }}
+          envFrom: {{- toYaml . | nindent 12 }}
           {{- end }}
           livenessProbe: {{- toYaml .Values.livenessProbe | nindent 12 }}
           readinessProbe: {{- toYaml .Values.readinessProbe | nindent 12 }}

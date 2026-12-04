@@ -107,11 +107,12 @@ request with the same pinned `mcp-publisher`.
 - It runs as numeric user `1000` so Kubernetes `runAsNonRoot` can check it.
 - `make docker-run` binds loopback: on Linux `-p 8080:8080` binds everywhere.
 - `Chart.yaml` version `0.0.0` is a lint placeholder, replaced at release.
-- `externalSecret` (off by default) renders an `ExternalSecret` that copies one
-  AWS Secrets Manager entry into a Secret, and adds it to `envFrom` as
-  optional. A missing entry turns those settings off; it never blocks a
-  rollout. The chart defines the resource itself: the shared Comet secret
-  chart is on an internal Helm repo that a public chart's CI cannot fetch.
+- `externalSecrets` (off by default) is Comet's shared
+  `comet-external-secret-resources` subchart, as in the other Comet apps: each
+  entry copies an AWS Secrets Manager entry into a Secret, which `envFrom`
+  loads. The chart takes it from `oci://ghcr.io/comet-ml/charts`, because CI
+  runs on GitHub-hosted runners and cannot reach the internal Helm repo the
+  other apps use.
 
 ### Legacy TypeScript package
 
@@ -218,7 +219,7 @@ No ADR covers release; the reasons come from workflow comments and PRs.
 
 - The wheel holds exactly the served skills: `tests/hermetic/test_wheel_contents.py`.
 - Install-branch naming, credentials and redaction: `tests/repo/test_install_branch.py`.
-- Chart render, with and without the external secret, and image build:
+- Chart render, with and without an external secret, and image build:
   `helm-lint` and `build-image` in `ci.yaml`.
 - The registry entry lists the PyPI package run with uvx and only env vars the
   server reads, and `mcp-registry` publishes it after `pypi`. `main`'s
@@ -233,7 +234,7 @@ No ADR covers release; the reasons come from workflow comments and PRs.
 
 ## Log
 
-- 2026-12-02: optional `externalSecret` in the chart, to give the hosted server its tool-tracing key (OPIK-9529).
+- 2026-12-04: optional `externalSecrets` in the chart, through Comet's shared subchart, to give the hosted server its tool-tracing key (OPIK-9529).
 - 2026-11-20: actions pinned to commit SHAs, and their updates moved from Dependabot to Renovate, so a moved tag cannot change what CI runs (#276).
 - 2026-10-17: each release fast-forwards `claude-plugin`, the branch Anthropic's directory tracks for the plugin, and bumps the plugin version with `version.txt` (OPIK-8848).
 - 2026-10-05: version 3.0.0 after 0.2.39, so the Python registry entry outranks the npm 2.x ones and becomes `latest` (#242).
