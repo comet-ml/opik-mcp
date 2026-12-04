@@ -1,5 +1,5 @@
 {
- "source": {"commit": "cea0c482b6e7c3f4f19e8c4eec20f763b9d3e60b", "path": "apps/opik-documentation/documentation/fern/openapi/opik.yaml", "repository": "comet-ml/opik", "sha256": "c7a5ad0fafbd65cdad6ed77336833e92eecf74279125e7513156453cff305c76"},
+ "source": {"commit": "498273bec712c673a38c2f6045269a7e28c70637", "path": "apps/opik-documentation/documentation/fern/openapi/opik.yaml", "repository": "comet-ml/opik", "sha256": "d470c67abdb2cfdbd19fc3aa5b6e907c0b1ffc05befccc35b5c5400b978cfd6e"},
  "schemas": {
   "AgentInsightsIssue": {
    "cause": {"kind": "scalar"},
@@ -29,7 +29,7 @@
   "AnnotationQueue_Public": {
    "annotator_view": {"fields": ["html", "kit_version", "summary"], "kind": "object"},
    "annotators_per_item": {"kind": "scalar"},
-   "automation": {"fields": ["conditions", "enabled", "max_items_in_queue"], "kind": "object"},
+   "automation": {"fields": ["enabled", "filter_groups", "max_items_in_queue"], "kind": "object"},
    "comments_enabled": {"kind": "scalar"},
    "created_at": {"kind": "scalar"},
    "created_by": {"kind": "scalar"},
