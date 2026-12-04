@@ -7,10 +7,9 @@ from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.session import ServerSession
 from pydantic import Field
 
-from opik_mcp.analytics.events import known_label
 from opik_mcp.analytics.wrappers import instrument_tool
 from opik_mcp.read_list.read_tool import run_read
-from opik_mcp.read_list.registry import ENTITY_ALIASES, ENTITY_REGISTRY, URI_PATTERNS
+from opik_mcp.read_list.registry import URI_PATTERNS
 from opik_mcp.read_list.uri import looks_like_opik_link
 from opik_mcp.read_list.visibility import DEFAULT_READABLE_TYPES
 from opik_mcp.server.tools.description import described
@@ -37,7 +36,7 @@ def _read_props(_result: Any, kwargs: dict[str, Any]) -> dict[str, str]:
     else:
         id_kind = "name"
     return {
-        "entity_type": known_label(kwargs.get("entity_type"), {*ENTITY_REGISTRY, *ENTITY_ALIASES}),
+        "entity_type": kwargs.get("entity_type", ""),
         "id_kind": id_kind,
         # How many fields, never which: a path is ``data.<key>`` or
         # ``metadata.<key>``, which is the user's vocabulary and not ours to

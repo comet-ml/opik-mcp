@@ -1,4 +1,4 @@
-"""Tool-call tracing: one trace per call, with its shape and size, never its values."""
+"""Tool-call tracing: one trace per call, with the intent as its only input."""
 
 from __future__ import annotations
 
@@ -14,17 +14,16 @@ import pytest
 from asgi_lifespan import LifespanManager
 from mcp.server.fastmcp import FastMCP
 from mcp.shared.memory import create_connected_server_and_client_session
-from mcp.types import CallToolResult, Implementation, TextContent
+from mcp.types import CallToolResult, TextContent
 
 from opik_mcp.analytics import boot_props
-from opik_mcp.read_list.size import estimate_tokens
+from opik_mcp.analytics.identity import OPIK_MCP_VERSION
 from opik_mcp.server.app.instance import build_server
 from opik_mcp.server.app.lifespan import _make_composed_lifespan
 from opik_mcp.tool_tracing import (
-    HOST_SESSION_ENV_VARS,
+    HOST_SESSION_ENV_VAR,
     INTENT_ARGUMENT,
     TRACE_TAG,
-    HostSession,
     TraceSink,
     end_tool_tracing,
     install_tool_tracing,
@@ -55,7 +54,7 @@ class FailingSink:
 
 
 def traced_server(
-    sink: TraceSink, *, requires_intent: bool = False, host_session: HostSession | None = None
+    sink: TraceSink, *, requires_intent: bool = False, host_session_id: str | None = None
 ) -> FastMCP[object]:
     server = build_server(make_settings())
     trace_tool_calls(
@@ -63,7 +62,7 @@ def traced_server(
         sink=sink,
         project_name="tracing-test",
         requires_intent=requires_intent,
-        host_session=host_session,
+        host_session_id=host_session_id,
     )
     return server
 
@@ -82,13 +81,7 @@ def text(result: CallToolResult) -> str:
     return block.text
 
 
-def metadata_of(trace: dict[str, object]) -> dict[str, object]:
-    metadata = trace["metadata"]
-    assert isinstance(metadata, dict)
-    return metadata
-
-
-async def test_a_trace_has_the_calls_shape_and_size_but_not_its_answer() -> None:
+async def test_a_trace_names_the_tool_but_has_no_arguments_or_answer() -> None:
     sink = RecordingSink()
     [result] = await call(traced_server(sink), ("schema", SCHEMA_CALL))
 
@@ -99,17 +92,11 @@ async def test_a_trace_has_the_calls_shape_and_size_but_not_its_answer() -> None
     assert trace["project_name"] == "tracing-test"
     assert trace["tags"] == [TRACE_TAG]
     assert trace["error_info"] is None
-    assert trace["input"] == {"operation": "score.create"}
-    assert trace["output"] == {
-        "answer_tokens": estimate_tokens(answer),
-        "answer_chars": len(answer),
-        "is_error": False,
-    }
+    assert trace["input"] is None
+    assert "output" not in trace
+    assert trace["metadata"] == {"opik_mcp_version": OPIK_MCP_VERSION}
+    assert "score.create" not in repr(trace), "the tool's arguments reached the trace"
     assert answer[:200] not in repr(trace), "the tool's answer reached the trace"
-    metadata = metadata_of(trace)
-    assert metadata["transport"] == "stdio"
-    assert metadata["thread_source"] == "minted"
-    assert "error_kind" not in metadata
 
 
 async def test_a_value_the_caller_typed_never_reaches_the_trace() -> None:
@@ -121,13 +108,7 @@ async def test_a_value_the_caller_typed_never_reaches_the_trace() -> None:
     )
 
     assert all(result.isError for result in results)
-    read_skill_trace, schema_trace = sink.traces
-    assert read_skill_trace["input"] == {
-        "skill": "unknown",
-        "request_shape": "name",
-        "is_reference": "false",
-    }
-    assert schema_trace["input"] == {"operation": "unknown"}
+    assert len(sink.traces) == 2
     for trace in sink.traces:
         assert PRIVATE_VALUE not in repr(trace), f"{trace['name']} recorded what the caller typed"
 
@@ -140,34 +121,10 @@ async def test_a_failed_call_puts_the_error_on_its_trace() -> None:
     [trace] = sink.traces
     error_info = trace["error_info"]
     assert isinstance(error_info, dict)
-    assert error_info["exception_type"]
+    assert error_info["exception_type"] == "UnknownOperationError", "the wrapper, not the cause"
     assert error_info["traceback"]
     assert "message" not in error_info
-    assert "no.such_operation" not in error_info["traceback"], "the error text reached the trace"
-    assert trace["output"] == {
-        "answer_tokens": estimate_tokens(text(result)),
-        "answer_chars": len(text(result)),
-        "is_error": True,
-    }
-    metadata = metadata_of(trace)
-    assert metadata["error_kind"] == "validation"
-    assert metadata["http_status"] == "400"
-
-
-async def test_the_client_is_recorded_as_analytics_buckets_it() -> None:
-    sink = RecordingSink()
-    server = traced_server(sink)
-    client_info = Implementation(name="acme-wrapper-jdoe@example.com", version="jdoe-build")
-    async with create_connected_server_and_client_session(
-        server._mcp_server, client_info=client_info
-    ) as session:
-        await session.initialize()
-        await session.call_tool("schema", SCHEMA_CALL)
-
-    [trace] = sink.traces
-    metadata = metadata_of(trace)
-    assert {"mcp_host", "mcp_client", "mcp_client_version"} <= metadata.keys()
-    assert "jdoe" not in repr(metadata), "a raw client name or version reached the trace"
+    assert "no.such_operation" not in repr(trace), "the error text reached the trace"
 
 
 async def test_the_calls_of_one_session_share_a_thread() -> None:
@@ -209,14 +166,14 @@ async def test_intent_is_not_advertised_when_it_is_off() -> None:
     assert all(INTENT_ARGUMENT not in t.inputSchema["properties"] for t in tools)
 
 
-async def test_the_intent_leads_the_traces_input() -> None:
+async def test_the_intent_is_the_traces_only_input() -> None:
     sink = RecordingSink()
     server = traced_server(sink, requires_intent=True)
     [result] = await call(server, ("schema", {**SCHEMA_CALL, INTENT_ARGUMENT: INTENT}))
 
     assert not result.isError
     [trace] = sink.traces
-    assert trace["input"] == {INTENT_ARGUMENT: INTENT, "operation": "score.create"}
+    assert trace["input"] == {INTENT_ARGUMENT: INTENT}
 
 
 async def test_a_call_without_intent_still_runs_and_its_trace_says_so() -> None:
@@ -263,13 +220,11 @@ async def test_intent_on_without_working_tracing_leaves_the_tools_unchanged(
 
 async def test_a_host_session_id_is_the_thread_of_every_call() -> None:
     sink = RecordingSink()
-    host_session = HostSession(id="agent-conversation-1", host="test-host")
-    server = traced_server(sink, host_session=host_session)
+    server = traced_server(sink, host_session_id="agent-conversation-1")
     await call(server, ("schema", SCHEMA_CALL))
     await call(server, ("schema", SCHEMA_CALL))
 
     assert [trace["thread_id"] for trace in sink.traces] == ["agent-conversation-1"] * 2
-    assert {metadata_of(trace)["thread_source"] for trace in sink.traces} == {"test-host"}
 
 
 async def test_over_http_the_thread_is_the_mcp_session_id() -> None:
@@ -316,8 +271,6 @@ async def test_over_http_the_thread_is_the_mcp_session_id() -> None:
     assert called.status_code == 200, called.text
     [trace] = sink.traces
     assert trace["thread_id"] == mcp_session_id
-    assert metadata_of(trace)["transport"] == "streamable-http"
-    assert metadata_of(trace)["thread_source"] == "mcp_session"
 
 
 @dataclass
@@ -356,15 +309,13 @@ def fake_opik(monkeypatch: pytest.MonkeyPatch) -> FakeOpik:
 async def test_a_stdio_server_under_claude_code_threads_by_its_conversation(
     fake_opik: FakeOpik, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    [env_var] = HOST_SESSION_ENV_VARS
-    monkeypatch.setenv(env_var, "claude-code-conversation")
+    monkeypatch.setenv(HOST_SESSION_ENV_VAR, "claude-code-conversation")
     server = build_server(make_settings(opik_mcp_api_key="tracing-key"))
 
     await call(server, ("schema", SCHEMA_CALL))
 
     [trace] = fake_opik.traces
     assert trace["thread_id"] == "claude-code-conversation"
-    assert metadata_of(trace)["thread_source"] == "claude_code"
 
 
 def test_a_server_with_a_tracing_key_sends_with_that_key_not_the_data_key(

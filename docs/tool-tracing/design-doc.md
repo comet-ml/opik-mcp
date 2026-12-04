@@ -3,8 +3,9 @@
 ## Purpose
 
 An operator can send one Opik trace for each tool call, to see which tools
-agents call, how long they take and which fail. This doc says what a trace
-carries, what it never carries, and how the optional `intent` argument works.
+agents call, what they are trying to achieve, how long the calls take and which
+fail. This doc says what a trace carries, what it never carries, and how the
+optional `intent` argument works.
 
 ## What it does now
 
@@ -23,28 +24,19 @@ inbound bearer.
 
 ### What a trace carries
 
-A trace records the shape and the size of a call, in the server's own
-vocabulary, and never a value the caller or the backend wrote.
+A trace says which tool ran, when, in which conversation, and whether it
+failed. Its only input is the agent's `intent`. It never has the tool's
+arguments or its answer.
 
 - `name`: the tool name.
-- `input`: `intent` when it is on, then the tool's analytics labels (its
-  `props_fn`): for example `entity_type`, `filter_fields` and `has_window` for
-  `list`, `operation` and `is_batch` for `write`. They are the labels the
-  `tool_called` event carries, on a failed call too. A label the caller typed
-  that is not in our vocabulary is recorded as `unknown`.
-- `output`: `answer_tokens` (the estimate the size header uses), `answer_chars`
-  and `is_error`, for the answer the agent received, error text included. None
-  when the host cancelled the call.
-- `metadata`: the opik-mcp version, `mcp_host`, `mcp_client` and
-  `mcp_client_version` bucketed as analytics buckets them,
-  `transport` (`stdio` or `streamable-http`), `thread_source`, and on a failure
-  `error_kind` and `http_status`, the buckets analytics uses.
+- `input`: `{"intent": ...}` when intent is on and the call has one, else none.
+- No `output`.
+- `metadata`: the opik-mcp version.
 - `thread_id`: the agent conversation, so one conversation is one Opik thread.
   It is the first of: the host's conversation id from the environment
   (`CLAUDE_CODE_SESSION_ID`, which Claude Code gives the stdio servers it
-  starts; `thread_source` `claude_code`), the HTTP transport's
-  `Mcp-Session-Id` (`mcp_session`), or an id minted once per MCP session
-  (`minted`).
+  starts), the HTTP transport's `Mcp-Session-Id`, or an id minted once per MCP
+  session.
 - `start_time` and `end_time` of the call.
 - `tags`: `opik-mcp`, plus `cancelled` when the host cancels the call and
   `intent_missing` when intent is on and the call has none.
@@ -59,7 +51,7 @@ vocabulary, and never a value the caller or the backend wrote.
 every tool's advertised input schema: what the agent is trying to achieve in
 its current turn and how the call helps, in 30 words or fewer, at most 300
 characters. The description asks for the user's goal, not a restatement of the
-call: the trace already records the tool and the shape of its arguments. The
+call: the trace already records the tool. The
 server removes `intent` before the tool runs, so no tool, analytics event or
 Sentry report sees it. A call without `intent` still runs; its trace has the
 `intent_missing` tag.
@@ -75,9 +67,8 @@ intent off.
 `build_server`, after the tools are registered. It registers a `CallToolRequest`
 handler on the low-level server, the way FastMCP registers its own, and that
 handler calls `FastMCP.call_tool`, so every tool, present and future, is
-traced. The labels come from `instrument_tool` through
-`capture_call_props` in `src/opik_mcp/analytics/wrappers.py`: the tool runs in
-the handler's task, so the block sees the labels of the call it wraps.
+traced. It knows nothing about the tools: no tool, and none of the analytics
+code, changes for it.
 
 The SDK is imported only when tracing is on. Before the import the module sets
 `OPIK_SENTRY_ENABLE=false`, since the SDK's own Sentry would replace the
@@ -109,18 +100,17 @@ send never changes the tool's answer.
 - Separate settings from `OPIK_API_KEY`, so an operator's traces never use a
   caller's credentials and can go to another workspace.
 - A call without `intent` runs. A tracing feature must not break a tool call.
-- The input reuses the analytics labels rather than a second list, so one
-  privacy contract (`tests/analytics/test_privacy.py`) covers both. Tracing
-  records failed calls, where a label can still hold what the caller typed, so
-  `known_label` in `src/opik_mcp/analytics/events.py` maps a value outside the
-  vocabulary to `unknown`.
+- The intent is the only input, with no labels of the call and no answer
+  size. The integration stays generic: it reads nothing from a tool or from
+  analytics, so a new tool is traced as it is. The `tool_called` analytics
+  event already has the labels.
 - `intent` is on for the hosted server. Every agent that uses it, claude.ai
   and Claude Code included, sees a required `intent` argument on each tool,
   and each agent's reason for each call goes to Comet's tracing workspace.
   The traces themselves are internal; the argument is not.
-- No error message and a bucketed client on the trace, because on the hosted
-  server a trace describes a customer's call: the error text repeats their
-  project names and ids, and a raw client name can carry a user's id.
+- No error message on the trace, because on the hosted server a trace
+  describes a customer's call: the error text repeats their project names and
+  ids.
 
 ### Traps
 
@@ -129,18 +119,20 @@ send never changes the tool's answer.
 - No version floor holds a local install's SDK to the API the module calls
   (`Opik(...)`, `trace(...)`, `end(timeout=...)`); `--with opik` installs the
   latest.
-- `mcp_client_version` keeps any semver-shaped version, prerelease suffix
-  included, as the analytics events do.
+- On stdio, the last traces are lost when the host kills the server before the
+  `atexit` hook sends them. The hook can take about 2 seconds, and the MCP
+  Python client kills a server 2 seconds after it closes stdin.
 
 ## Proven by
 
-`tests/server/test_tool_tracing.py`: a trace has the call's shape and size and
-not its answer; a value the caller typed never reaches it; a failed call's
-trace has the error type, frames, size and `error_kind` but not the error
-text; the client recorded as analytics buckets it; one thread per session;
+`tests/server/test_tool_tracing.py`: a trace names the tool and has no
+arguments or answer; a value the caller typed never reaches it; a failed
+call's trace has the error type and frames but not the error text; one thread
+per session;
 the thread from the host's id, from `Mcp-Session-Id` over HTTP and from
 `CLAUDE_CODE_SESSION_ID` on stdio; a failing sink leaves the answer unchanged;
-intent required on every tool and absent when off; intent first in the input;
+intent required on every tool and absent when off; the intent is the only
+input;
 a call without intent still runs; no tracing without the key; the client
 built from the tracing settings; the HTTP app sends the queued traces when it
 stops, once.

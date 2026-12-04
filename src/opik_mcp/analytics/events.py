@@ -89,7 +89,6 @@ Never emit free-text queries, paths, filenames, or other user prose.
 
 from __future__ import annotations
 
-from collections.abc import Container
 from dataclasses import dataclass
 from typing import Literal
 
@@ -413,14 +412,6 @@ def bucket_text_len(text: str | None) -> str:
     if length < 1000:
         return "100-1000"
     return ">1000"
-
-
-def known_label(value: object, vocabulary: Container[str]) -> str:
-    """``value`` when it is in our vocabulary, else ``"unknown"``.
-
-    A label the caller typed reaches a props function unchecked when the call
-    fails, so a value outside the vocabulary is never sent as written."""
-    return value if isinstance(value, str) and value in vocabulary else "unknown"
 
 
 def bucket_count(count: int) -> str:

@@ -1,9 +1,9 @@
-"""One Opik trace per tool call: its shape and its size, never its arguments or answer.
+"""One Opik trace per tool call: which tool, when, in which thread, and whether it failed.
 
 On when ``OPIK_MCP_API_KEY`` is set and the ``opik`` package is installed beside
-the server; it is not a dependency. With
-``OPIK_MCP_INTENT=true`` every tool also requires an ``intent`` argument, and the
-trace keeps it in its input.
+the server; it is not a dependency. The tool's arguments and answer never reach
+the trace. With ``OPIK_MCP_INTENT=true`` every tool also requires an ``intent``
+argument, and the trace keeps it as its only input.
 """
 
 from __future__ import annotations
@@ -14,7 +14,6 @@ import logging
 import os
 import traceback
 from collections.abc import Sequence
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol, TypedDict
 from uuid import uuid4
@@ -23,14 +22,11 @@ from weakref import WeakKeyDictionary
 import anyio
 from mcp.server.fastmcp import FastMCP
 from mcp.server.lowlevel.server import request_ctx
-from mcp.types import ContentBlock, TextContent
+from mcp.types import ContentBlock
 
-from opik_mcp.analytics.errors import bucket_exception, derive_http_status, unwrap_to_real_cause
+from opik_mcp.analytics.errors import unwrap_to_real_cause
 from opik_mcp.analytics.identity import OPIK_MCP_VERSION
-from opik_mcp.analytics.mcp_client_info import collect_session_props
-from opik_mcp.analytics.wrappers import capture_call_props
 from opik_mcp.config import DEFAULT_WORKSPACE, Settings
-from opik_mcp.read_list.size import compact_json, estimate_tokens
 
 logger = logging.getLogger("opik_mcp.tool_tracing")
 
@@ -38,9 +34,8 @@ INTENT_ARGUMENT = "intent"
 INTENT_MAX_CHARS = 300
 TRACE_TAG = "opik-mcp"
 # The agent conversation's id, which a host puts in the environment of the stdio
-# servers it starts, and the host's name for the trace's ``thread_source``.
-# Claude Code sets it; other hosts set nothing we know of.
-HOST_SESSION_ENV_VARS = {"CLAUDE_CODE_SESSION_ID": "claude_code"}
+# servers it starts. Claude Code sets it; other hosts set nothing we know of.
+HOST_SESSION_ENV_VAR = "CLAUDE_CODE_SESSION_ID"
 _SHUTDOWN_FLUSH_TIMEOUT_S = 3
 
 
@@ -60,14 +55,6 @@ class TracingClient(TraceSink, Protocol):
 # HTTP app's lifespan must reach it: after a graceful stop uvicorn sends SIGTERM
 # to its own process again, so atexit hooks never run on HTTP.
 _open_client: TracingClient | None = None
-
-
-@dataclass(frozen=True)
-class HostSession:
-    """The agent conversation the host said this server runs in."""
-
-    id: str
-    host: str
 
 
 class ErrorInfo(TypedDict):
@@ -98,14 +85,7 @@ def install_tool_tracing(mcp: FastMCP[object], settings: Settings) -> None:
         sink=sink,
         project_name=settings.opik_mcp_project_name,
         requires_intent=settings.opik_mcp_intent,
-        host_session=next(
-            (
-                HostSession(id=session_id, host=host)
-                for env_var, host in HOST_SESSION_ENV_VARS.items()
-                if (session_id := os.environ.get(env_var))
-            ),
-            None,
-        ),
+        host_session_id=os.environ.get(HOST_SESSION_ENV_VAR) or None,
     )
 
 
@@ -115,9 +95,9 @@ def trace_tool_calls(
     sink: TraceSink,
     project_name: str,
     requires_intent: bool,
-    host_session: HostSession | None = None,
+    host_session_id: str | None = None,
 ) -> None:
-    """``host_session``, when given, is every trace's thread; else the MCP session is."""
+    """``host_session_id``, when given, is every trace's thread; else the MCP session is."""
     if requires_intent:
         _advertise_intent(mcp)
     # Ids minted for sessions that carry none of their own (stdio, no host id).
@@ -130,49 +110,30 @@ def trace_tool_calls(
         intent = tool_arguments.pop(INTENT_ARGUMENT, None) if requires_intent else None
         start_time = datetime.now(UTC)
         error_info: ErrorInfo | None = None
-        error_labels: dict[str, str] = {}
-        answer: str | None = None
         tags = [TRACE_TAG]
-        with capture_call_props() as call_props:
-            try:
-                result = await mcp.call_tool(name, tool_arguments)
-                answer = _answer_text(result)
-                return result
-            except anyio.get_cancelled_exc_class():
-                tags.append("cancelled")
-                raise
-            except Exception as exc:
-                error_info = _error_info(exc)
-                error_labels = _error_labels(exc)
-                # The low-level server answers a failed call with this text.
-                answer = str(exc)
-                raise
-            finally:
-                if requires_intent and not intent:
-                    tags.append("intent_missing")
-                thread_id, thread_source = _thread(host_session, minted_thread_ids)
-                call_input = {INTENT_ARGUMENT: str(intent)[:INTENT_MAX_CHARS]} if intent else {}
-                _send(
-                    sink,
-                    name=name,
-                    start_time=start_time,
-                    end_time=datetime.now(UTC),
-                    # The tool's analytics labels: our vocabulary, never a value
-                    # the caller or the backend wrote.
-                    input={**call_input, **call_props} or None,
-                    output=None if answer is None else _answer_size(answer, error_info),
-                    metadata={
-                        "opik_mcp_version": OPIK_MCP_VERSION,
-                        "transport": _transport(),
-                        "thread_source": thread_source,
-                        **_client_info(),
-                        **error_labels,
-                    },
-                    tags=tags,
-                    project_name=project_name,
-                    error_info=error_info,
-                    thread_id=thread_id,
-                )
+        try:
+            return await mcp.call_tool(name, tool_arguments)
+        except anyio.get_cancelled_exc_class():
+            tags.append("cancelled")
+            raise
+        except Exception as exc:
+            error_info = _error_info(exc)
+            raise
+        finally:
+            if requires_intent and not intent:
+                tags.append("intent_missing")
+            _send(
+                sink,
+                name=name,
+                start_time=start_time,
+                end_time=datetime.now(UTC),
+                input={INTENT_ARGUMENT: str(intent)[:INTENT_MAX_CHARS]} if intent else None,
+                metadata={"opik_mcp_version": OPIK_MCP_VERSION},
+                tags=tags,
+                project_name=project_name,
+                error_info=error_info,
+                thread_id=_thread_id(host_session_id, minted_thread_ids),
+            )
 
     # Registered the way FastMCP registers its own ``call_tool``, which this
     # wraps. Here the arguments are still raw: FastMCP's argument model drops a
@@ -230,7 +191,7 @@ def _advertise_intent(mcp: FastMCP[object]) -> None:
         tool.parameters.setdefault("properties", {})[INTENT_ARGUMENT] = {
             "type": "string",
             # The goal of the agent's turn, not the call: the trace already
-            # records which tool ran and the shape of its arguments.
+            # records which tool ran.
             "description": (
                 "What you are trying to achieve in this turn and how this call"
                 " helps, in 30 words or fewer. Give the user's goal; do not"
@@ -266,71 +227,23 @@ def _frames_only_traceback(exc: BaseException) -> str:
     return "\n".join(reversed(parts))
 
 
-def _error_labels(exc: Exception) -> dict[str, str]:
-    """The buckets analytics files the failure under, so both read the same."""
-    labels: dict[str, str] = {"error_kind": bucket_exception(exc)}
-    if (http_status := derive_http_status(exc)) is not None:
-        labels["http_status"] = str(http_status)
-    return labels
-
-
-def _answer_text(result: Sequence[ContentBlock] | dict[str, object]) -> str:
-    if isinstance(result, dict):
-        return compact_json(result)
-    return "".join(block.text for block in result if isinstance(block, TextContent))
-
-
-def _answer_size(answer: str, error_info: ErrorInfo | None) -> dict[str, object]:
-    """What the answer cost the caller's context, with the estimate the size header uses."""
-    return {
-        "answer_tokens": estimate_tokens(answer),
-        "answer_chars": len(answer),
-        "is_error": error_info is not None,
-    }
-
-
-def _session() -> object | None:
-    try:
-        return request_ctx.get().session
-    except LookupError:
-        return None
-
-
-def _transport() -> str:
-    try:
-        request = request_ctx.get().request
-    except LookupError:
-        return "unknown"
-    # Only the HTTP transport hands the request it came in on to the handler.
-    return "stdio" if request is None else "streamable-http"
-
-
-def _thread(
-    host_session: HostSession | None, minted_thread_ids: WeakKeyDictionary[object, str]
-) -> tuple[str | None, str]:
-    """The thread id and where it came from: the host, ``Mcp-Session-Id``, or minted here."""
-    if host_session is not None:
-        return host_session.id, host_session.host
+def _thread_id(
+    host_session_id: str | None, minted_thread_ids: WeakKeyDictionary[object, str]
+) -> str | None:
+    """The host's conversation id, else ``Mcp-Session-Id``, else an id minted for the session."""
+    if host_session_id is not None:
+        return host_session_id
     try:
         context = request_ctx.get()
     except LookupError:
-        return None, "none"
+        return None
     headers = getattr(context.request, "headers", None)
     if headers is not None and (mcp_session_id := headers.get("mcp-session-id")):
-        return str(mcp_session_id), "mcp_session"
+        return str(mcp_session_id)
     try:
-        return minted_thread_ids.setdefault(context.session, str(uuid4())), "minted"
+        return minted_thread_ids.setdefault(context.session, str(uuid4()))
     except TypeError:
-        return None, "none"
-
-
-def _client_info() -> dict[str, str]:
-    """The host, bucketed as analytics buckets it: a raw client name can carry a user's id."""
-    session = _session()
-    if getattr(getattr(session, "client_params", None), "clientInfo", None) is None:
-        return {}
-    props = collect_session_props(session)
-    return {key: props[key] for key in ("mcp_host", "mcp_client", "mcp_client_version")}
+        return None
 
 
 def _send(sink: TraceSink, **fields: object) -> None:

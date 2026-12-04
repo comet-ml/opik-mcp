@@ -969,11 +969,10 @@ Keep the default `127.0.0.1` bind (and prefer stdio) on shared networks.
 ### Tool-call tracing
 
 The server can send one trace to Opik for each tool call. A trace has the tool
-name, the shape of the call (for example the entity type and which filter
-fields it used), the size of the answer in tokens, the start and end time, the
-agent conversation as its thread (Claude Code's session id, or the MCP
-session), and the error when the call fails. It never has a value the caller
-or the backend wrote: no ids, filter values, answer text or error text. The `opik` SDK
+name, the agent's `intent` when it is on, the start and end time, the agent
+conversation as its thread (Claude Code's session id, or the MCP session), and
+the error type when the call fails. It never has the tool's arguments, its
+answer or the error text. The `opik` SDK
 is not a dependency of `opik-mcp`: run the server with it, for example
 `uvx --with opik opik-mcp` or `uv tool install opik-mcp --with opik`.
 
@@ -983,7 +982,7 @@ is not a dependency of `opik-mcp`: run the server with it, for example
 | `OPIK_MCP_WORKSPACE` | `default` | The workspace the traces go to. |
 | `OPIK_MCP_TRACING_URL` | `https://www.comet.com/opik/api` | The Opik REST base the traces go to. |
 | `OPIK_MCP_PROJECT_NAME` | `opik-mcp` | The project the traces go to. |
-| `OPIK_MCP_INTENT` | `false` | `true` adds a required `intent` argument to every tool: what the agent is trying to achieve in its current turn and how the call helps, in 30 words or fewer. The trace keeps it as its input. Adds about 220 bytes per tool to the tool list. |
+| `OPIK_MCP_INTENT` | `false` | `true` adds a required `intent` argument to every tool: what the agent is trying to achieve in its current turn and how the call helps, in 30 words or fewer. The trace keeps it as its only input. Adds about 220 bytes per tool to the tool list. |
 =======
 
 ---
