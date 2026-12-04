@@ -346,6 +346,17 @@ def test_dataset_links_to_its_page_when_it_is_project_scoped() -> None:
     assert live_project_url(links["url"])
 
 
+def test_a_test_suite_links_to_the_test_suites_page() -> None:
+    """The UI picks the page from the URL: a suite opened under /datasets/
+    shows as a plain dataset, without its assertions."""
+    links = dataset_links(
+        _settings(),
+        {"id": "ds-1", "project_id": "p-7", "name": "cases", "type": "evaluation_suite"},
+    )
+    assert links["url"] == "https://opik.test/demo-ws/projects/p-7/test-suites/ds-1"
+    assert live_project_url(links["url"])
+
+
 def test_a_workspace_level_dataset_says_why_it_has_no_link() -> None:
     """v2 has no workspace-level route and the backend filters these listings
     strictly on project, so there is no page to open — and the reader deserves
@@ -709,6 +720,27 @@ async def test_a_case_listing_links_to_the_page_its_dataset_is_on() -> None:
     assert note is not None
     assert "/projects/p-7/datasets/ds-1/items" in note
     assert "Open in Opik" in note
+
+
+@pytest.mark.anyio
+async def test_a_case_listing_links_to_the_page_its_test_suite_is_on() -> None:
+    class _Client:
+        async def get_dataset(self, dataset_id: str, /) -> dict[str, object]:
+            return {
+                "id": dataset_id,
+                "name": "cases",
+                "project_id": "p-7",
+                "type": "evaluation_suite",
+            }
+
+    note = await _note_of("dataset_item")(
+        cast("OpikListClient", _Client()),
+        _settings(),
+        PageContext(parent_id="ds-1", rows=({"id": "c-1"},)),
+    )
+    assert note is not None
+    assert "/projects/p-7/test-suites/ds-1/items" in note
+    assert "the test suite 'cases'" in note
 
 
 @pytest.mark.anyio
