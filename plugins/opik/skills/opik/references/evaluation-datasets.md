@@ -7,6 +7,8 @@ source_commit: "2.0.0"
 
 > **This is the LEGACY evaluation path.** For new projects, use **Test Suites** with `run_tests()` instead (see `references/evaluation-test-suites.md`). Only use this Dataset + `evaluate()` approach if the user is already using it or explicitly requests custom metric-based evaluation.
 
+> **Python install:** LLM-as-a-judge metrics (`Hallucination`, `AnswerRelevance`, `GEval` and the others) and `evaluate_prompt` need `opik[evaluation]`, the `opik` package with the `evaluation` extra. Heuristic metrics and datasets work with plain `opik`.
+
 > **Project scoping:** Datasets, prompts, and experiments are project-scoped. Pass `project_name` to `get_or_create_dataset`, `create_dataset`, and `evaluate` so entities land in the right project. If the user also uses `@track` tracing, the `project_name` in `opik.configure(project_name=...)` must match the `project_name` passed to these APIs — otherwise traces and entities end up in different projects.
 
 ## When to Use This (vs Test Suites)
@@ -598,6 +600,10 @@ const results = await evaluate({
 ```
 
 ## Troubleshooting
+
+### `ImportError: LiteLLM is required for LLM-as-a-judge metrics…`
+
+- Install `opik[evaluation]` in place of `opik`
 
 ### Metrics returning unexpected scores
 
