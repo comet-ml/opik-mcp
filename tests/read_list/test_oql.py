@@ -229,6 +229,40 @@ def test_score_and_dictionary_fields_require_a_key() -> None:
     assert "metadata.<key>" in message
 
 
+@pytest.mark.parametrize("entity_type", ["trace", "span"])
+@pytest.mark.parametrize(
+    ("query", "json_field", "whole_field"),
+    [
+        ("output is_not_empty", "output_json", "output"),
+        ("input is_empty", "input_json", "input"),
+        ('output != ""', "output_json", "output"),
+        ("output_json is_not_empty", "output_json", "output"),
+    ],
+)
+def test_a_whole_body_emptiness_refusal_points_at_a_per_key_filter_that_compiles(
+    entity_type: str, query: str, json_field: str, whole_field: str
+) -> None:
+    with pytest.raises(OQLError) as ei:
+        compile_filters(entity_type, query)
+    message = str(ei.value)
+    assert f"{json_field}.<key>" in message
+    assert f"{whole_field}.<key>" in message
+    # The per-key filter the refusal points at, and the nested form it offers, compile.
+    assert compile_filters(entity_type, f"{json_field}.answer is_not_empty")
+    assert compile_filters(entity_type, f'{json_field}."answer.text" is_empty')
+    # Inside an array the backend needs the bracket index: "answer.0.text" reads as empty.
+    assert "<key>[0].<leaf>" in message
+    in_array = compile_filters(entity_type, f'{json_field}."answer[0].text" is_empty')
+    assert "answer[0].text" in str(in_array)
+
+
+@pytest.mark.parametrize("query", ["name is_empty", "output >= 5", 'metadata = "x"'])
+def test_refusals_unrelated_to_body_emptiness_carry_no_per_key_hint(query: str) -> None:
+    with pytest.raises(OQLError) as ei:
+        compile_filters("trace", query)
+    assert "_json.<key>" not in str(ei.value)
+
+
 def test_all_problems_are_reported_together() -> None:
     with pytest.raises(OQLError) as ei:
         compile_filters("trace", 'durration > 5 AND error_info = "x" AND start_time > "yesterday"')
