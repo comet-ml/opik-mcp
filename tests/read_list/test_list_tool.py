@@ -11,6 +11,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 
 from opik_mcp.client.errors import OpikNotFoundError, OpikServerError, OpikValidationError
 from opik_mcp.config import Settings
+from opik_mcp.read_list.entities.agent_insights_issue.availability import NO_API_SENTENCE
 from opik_mcp.read_list.errors import EntityArgValidationError
 from opik_mcp.read_list.list_tool import run_list
 from opik_mcp.read_list.size import estimate_tokens
@@ -74,6 +75,10 @@ class FakeOpikClient:
     toggles_error: Exception | None = None
     toggles_reads: int = 0
     projects_error: Exception | None = None
+    # ``get_project``: the probe that tells a missing issues route apart from a
+    # bad id, workspace or base URL after the issues call 404s.
+    project_error: Exception | None = None
+    project_reads: int = 0
     # Credential identity the project-name cache keys on; None mimics a fake
     # with no config, as every other test here has.
     _base_url: str | None = None
@@ -108,6 +113,12 @@ class FakeOpikClient:
         if self.projects_error is not None:
             raise self.projects_error
         return self.projects
+
+    async def get_project(self, project_id: str, /) -> dict[str, object]:
+        self.project_reads += 1
+        if self.project_error is not None:
+            raise self.project_error
+        return {"id": project_id, "name": "demo"}
 
     async def list_project_score_names(self, project_id: str, /) -> dict[str, Any]:
         self.last_kwargs = {"project_id": project_id}
@@ -610,6 +621,67 @@ async def test_list_issues_ambiguous_project_name_lists_candidate_names() -> Non
 async def test_list_issues_empty_state() -> None:
     out = await run_list("agent_insights_issue", project_id="p-1", client=FakeOpikClient())
     assert "No agent_insights_issues found" in out
+
+
+# --- a backend without the issues route --------------------------------- #
+
+
+def _route_missing() -> OpikNotFoundError:
+    return OpikNotFoundError("agent insights issues not found (404).")
+
+
+@pytest.mark.anyio
+async def test_issues_route_missing_says_the_backend_predates_diagnostics() -> None:
+    fake = FakeOpikClient(fail_issues_with=_route_missing())
+    with pytest.raises(ToolError) as exc:
+        await run_list("agent_insights_issue", project_id="p-1", client=fake)
+    assert str(exc.value) == NO_API_SENTENCE
+    assert fake.project_reads == 1
+
+
+@pytest.mark.anyio
+async def test_issues_route_missing_by_project_name_is_not_a_did_you_mean() -> None:
+    fake = FakeOpikClient(
+        projects={"content": [{"id": "p-1", "name": "demo"}], "total": 1},
+        fail_issues_with=_route_missing(),
+    )
+    with pytest.raises(ToolError) as exc:
+        await run_list("agent_insights_issue", project_name="demo", client=fake)
+    assert str(exc.value) == NO_API_SENTENCE
+
+
+@pytest.mark.anyio
+async def test_issues_404_with_an_unreadable_project_keeps_the_original_error() -> None:
+    """A bad id, an unknown OSS workspace or a wrong base URL also 404 the
+    issues call; then the project does not read either, and the sentence would
+    send the agent after the wrong fix."""
+    fake = FakeOpikClient(
+        fail_issues_with=_route_missing(),
+        project_error=OpikNotFoundError("project 'p-1' not found (404)."),
+    )
+    with pytest.raises(ToolError) as exc:
+        await run_list("agent_insights_issue", project_id="p-1", client=fake)
+    assert str(exc.value) != NO_API_SENTENCE
+    assert isinstance(exc.value.__cause__, OpikNotFoundError)
+
+
+@pytest.mark.anyio
+async def test_unknown_project_name_for_issues_never_reaches_the_issues_route() -> None:
+    fake = FakeOpikClient(fail_issues_with=_route_missing())
+    with pytest.raises(ToolError) as exc:
+        await run_list("agent_insights_issue", project_name="nope", client=fake)
+    assert str(exc.value) != NO_API_SENTENCE
+    assert fake.last_kwargs.get("project_id") is None
+    assert fake.project_reads == 0
+
+
+@pytest.mark.anyio
+async def test_other_issues_failures_are_not_probed() -> None:
+    fake = FakeOpikClient(fail_issues_with=OpikServerError("boom"))
+    with pytest.raises(ToolError) as exc:
+        await run_list("agent_insights_issue", project_id="p-1", client=fake)
+    assert str(exc.value) != NO_API_SENTENCE
+    assert fake.project_reads == 0
 
 
 # --- the empty issue list explains the project's Diagnostics state -------- #

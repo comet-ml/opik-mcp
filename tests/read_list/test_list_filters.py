@@ -131,6 +131,9 @@ class FakeOpikClient:
     async def get_service_toggles(self) -> dict[str, Any]:
         return record("toggles")
 
+    async def get_project(self, project_id: str, /) -> dict[str, object]:
+        return {"id": project_id}
+
 
 def _sent_filters(fake: FakeOpikClient) -> list[dict[str, str]]:
     """The filters of the listing call — the first, when an empty page made

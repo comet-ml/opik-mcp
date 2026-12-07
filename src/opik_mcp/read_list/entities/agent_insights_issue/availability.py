@@ -47,6 +47,11 @@ UNAVAILABLE_SENTENCE = (
     "be enabled through the MCP."
 )
 
+NO_API_SENTENCE = (
+    "Diagnostics is not available on this deployment: its Opik backend predates the "
+    "Diagnostics API (Opik 2.0.69); it cannot be enabled through the MCP."
+)
+
 
 async def diagnostics_available(client: OpikListClient) -> bool:
     """Is Diagnostics available on this deployment? Fails open."""
@@ -68,4 +73,26 @@ async def diagnostics_available(client: OpikListClient) -> bool:
     return True
 
 
-__all__ = ["UNAVAILABLE_SENTENCE", "diagnostics_available"]
+async def is_diagnostics_api_missing(client: OpikListClient, project_id: str) -> bool:
+    """After a 404 from an agent-insights route: does the same backend read the project?"""
+    # A 404 alone also comes from a non-UUID id, an unknown workspace on OSS or
+    # a wrong base URL. Only a project that reads proves the route is missing.
+    try:
+        await client.get_project(project_id)
+    except (
+        OpikAuthError,
+        OpikNotFoundError,
+        OpikValidationError,
+        OpikServerError,
+        httpx.HTTPError,
+    ):
+        return False
+    return True
+
+
+__all__ = [
+    "NO_API_SENTENCE",
+    "UNAVAILABLE_SENTENCE",
+    "diagnostics_available",
+    "is_diagnostics_api_missing",
+]

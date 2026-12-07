@@ -27,8 +27,10 @@ from opik_mcp.client.errors import backend_reason, note_backend_401
 from opik_mcp.client.opik import OpikClient
 from opik_mcp.config import Settings
 from opik_mcp.read_list.entities.agent_insights_issue.availability import (
+    NO_API_SENTENCE,
     UNAVAILABLE_SENTENCE,
     diagnostics_available,
+    is_diagnostics_api_missing,
 )
 from opik_mcp.read_list.errors import EntityArgValidationError
 from opik_mcp.read_list.project_scope import resolve_project_id
@@ -207,7 +209,16 @@ async def retry(
 
     A 404 on trigger means the project has no job: a missing prerequisite, not
     a lost resource, so name the fix.
+
+    A 404 on enable is an unknown project, or a backend from before the jobs
+    API (Opik 2.0.70). Reading the project tells them apart.
     """
+    if (
+        op.name == "agent_insights_job.enable"
+        and resp.status_code == 404
+        and await is_diagnostics_api_missing(client, request.path.rsplit("/", 1)[-1])
+    ):
+        raise refuse(op, "", NO_API_SENTENCE, "diagnostics_unavailable")
     if op.name == "agent_insights_job.enable" and resp.status_code == 409:
         request = WireRequest(request.path, {"status": "enabled"}, method="PATCH")
         resp = await client.write_json(request.method or op.method, request.path, request.body)
