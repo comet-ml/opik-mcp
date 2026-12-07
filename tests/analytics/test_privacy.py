@@ -465,23 +465,25 @@ async def test_a_refused_filter_records_its_field_and_operator_and_no_value(
 
 
 @pytest.mark.parametrize(
-    "kwargs",
+    ("filters", "sort", "since"),
     [
-        {"filters": f"name = {FORBIDDEN[1]}"},
-        {"sort": FORBIDDEN[5]},
-        {"since": FORBIDDEN[6]},
+        (f"name = {FORBIDDEN[1]}", None, None),
+        (None, FORBIDDEN[5], None),
+        (None, None, FORBIDDEN[6]),
     ],
 )
 @pytest.mark.anyio
 async def test_a_failure_with_no_refused_clause_records_no_oql_reject(
-    recorder: _Recorder, kwargs: dict[str, Any]
+    recorder: _Recorder, filters: str | None, sort: str | None, since: str | None
 ) -> None:
     from mcp.server.fastmcp.exceptions import ToolError
 
     from opik_mcp.server.tools.list import list_entities
 
     with pytest.raises(ToolError):
-        await list_entities(entity_type="trace", project_id="p-1", **kwargs)
+        await list_entities(
+            entity_type="trace", project_id="p-1", filters=filters, sort=sort, since=since
+        )
     props = _tool_called(recorder.events)
     assert props["error_kind"] == "validation"
     assert "oql_reject" not in props
