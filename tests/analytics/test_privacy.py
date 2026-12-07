@@ -367,6 +367,7 @@ async def test_list_props_record_the_search_shape_without_values(
     assert props["sort_field"] == "feedback_scores.*"
     assert props["has_window"] == "true"
     assert props["has_search"] == "true"
+    assert "oql_reject" not in props
 
 
 @pytest.mark.anyio
@@ -422,6 +423,70 @@ async def test_list_validation_failures_record_their_class_and_nothing_else(
     assert props["success"] == "false"
     assert props["error_kind"] == "validation"
     assert props["cause_type"] == expected_cause
+
+
+# A field name must be a bare word, so the canaries used as one lose their '-'.
+_CANARY_WORD = FORBIDDEN[0].replace("-", "_")
+
+
+@pytest.mark.parametrize(
+    ("filters", "expected_reject"),
+    [
+        ("output is_not_empty", "output:is_not_empty"),
+        # A dictionary key and a value, both the caller's: the key is dropped,
+        # the field kept.
+        (f'output_json."{FORBIDDEN[0]}" in ("{FORBIDDEN[1]}")', "output_json:in"),
+        # An unknown field and an operator the table does not have.
+        (f'{_CANARY_WORD} {_CANARY_WORD} "{FORBIDDEN[2]}"', "other:other"),
+        (f'start_time > "{FORBIDDEN[3]}"', "start_time:>"),
+        ('usage.total_tokens contains "1"', "usage.total_tokens:contains"),
+        (f"usage.{_CANARY_WORD} > 5", "other:>"),
+        # Several issues: the first one, as for the exception class.
+        ('duration > "slow" AND output is_not_empty', "duration:>"),
+        # A clause refused before a syntax error still names itself.
+        (f"output is_not_empty AND name = {FORBIDDEN[1]}", "output:is_not_empty"),
+    ],
+)
+@pytest.mark.anyio
+async def test_a_refused_filter_records_its_field_and_operator_and_no_value(
+    recorder: _Recorder, filters: str, expected_reject: str
+) -> None:
+    from mcp.server.fastmcp.exceptions import ToolError
+
+    from opik_mcp.server.tools.list import list_entities
+
+    with pytest.raises(ToolError):
+        await list_entities(entity_type="trace", project_id=PROJECT_1, filters=filters)
+    _assert_no_leak(recorder.events)
+    assert _CANARY_WORD not in json.dumps(recorder.events)
+    props = _tool_called(recorder.events)
+    assert props["error_kind"] == "validation"
+    assert props["oql_reject"] == expected_reject
+
+
+@pytest.mark.parametrize(
+    ("filters", "sort", "since"),
+    [
+        (f"name = {FORBIDDEN[1]}", None, None),
+        (None, FORBIDDEN[5], None),
+        (None, None, FORBIDDEN[6]),
+    ],
+)
+@pytest.mark.anyio
+async def test_a_failure_with_no_refused_clause_records_no_oql_reject(
+    recorder: _Recorder, filters: str | None, sort: str | None, since: str | None
+) -> None:
+    from mcp.server.fastmcp.exceptions import ToolError
+
+    from opik_mcp.server.tools.list import list_entities
+
+    with pytest.raises(ToolError):
+        await list_entities(
+            entity_type="trace", project_id=PROJECT_1, filters=filters, sort=sort, since=since
+        )
+    props = _tool_called(recorder.events)
+    assert props["error_kind"] == "validation"
+    assert "oql_reject" not in props
 
 
 # --- failure paths: error_kind / exception_type / http_status MUST be bucketed -- #

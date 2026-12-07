@@ -19,7 +19,7 @@ from __future__ import annotations
 import difflib
 import json
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Final, Literal
 
 from opik_mcp.read_list.errors import EntityArgValidationError
@@ -54,6 +54,9 @@ class OQLIssue:
     message: str
     position: int | None = None
     """Cursor offset into the query for syntax errors; None for semantic ones."""
+    shape: str | None = None
+    """``<field>:<operator>`` of the clause the issue is about, for analytics;
+    None for an issue no single clause owns (syntax, unsupported entity)."""
 
 
 class OQLError(EntityArgValidationError):
@@ -62,9 +65,9 @@ class OQLError(EntityArgValidationError):
     Subclasses ``EntityArgValidationError`` so the analytics wrapper buckets
     it as validation/400 like the other list-argument failures. Instantiating
     ``OQLError`` yields the per-kind subclass of the first issue (``OQLSyntaxError``
-    etc.): analytics records only exception class names, so the class is how
-    "which kind of mistake do agents make" reaches a dashboard without the
-    string itself ever leaving the process.
+    etc.): analytics records the class and the first issue's ``reject_shape``,
+    so "which kind of mistake on which field and operator" reaches a dashboard
+    without the string itself ever leaving the process.
     """
 
     def __new__(cls, _vocabulary: Vocabulary, _query: str, issues: list[OQLIssue]) -> OQLError:
@@ -81,6 +84,13 @@ class OQLError(EntityArgValidationError):
     @property
     def kinds(self) -> tuple[IssueKind, ...]:
         return tuple(i.kind for i in self.issues)
+
+    @property
+    def reject_shape(self) -> str | None:
+        """The first issue's clause shape: the same issue the exception class
+        is chosen from, so one event never pairs one issue's class with
+        another's clause, and the property stays a single bounded value."""
+        return self.issues[0].shape if self.issues else None
 
     def _render(self) -> str:
         lines = [f"Invalid filters for {self.vocabulary.entity_type}:"]
@@ -122,6 +132,27 @@ _KIND_CLASSES: Final[dict[IssueKind, type[OQLError]]] = {
     "bad_value": OQLBadValueError,
     "unsupported_entity": OQLUnsupportedEntityError,
 }
+
+
+_OPERATORS: Final = frozenset(op for ops in OPERATORS_BY_TYPE.values() for op in ops)
+
+
+def _shape(vocabulary: Vocabulary, field: str, operator: str) -> str:
+    """``<field>:<operator>`` with both halves taken from fixed tables.
+
+    The parser accepts any word as an operator and any name as a field, so
+    either can be the caller's text; it becomes ``other``. A key never takes
+    part (``output_json.answer`` is ``output_json``) except the ``usage.<x>``
+    names, which are fields of the vocabulary themselves.
+    """
+    known_field = field if field in vocabulary.filter_fields else "other"
+    known_operator = operator if operator in _OPERATORS else "other"
+    return f"{known_field}:{known_operator}"
+
+
+def _raw_shape(vocabulary: Vocabulary, raw: RawClause) -> str:
+    name = f"usage.{raw.key}" if raw.field == "usage" and raw.key is not None else raw.field
+    return _shape(vocabulary, name, raw.operator)
 
 
 def _validate(
@@ -387,7 +418,7 @@ def compile_filters(
         for raw in clauses_before_error(parser):
             clause, issue = _validate(vocabulary, raw)
             if issue is not None:
-                issues.append(issue)
+                issues.append(replace(issue, shape=_raw_shape(vocabulary, raw)))
         issues.append(
             OQLIssue("syntax", f"Syntax error at position {e.position}: {e.message}", e.position)
         )
@@ -396,7 +427,7 @@ def compile_filters(
     for raw in raw_clauses:
         clause, issue = _validate(vocabulary, raw)
         if issue is not None:
-            issues.append(issue)
+            issues.append(replace(issue, shape=_raw_shape(vocabulary, raw)))
         elif clause is not None:
             compiled.append(clause)
     if issues:
@@ -472,6 +503,7 @@ def split_param_clauses(
                         "bad_operator",
                         f"'{clause['field']}' can appear only once: the backend takes it as a "
                         f"single '{spec.param}' parameter, so two clauses cannot both apply.",
+                        shape=_shape(vocabulary, clause["field"], clause["operator"]),
                     )
                 ],
             )
