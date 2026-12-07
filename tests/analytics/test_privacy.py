@@ -456,7 +456,7 @@ async def test_a_refused_filter_records_its_field_and_operator_and_no_value(
     from opik_mcp.server.tools.list import list_entities
 
     with pytest.raises(ToolError):
-        await list_entities(entity_type="trace", project_id="p-1", filters=filters)
+        await list_entities(entity_type="trace", project_id=PROJECT_1, filters=filters)
     _assert_no_leak(recorder.events)
     assert _CANARY_WORD not in json.dumps(recorder.events)
     props = _tool_called(recorder.events)
@@ -482,7 +482,7 @@ async def test_a_failure_with_no_refused_clause_records_no_oql_reject(
 
     with pytest.raises(ToolError):
         await list_entities(
-            entity_type="trace", project_id="p-1", filters=filters, sort=sort, since=since
+            entity_type="trace", project_id=PROJECT_1, filters=filters, sort=sort, since=since
         )
     props = _tool_called(recorder.events)
     assert props["error_kind"] == "validation"
