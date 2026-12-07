@@ -10,7 +10,7 @@ from opik_mcp.analytics.wrappers import instrument_tool
 from opik_mcp.read_list.entities.project_metric.catalog import INTERVALS as METRIC_INTERVALS
 from opik_mcp.read_list.entities.project_metric.catalog import METRICS as METRIC_TYPES
 from opik_mcp.read_list.list_tool import page_facts, run_list
-from opik_mcp.read_list.oql import filter_field_names
+from opik_mcp.read_list.oql import OQLError, filter_field_names
 from opik_mcp.read_list.registry import VOCABULARIES
 from opik_mcp.read_list.sorting import sort_field_label
 from opik_mcp.read_list.visibility import DEFAULT_LISTABLE_TYPES
@@ -57,7 +57,18 @@ def _list_props(_result: Any, kwargs: dict[str, Any]) -> dict[str, str]:
     }
 
 
-@instrument_tool("list", props_fn=_list_props)
+def _list_failure_props(cause: BaseException) -> dict[str, str]:
+    """``oql_reject=<field>:<operator>`` for a refused filter, so a dashboard
+    can count which filters agents get wrong; ``exception_type`` alone says
+    only which kind of mistake. Bounded by ``OQLError.reject_shape``: fixed
+    field and operator tables, one value per call, no filter value or key.
+    Absent for a syntax error, which has no clause to name."""
+    if isinstance(cause, OQLError) and cause.reject_shape is not None:
+        return {"oql_reject": cause.reject_shape}
+    return {}
+
+
+@instrument_tool("list", props_fn=_list_props, failure_props_fn=_list_failure_props)
 async def list_entities(
     entity_type: Annotated[
         str,
