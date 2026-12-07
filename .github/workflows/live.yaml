@@ -124,7 +124,7 @@ jobs:
 
       - name: Generate _version.py (required before any uv build)
         run: make version
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - name: Install Python
         run: uv python install 3.13
       - name: Install dependencies
@@ -199,7 +199,7 @@ jobs:
       - name: Generate _version.py (required before any uv build)
         if: steps.configured.outputs.ok == 'true'
         run: make version
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         if: steps.configured.outputs.ok == 'true'
       - name: Install Python
         if: steps.configured.outputs.ok == 'true'
