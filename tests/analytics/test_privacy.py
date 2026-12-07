@@ -32,6 +32,8 @@ import pytest
 from opik_mcp.identity.context import OAUTH_ACCESS_TOKEN_PREFIX
 from tests.factories import make_settings
 
+PROJECT_1 = "00000000-0000-4000-8000-000000000001"
+
 # Substrings that must NEVER appear in any analytics event. Each one is a
 # realistic free-text payload a user might pass, chosen to be globally unique
 # inside the test process so even a partial leak would trigger.
@@ -377,7 +379,7 @@ async def test_list_props_shape_signals_are_false_on_a_bare_call(
         "opik_mcp.server.tools.list.run_list",
         lambda **_kw: _noop_coroutine("[list: trace | filters: …]\n"),
     )
-    await list_entities(entity_type="trace", project_id="p-1")
+    await list_entities(entity_type="trace", project_id=PROJECT_1)
     props = _tool_called(recorder.events)
     assert props["has_filters"] == "false"
     assert props["filter_fields"] == ""
@@ -411,7 +413,7 @@ async def test_list_validation_failures_record_their_class_and_nothing_else(
     from opik_mcp.server.tools.list import list_entities
 
     with pytest.raises(ToolError):
-        await list_entities(entity_type="trace", project_id="p-1", **kwargs)
+        await list_entities(entity_type="trace", project_id=PROJECT_1, **kwargs)
     _assert_no_leak(recorder.events)
     payload = json.dumps(recorder.events)
     for value in kwargs.values():
