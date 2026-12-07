@@ -292,8 +292,7 @@ Boundaries:
 - A score asked for by a name close to one the records hold is refused
   (`accuracy_v2` on a page holding only `accuracy_v1`), even when it is a real
   score with no value there.
-- The record-shapes PR starts CI only when the `COMET_ACTION_CREATE_PR` secret
-  exists in the repo. Without it, close and reopen the PR.
+- The record-shapes PR is opened with a comet-ci App token, so its CI starts.
 - The UI serves retired link shapes through a shim that fills in the
   reader's last project, so an old-shape link opens the wrong project. Every
   link goes through `project_page_url`, which accepts only `ProjectArea`.
