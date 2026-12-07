@@ -164,10 +164,13 @@ def _validate(
 
     valid_ops = OPERATORS_BY_TYPE[ftype]
     if raw.operator not in valid_ops:
+        hint = (
+            _per_key_emptiness_hint(vocabulary, field) if raw.operator in NO_VALUE_OPERATORS else ""
+        )
         return None, OQLIssue(
             "bad_operator",
             f"Operator '{raw.operator}' is not valid for '{field}' ({ftype}). "
-            f"Valid: {', '.join(valid_ops)}.",
+            f"Valid: {', '.join(valid_ops)}.{hint}",
         )
 
     issue = _validate_value(vocabulary, field, ftype, key, raw)
@@ -236,6 +239,40 @@ def _unknown_field(vocabulary: Vocabulary, field: str) -> OQLIssue:
     return OQLIssue("unknown_field", f"Unknown field '{field}'.{hint} Fields: {', '.join(names)}.")
 
 
+def _json_twin(vocabulary: Vocabulary, field: str) -> str | None:
+    """The dictionary field that addresses ``field``'s keys, e.g. ``output_json`` for ``output``."""
+    twin = f"{field}_json"
+    return twin if vocabulary.filter_fields.get(twin) == "dictionary" else None
+
+
+def _whole_field(vocabulary: Vocabulary, json_field: str) -> str | None:
+    """The whole-body field a ``*_json`` dictionary field is the per-key view of."""
+    whole = json_field.removesuffix("_json")
+    if whole == json_field or _json_twin(vocabulary, whole) != json_field:
+        return None
+    return whole
+
+
+def _json_key_notes(json_field: str, whole_field: str) -> str:
+    # The backend reads a key with JSON_VALUE, which gives '' for an object or
+    # array, so such a key passes is_empty and fails is_not_empty.
+    return (
+        f" A key holding an object or array reads as empty; name a value under it: "
+        f'{json_field}."<key>.<leaf>". A page\'s fields: line names keys as {whole_field}.<key>.'
+    )
+
+
+def _per_key_emptiness_hint(vocabulary: Vocabulary, field: str) -> str:
+    """Point a whole-body emptiness check at the per-key filter the backend supports."""
+    json_field = _json_twin(vocabulary, field)
+    if json_field is None:
+        return ""
+    return (
+        f" Emptiness is checked per key: {json_field}.<key> is_empty|is_not_empty."
+        f"{_json_key_notes(json_field, field)}"
+    )
+
+
 def _validate_value(
     vocabulary: Vocabulary, field: str, ftype: str, key: str | None, raw: RawClause
 ) -> OQLIssue | None:
@@ -250,6 +287,13 @@ def _validate_value(
                 "bad_value",
                 f"'{field}' needs a key: write {field}.<key>, "
                 f'e.g. {field}.question contains "refund".',
+            )
+        whole_field = _whole_field(vocabulary, field)
+        if whole_field is not None:
+            return OQLIssue(
+                "bad_value",
+                f"'{field}' needs a key: write {field}.<key>, e.g. {field}.answer is_not_empty."
+                f"{_json_key_notes(field, whole_field)}",
             )
         return OQLIssue(
             "bad_value",
@@ -277,7 +321,9 @@ def _validate_value(
         return None
     if raw.value.strip() == "":
         return OQLIssue(
-            "bad_value", f"Empty value for '{field}': the backend rejects blank filter values."
+            "bad_value",
+            f"Empty value for '{field}': the backend rejects blank filter values."
+            f"{_per_key_emptiness_hint(vocabulary, field)}",
         )
     spec = vocabulary.param_fields.get(field)
     if spec is not None and spec.value_form == "uuid":
