@@ -181,6 +181,9 @@ class StubBackend:
     agent_insights_job: dict[str, object] | None = field(
         default_factory=lambda: fill("agent_insights_job")
     )
+    #: ``False`` is an Opik from before the Diagnostics API (2.0.69): every
+    #: agent-insights route answers Jersey's 404 for an unmatched path.
+    has_agent_insights_api: bool = True
     #: Diagnostics issues the project has, newest-seen first. Keyed by status
     #: so a probe can ask for the closed ones the default page leaves out.
     issues: list[dict[str, object]] = field(default_factory=lambda: [_issue()])
@@ -259,6 +262,8 @@ class StubBackend:
             return 400, {"errors": ["name must be unique"], "trace": "stub internals"}
         if any(fragment in path for fragment in self.forbidding):
             return 403, {"message": "stub forbids this path"}
+        if not self.has_agent_insights_api and path.startswith("/v1/private/agent-insights/"):
+            return 404, {"code": 404, "message": "HTTP 404 Not Found"}
         if method == "POST" and path == "/opik/auth-oauth":
             return 200, load("oauth_introspection", workspace=self.oauth_workspace)
         if method == "POST" and path == ANALYTICS_PATH:

@@ -119,6 +119,10 @@ project if set, tool selection, the link rule, and today's UTC date.
 - trace, span and thread need `project_id` or `project_name`. A misspelled
   name gets the closest project name back: on a 404 the projects endpoint is
   asked whether the name exists (`_refuse_unknown_project`).
+- An explicit `project_id` that is not a UUID is refused before any call,
+  naming `project_name` instead (`refuse_non_uuid_project_id`): the backend
+  answers such an id with 404, which reads as "not found". On `read` this
+  applies only to the types that need a project; the others ignore `project_id`.
 - An entity with its own runner (`project_metric`, the dataset comparison) takes the call from `run_list`.
 - Columns are id, name, `list_extra_fields`, then the sort and filter fields.
   Cells past `_TRUNCATE_AT` are cut and counted; `url` cells never are.

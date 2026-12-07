@@ -38,6 +38,7 @@ from opik_mcp.read_list import record_shapes
 from opik_mcp.read_list.errors import EntityArgValidationError
 from opik_mcp.read_list.handler import EntityHandler
 from opik_mcp.read_list.paging import short_list
+from opik_mcp.read_list.project_scope import refuse_non_uuid_project_id
 from opik_mcp.read_list.projection import FieldsError, marker, normalise, project_record, unset
 from opik_mcp.read_list.registry import URI_PATTERNS, resolve_entity_type
 from opik_mcp.read_list.size import compact_json, estimate_tokens, size_header
@@ -176,6 +177,13 @@ async def run_read(
             f"e.g. read('{entity_type}', '<{entity_type}_id>', project_id='<uuid>')."
         )
         raise ToolError(str(err)) from err
+
+    if handler.needs_project:
+        # Only these reads send project_id; the rest ignore it, as documented.
+        try:
+            refuse_non_uuid_project_id(project_id)
+        except EntityArgValidationError as refusal:
+            raise ToolError(str(refusal)) from refusal
 
     # No entity takes a kwarg beyond its id, its project scope and its
     # window: what used to arrive as free-form extras is now the declared

@@ -20,6 +20,8 @@ Each open issue becomes one shortlist item with `signal=diagnostics`: `trace_id`
 | not enabled for this project, or turned off | Ask the user once, in one sentence: "Enable daily Diagnostics for `<project>`? First results take a few minutes." On yes: `enable`, then `trigger`, report the link, continue. On no: continue and say the shortlist was built without Diagnostics. |
 | not available on this deployment | Continue, and say once that this deployment has no Diagnostics. Do not offer to enable it. |
 
+The "not available on this deployment" sentence can also come back as a tool error, from a backend too old to have Diagnostics. Treat it the same way.
+
 ## Coverage line
 
 **A non-empty list is not the whole answer either.** It ends with what the

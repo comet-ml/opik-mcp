@@ -23,6 +23,9 @@ from opik_mcp.read_list.list_tool import page_facts, run_list
 from opik_mcp.read_list.oql import OQLError
 from tests.hermetic.fixtures import record
 
+PROJECT_1 = "00000000-0000-4000-8000-000000000001"
+PROJECT_2 = "00000000-0000-4000-8000-000000000002"
+
 
 @pytest.fixture
 def anyio_backend() -> str:
@@ -131,6 +134,9 @@ class FakeOpikClient:
     async def get_service_toggles(self) -> dict[str, Any]:
         return record("toggles")
 
+    async def get_project(self, project_id: str, /) -> dict[str, object]:
+        return {"id": project_id}
+
 
 def _sent_filters(fake: FakeOpikClient) -> list[dict[str, str]]:
     """The filters of the listing call — the first, when an empty page made
@@ -195,7 +201,7 @@ async def test_trace_list_without_filters_still_hides_non_sdk_sources() -> None:
     """Mirrors the UI's Logs page: evaluator/playground/experiment traces are
     not application traffic and would otherwise dominate a triage list."""
     fake = FakeOpikClient()
-    await run_list("trace", project_id="p-1", client=fake)
+    await run_list("trace", project_id=PROJECT_1, client=fake)
     assert _sent_filters(fake) == [SDK_SOURCE]
     assert fake.last_kwargs.get("should_truncate") is True
 
@@ -203,7 +209,7 @@ async def test_trace_list_without_filters_still_hides_non_sdk_sources() -> None:
 @pytest.mark.anyio
 async def test_naming_source_disables_the_default() -> None:
     fake = FakeOpikClient()
-    await run_list("trace", project_id="p-1", filters='source = "evaluator"', client=fake)
+    await run_list("trace", project_id=PROJECT_1, filters='source = "evaluator"', client=fake)
     assert _sent_filters(fake) == [
         {"field": "source", "operator": "=", "key": "", "value": "evaluator"}
     ]
@@ -215,7 +221,7 @@ async def test_empty_result_under_the_default_source_says_how_to_widen_it() -> N
     found' under the sdk default. The agent needs to learn why in that reply,
     and how many it is missing."""
     fake = SourceAwareClient(hidden=20)
-    out = await run_list("trace", project_id="p-1", client=fake)
+    out = await run_list("trace", project_id=PROJECT_1, client=fake)
     assert _applied(out) == '[list: trace | filters: source = "sdk"]'
     assert "No traces found." in out
     assert "20 traces match without the default" in out
@@ -228,7 +234,7 @@ async def test_empty_result_under_the_default_source_says_how_to_widen_it() -> N
 @pytest.mark.anyio
 async def test_the_widening_probe_is_one_row_wide_and_drops_only_the_default() -> None:
     fake = SourceAwareClient()
-    await run_list("trace", project_id="p-1", filters="duration > 5", size=50, client=fake)
+    await run_list("trace", project_id=PROJECT_1, filters="duration > 5", size=50, client=fake)
     listing, probe = fake.list_calls
     assert json.loads(listing["filters"]) == [
         {"field": "duration", "operator": ">", "key": "", "value": "5"},
@@ -245,14 +251,14 @@ async def test_the_widening_probe_is_one_row_wide_and_drops_only_the_default() -
 async def test_a_genuinely_empty_project_earns_no_source_hint() -> None:
     """The hint is earned by asking, not guessed from the clauses. A project
     with nothing under any source gets the plain answer."""
-    out = await run_list("trace", project_id="p-1", client=FakeOpikClient())
+    out = await run_list("trace", project_id=PROJECT_1, client=FakeOpikClient())
     assert out.splitlines()[-1] == "No traces found."
 
 
 @pytest.mark.anyio
 async def test_empty_result_with_an_explicit_source_carries_no_hint() -> None:
     out = await run_list(
-        "trace", project_id="p-1", filters='source = "evaluator"', client=FakeOpikClient()
+        "trace", project_id=PROJECT_1, filters='source = "evaluator"', client=FakeOpikClient()
     )
     assert "No traces found." in out
     assert "playground" not in out
@@ -265,7 +271,7 @@ async def test_the_agents_own_filters_no_longer_silence_the_hint_when_it_is_true
     hint is earned by the probe now, whatever the caller filtered on (see
     ``list_empty_page.without_default`` for the case that ended the guess)."""
     fake = SourceAwareClient(hidden=20)
-    out = await run_list("trace", project_id="p-1", filters="duration > 5", client=fake)
+    out = await run_list("trace", project_id=PROJECT_1, filters="duration > 5", client=fake)
     assert "20 traces match without the default" in out
 
 
@@ -273,7 +279,9 @@ async def test_the_agents_own_filters_no_longer_silence_the_hint_when_it_is_true
 async def test_the_agents_own_filters_on_an_empty_project_carry_no_hint() -> None:
     """A ``duration > 5000`` query on a project with nothing under any source:
     nothing was hidden, so nothing is said about hiding."""
-    out = await run_list("trace", project_id="p-1", filters="duration > 5", client=FakeOpikClient())
+    out = await run_list(
+        "trace", project_id=PROJECT_1, filters="duration > 5", client=FakeOpikClient()
+    )
     assert "No traces found." in out
     assert "playground" not in out
 
@@ -282,7 +290,7 @@ async def test_the_agents_own_filters_on_an_empty_project_carry_no_hint() -> Non
 async def test_a_sort_does_not_suppress_the_source_hint() -> None:
     """Sorting changes order, not membership — the empty page still needs the why."""
     out = await run_list(
-        "trace", project_id="p-1", sort="duration desc", client=SourceAwareClient()
+        "trace", project_id=PROJECT_1, sort="duration desc", client=SourceAwareClient()
     )
     assert "playground" in out
 
@@ -293,7 +301,7 @@ async def test_window_with_traffic_inside_it_points_at_the_source_default() -> N
     sdk default hid it (experiment/evaluator traces). Say so."""
     fake = SourceAwareClient(
         projects=_page(
-            [{"id": "p-1", "name": "demo", "last_updated_trace_at": "2026-09-08T10:00:00Z"}]
+            [{"id": PROJECT_1, "name": "demo", "last_updated_trace_at": "2026-09-08T10:00:00Z"}]
         )
     )
     out = await run_list("trace", project_name="demo", since="2026-09-08T00:00:00Z", client=fake)
@@ -304,7 +312,7 @@ async def test_window_with_traffic_inside_it_points_at_the_source_default() -> N
 @pytest.mark.anyio
 async def test_header_echoes_the_applied_filter_including_the_default() -> None:
     fake = FakeOpikClient(traces=_page([{"id": "t-1", "name": "chat"}]))
-    out = await run_list("trace", project_id="p-1", filters="duration > 5000", client=fake)
+    out = await run_list("trace", project_id=PROJECT_1, filters="duration > 5000", client=fake)
     first_line = _applied(out)
     assert first_line == '[list: trace | filters: duration > 5000 AND source = "sdk"]'
 
@@ -312,7 +320,7 @@ async def test_header_echoes_the_applied_filter_including_the_default() -> None:
 @pytest.mark.anyio
 async def test_header_shows_the_default_source_alone_when_nothing_was_asked() -> None:
     fake = FakeOpikClient(traces=_page([{"id": "t-1", "name": "chat"}]))
-    out = await run_list("trace", project_id="p-1", client=fake)
+    out = await run_list("trace", project_id=PROJECT_1, client=fake)
     assert _applied(out) == '[list: trace | filters: source = "sdk"]'
 
 
@@ -322,7 +330,9 @@ async def test_header_shows_the_default_source_alone_when_nothing_was_asked() ->
 @pytest.mark.anyio
 async def test_invalid_filters_surface_the_self_healing_message() -> None:
     with pytest.raises(ToolError) as ei:
-        await run_list("trace", project_id="p-1", filters="durration > 5", client=FakeOpikClient())
+        await run_list(
+            "trace", project_id=PROJECT_1, filters="durration > 5", client=FakeOpikClient()
+        )
     assert "Did you mean 'duration'?" in str(ei.value)
     assert isinstance(ei.value.__cause__, OQLError)
 
@@ -335,7 +345,7 @@ async def test_filters_on_an_unsupported_type_name_the_supported_ones() -> None:
 
 @pytest.mark.anyio
 async def test_empty_filters_on_an_unsupported_type_is_the_same_as_none() -> None:
-    fake = FakeOpikClient(projects=_page([{"id": "p-1", "name": "demo"}]))
+    fake = FakeOpikClient(projects=_page([{"id": PROJECT_1, "name": "demo"}]))
     out = await run_list("project", filters="", client=fake)
     assert "filters" not in fake.project_kwargs
     assert "should_truncate" not in fake.project_kwargs
@@ -356,7 +366,7 @@ async def test_every_error_class_reaches_the_agent_through_the_tool(
     query: str, fragment: str
 ) -> None:
     with pytest.raises(ToolError) as ei:
-        await run_list("trace", project_id="p-1", filters=query, client=FakeOpikClient())
+        await run_list("trace", project_id=PROJECT_1, filters=query, client=FakeOpikClient())
     message = str(ei.value)
     assert message.startswith("Invalid filters for trace:")
     assert fragment in message
@@ -374,7 +384,7 @@ async def test_backend_timeout_is_reported_with_a_way_out() -> None:
             raise httpx.ReadTimeout("")
 
     with pytest.raises(ToolError) as ei:
-        await run_list("trace", project_id="p-1", search="order-42", client=TimingOut())
+        await run_list("trace", project_id=PROJECT_1, search="order-42", client=TimingOut())
     message = str(ei.value)
     assert "did not answer in time" in message
     assert "list('trace'" in message, "the call form is quoted as an agent would type it"
@@ -395,7 +405,7 @@ async def test_backend_unreachable__names_where_without_the_password(
     monkeypatch.setenv("OPIK_URL", "http://user:s3cret@localhost:5173/api")
 
     with pytest.raises(ToolError) as err:
-        await run_list("trace", project_id="p-1", client=_Unreachable())
+        await run_list("trace", project_id=PROJECT_1, client=_Unreachable())
 
     message = str(err.value)
     assert "All connection attempts failed (tried http://localhost:5173/api)" in message
@@ -414,7 +424,7 @@ async def test_backend_unreachable__on_the_hosted_server__names_no_address() -> 
     token = inbound_authorization.set("Bearer key")
     try:
         with pytest.raises(ToolError) as err:
-            await run_list("trace", project_id="p-1", client=_Unreachable())
+            await run_list("trace", project_id=PROJECT_1, client=_Unreachable())
     finally:
         inbound_authorization.reset(token)
 
@@ -442,7 +452,7 @@ async def test_trace_rows_carry_triage_columns_by_default() -> None:
             ]
         )
     )
-    out = await run_list("trace", project_id="p-1", client=fake)
+    out = await run_list("trace", project_id=PROJECT_1, client=fake)
     assert "id | name | start_time | duration_ms | error_type | total_estimated_cost" in out
     assert "t-1 | chat | 2026-09-08T10:00:00Z | 7124 | TimeoutError | 0.0042" in out
     assert "t-2 | chat |  | 120 |  | " in out
@@ -466,7 +476,7 @@ async def test_cells_are_compact_seconds_whole_ms_and_plain_decimals() -> None:
             ]
         )
     )
-    out = await run_list("trace", project_id="p-1", sort="end_time", client=fake)
+    out = await run_list("trace", project_id=PROJECT_1, sort="end_time", client=fake)
     assert "t-1 | completion | 2026-07-31T11:26:45Z | 82 | " in out
     assert "| 0.0000135 | 2026-07-31T11:26:46Z" in out
     assert "e-05" not in out
@@ -483,7 +493,7 @@ async def test_half_milliseconds_round_up_and_non_finite_values_render_empty() -
             ]
         )
     )
-    out = await run_list("trace", project_id="p-1", client=fake)
+    out = await run_list("trace", project_id=PROJECT_1, client=fake)
     assert "t-1 | a |  | 83 |  | " in out
     assert "t-2 | b |  |  |  | " in out
     assert "t-3 | c |  |  |  | -0.5" in out
@@ -498,7 +508,7 @@ async def test_a_404_for_a_project_that_exists_is_not_called_a_typo() -> None:
         async def list_traces(self, **kw: Any) -> dict[str, Any]:
             raise OpikNotFoundError("traces not found (404).")
 
-    fake = SomethingElseMissing(projects=_page([{"id": "p-1", "name": "demo"}]))
+    fake = SomethingElseMissing(projects=_page([{"id": PROJECT_1, "name": "demo"}]))
     with pytest.raises(ToolError, match=r"^Failed to list traces: traces not found \(404\)\.$"):
         await run_list("trace", project_name="demo", client=fake)
 
@@ -506,7 +516,7 @@ async def test_a_404_for_a_project_that_exists_is_not_called_a_typo() -> None:
 @pytest.mark.anyio
 async def test_dynamic_duration_columns_carry_the_ms_label() -> None:
     fake = FakeOpikClient(spans=_page([{"id": "s-1", "name": "llm", "ttft": 412.9}]))
-    out = await run_list("span", project_id="p-1", sort="ttft desc", client=fake)
+    out = await run_list("span", project_id=PROJECT_1, sort="ttft desc", client=fake)
     header = out.splitlines()[3]
     assert header.endswith("| error_type | ttft_ms")
     assert "| 413" in out
@@ -521,19 +531,22 @@ async def test_project_rows_show_when_the_last_trace_landed() -> None:
         projects=_page(
             [
                 {
-                    "id": "p-1",
+                    "id": PROJECT_1,
                     "name": "demo",
                     "created_at": "2026-01-01T00:00:00Z",
                     "last_updated_trace_at": "2026-09-08T09:15:22.123456Z",
                 },
-                {"id": "p-2", "name": "empty", "created_at": "2026-02-01T00:00:00Z"},
+                {"id": PROJECT_2, "name": "empty", "created_at": "2026-02-01T00:00:00Z"},
             ]
         )
     )
     out = await run_list("project", client=fake)
     assert "id | name | created_at | last_updated_trace_at" in out
-    assert "p-1 | demo | 2026-01-01T00:00:00Z | 2026-09-08T09:15:22Z" in out
-    assert "p-2 | empty | 2026-02-01T00:00:00Z | " in out
+    assert (
+        "00000000-0000-4000-8000-000000000001 | demo | 2026-01-01T00:00:00Z | 2026-09-08T09:15:22Z"
+        in out
+    )
+    assert "00000000-0000-4000-8000-000000000002 | empty | 2026-02-01T00:00:00Z | " in out
 
 
 # --- span: project-wide search --------------------------------------------- #
@@ -566,7 +579,9 @@ async def test_span_filters_search_the_whole_project() -> None:
 @pytest.mark.anyio
 async def test_span_rejects_trace_only_fields_with_the_span_field_list() -> None:
     with pytest.raises(ToolError) as ei:
-        await run_list("span", project_id="p-1", filters='thread_id = "t"', client=FakeOpikClient())
+        await run_list(
+            "span", project_id=PROJECT_1, filters='thread_id = "t"', client=FakeOpikClient()
+        )
     message = str(ei.value)
     assert "Unknown field 'thread_id'" in message
     assert "provider" in message
@@ -590,7 +605,7 @@ async def test_span_rows_carry_span_columns_by_default() -> None:
             ]
         )
     )
-    out = await run_list("span", project_id="p-1", client=fake)
+    out = await run_list("span", project_id=PROJECT_1, client=fake)
     assert "id | name | type | trace_id | duration_ms | model | error_type" in out
     assert "s-1 | openai.chat | llm | t-1 | 812 | gpt-4o | RateLimitError" in out
 
@@ -607,7 +622,7 @@ def _instant(value: str) -> datetime:
 async def test_relative_since_resolves_against_now(shorthand: str, delta: int) -> None:
     fake = FakeOpikClient()
     before = datetime.now(UTC)
-    await run_list("trace", project_id="p-1", since=shorthand, client=fake)
+    await run_list("trace", project_id=PROJECT_1, since=shorthand, client=fake)
     sent = fake.last_kwargs["from_time"]
     assert sent.endswith("Z")
     assert abs((before - _instant(sent)).total_seconds() - delta) < 5
@@ -617,7 +632,7 @@ async def test_relative_since_resolves_against_now(shorthand: str, delta: int) -
 @pytest.mark.anyio
 async def test_relative_since_is_echoed_as_written_plus_the_bound() -> None:
     fake = FakeOpikClient(traces=_page([{"id": "t-1", "name": "chat"}]))
-    out = await run_list("trace", project_id="p-1", since="30d", client=fake)
+    out = await run_list("trace", project_id=PROJECT_1, since="30d", client=fake)
     assert re.search(r"\| since: 30d \(\d{4}-\d\d-\d\dT\d\d:\d\dZ\)\]$", out.splitlines()[0])
 
 
@@ -627,7 +642,13 @@ async def test_empty_windowed_page_reports_the_projects_last_trace() -> None:
     looks the same as a project with no traffic. One project read tells them apart."""
     fake = FakeOpikClient(
         projects=_page(
-            [{"id": "p-1", "name": "demo", "last_updated_trace_at": "2026-07-31T11:26:45.360141Z"}]
+            [
+                {
+                    "id": PROJECT_1,
+                    "name": "demo",
+                    "last_updated_trace_at": "2026-07-31T11:26:45.360141Z",
+                }
+            ]
         )
     )
     out = await run_list("trace", project_name="demo", since="2026-08-09T00:00:00Z", client=fake)
@@ -638,8 +659,8 @@ async def test_empty_windowed_page_reports_the_projects_last_trace() -> None:
 
 @pytest.mark.anyio
 async def test_empty_windowed_page_on_a_project_without_traces_says_so() -> None:
-    fake = FakeOpikClient(projects=_page([{"id": "p-1", "name": "demo"}]))
-    out = await run_list("trace", project_id="p-1", since="1h", client=fake)
+    fake = FakeOpikClient(projects=_page([{"id": PROJECT_1, "name": "demo"}]))
+    out = await run_list("trace", project_id=PROJECT_1, since="1h", client=fake)
     assert "This project has no traces yet." in out
 
 
@@ -647,7 +668,7 @@ async def test_empty_windowed_page_on_a_project_without_traces_says_so() -> None
 async def test_empty_windowed_page_with_traffic_inside_the_window_adds_nothing() -> None:
     fake = FakeOpikClient(
         projects=_page(
-            [{"id": "p-1", "name": "demo", "last_updated_trace_at": "2026-09-08T10:00:00Z"}]
+            [{"id": PROJECT_1, "name": "demo", "last_updated_trace_at": "2026-09-08T10:00:00Z"}]
         )
     )
     out = await run_list(
@@ -667,7 +688,9 @@ async def test_unknown_project_name_suggests_the_closest_one() -> None:
             raise OpikNotFoundError("traces not found (404).")
 
     fake = NoSuchProject(
-        projects=_page([{"id": "p-1", "name": "Default Project"}, {"id": "p-2", "name": "probe"}])
+        projects=_page(
+            [{"id": PROJECT_1, "name": "Default Project"}, {"id": PROJECT_2, "name": "probe"}]
+        )
     )
     with pytest.raises(ToolError) as ei:
         await run_list("trace", project_name="Defualt Project", client=fake)
@@ -693,8 +716,8 @@ async def test_search_calls_get_a_longer_client_timeout(monkeypatch: pytest.Monk
         yield FakeOpikClient()
 
     monkeypatch.setattr(list_tool, "client_for_call", fake_factory)
-    await run_list("trace", project_id="p-1", search="order-42")
-    await run_list("trace", project_id="p-1")
+    await run_list("trace", project_id=PROJECT_1, search="order-42")
+    await run_list("trace", project_id=PROJECT_1)
     assert seen == [60.0, None]
 
 
@@ -703,7 +726,7 @@ async def test_iso_window_passes_through_and_is_echoed() -> None:
     fake = FakeOpikClient(traces=_page([{"id": "t-1", "name": "chat"}]))
     out = await run_list(
         "trace",
-        project_id="p-1",
+        project_id=PROJECT_1,
         since="2026-09-08T00:00:00Z",
         until="2026-09-08T12:00:00+00:00",
         client=fake,
@@ -719,7 +742,7 @@ async def test_iso_window_passes_through_and_is_echoed() -> None:
 @pytest.mark.anyio
 async def test_malformed_window_value_names_both_accepted_forms() -> None:
     with pytest.raises(ToolError) as ei:
-        await run_list("trace", project_id="p-1", since="yesterday", client=FakeOpikClient())
+        await run_list("trace", project_id=PROJECT_1, since="yesterday", client=FakeOpikClient())
     message = str(ei.value)
     assert "since" in message
     assert "'yesterday'" in message
@@ -732,7 +755,7 @@ async def test_until_before_since_is_rejected_locally() -> None:
     with pytest.raises(ToolError, match=r"until .* is before since"):
         await run_list(
             "trace",
-            project_id="p-1",
+            project_id=PROJECT_1,
             since="2026-09-08T12:00:00Z",
             until="2026-09-08T00:00:00Z",
             client=FakeOpikClient(),
@@ -746,7 +769,7 @@ async def test_window_order_is_checked_on_instants_not_strings() -> None:
     fake = FakeOpikClient()
     await run_list(
         "trace",
-        project_id="p-1",
+        project_id=PROJECT_1,
         since="2026-09-08T10:00:00Z",
         until="2026-09-08T10:00:00.500Z",
         client=fake,
@@ -758,7 +781,7 @@ async def test_window_order_is_checked_on_instants_not_strings() -> None:
 async def test_space_separated_date_is_rejected_before_the_backend_would() -> None:
     with pytest.raises(ToolError, match="Invalid since"):
         await run_list(
-            "trace", project_id="p-1", since="2026-09-08 10:00:00Z", client=FakeOpikClient()
+            "trace", project_id=PROJECT_1, since="2026-09-08 10:00:00Z", client=FakeOpikClient()
         )
 
 
@@ -890,7 +913,7 @@ async def test_a_filter_on_an_annotation_queue_gets_no_sdk_default_on_top() -> N
     fake = FakeOpikClient(traces=_page([{"id": "t-1", "name": "reply"}]))
     await run_list(
         "trace",
-        project_id="p-1",
+        project_id=PROJECT_1,
         filters=f'annotation_queue_ids contains "{QUEUE}"',
         client=fake,
     )
@@ -906,7 +929,7 @@ async def test_a_filter_on_an_experiment_gets_no_sdk_default_on_top() -> None:
     exemption a trace_id or thread_id drill-in already had."""
     fake = FakeOpikClient(traces=_page([{"id": "t-1", "name": "eval"}]))
     await run_list(
-        "trace", project_id="p-1", filters=f'experiment_id = "{EXPERIMENT}"', client=fake
+        "trace", project_id=PROJECT_1, filters=f'experiment_id = "{EXPERIMENT}"', client=fake
     )
     assert _sent_filters(fake) == [
         {"field": "experiment_id", "operator": "=", "key": "", "value": EXPERIMENT}
@@ -922,7 +945,7 @@ async def test_the_experiment_id_column_reads_the_nested_reference() -> None:
         traces=_page([{"id": "t-1", "name": "eval", "experiment": {"id": EXPERIMENT}}])
     )
     out = await run_list(
-        "trace", project_id="p-1", filters='experiment_id != "another"', client=fake
+        "trace", project_id=PROJECT_1, filters='experiment_id != "another"', client=fake
     )
     header, row = out.splitlines()[3], out.splitlines()[4]
     assert "experiment_id" in header
@@ -997,7 +1020,7 @@ async def test_pinning_one_metadata_key_leaves_a_sibling_keys_column_alone() -> 
     )
     out = await run_list(
         "trace",
-        project_id="p-1",
+        project_id=PROJECT_1,
         filters='metadata.environment = "staging" AND metadata.region contains "eu"',
         client=fake,
     )
@@ -1010,7 +1033,7 @@ async def test_pinning_one_metadata_key_leaves_a_sibling_keys_column_alone() -> 
 @pytest.mark.anyio
 async def test_a_range_clause_still_earns_its_column() -> None:
     fake = FakeOpikClient(traces=_page([{"id": "t-1", "name": "slow", "duration": 9000}]))
-    out = await run_list("trace", project_id="p-1", filters="duration > 5000", client=fake)
+    out = await run_list("trace", project_id=PROJECT_1, filters="duration > 5000", client=fake)
     assert "duration_ms" in out.splitlines()[3]
 
 
@@ -1023,7 +1046,7 @@ async def test_a_line_break_or_a_pipe_in_a_value_stays_inside_its_cell() -> None
     added a column. The rule is ``columns.one_line``, shared with the
     comparison table."""
     fake = FakeOpikClient(traces=_page([{"id": "t-1", "name": "first line\nsecond | third"}]))
-    out = await run_list("trace", project_id="p-1", client=fake)
+    out = await run_list("trace", project_id=PROJECT_1, client=fake)
     rows = [line for line in out.splitlines() if line.startswith("t-1")]
     assert len(rows) == 1
     assert rows[0].count("|") == 5, "six columns, five separators — the value's pipe is not one"
@@ -1037,7 +1060,7 @@ async def test_a_line_break_or_a_pipe_in_a_value_stays_inside_its_cell() -> None
 async def test_the_page_facts_say_whether_it_was_empty_and_defaulted() -> None:
     """Two booleans a dashboard needs to tell "the default hid the traces"
     from "there were none". Never a count, never a value."""
-    await run_list("trace", project_id="p-1", client=FakeOpikClient())
+    await run_list("trace", project_id=PROJECT_1, client=FakeOpikClient())
     assert page_facts() == {"empty": "true", "source_defaulted": "true"}
     await run_list(
         "experiment", client=FakeOpikClient(experiments=_page([{"id": "e", "name": "n"}]))
@@ -1048,14 +1071,14 @@ async def test_the_page_facts_say_whether_it_was_empty_and_defaulted() -> None:
 @pytest.mark.anyio
 async def test_window_on_thread_is_forwarded() -> None:
     fake = FakeOpikClient()
-    await run_list("thread", project_id="p-1", since="2026-09-08T00:00:00Z", client=fake)
+    await run_list("thread", project_id=PROJECT_1, since="2026-09-08T00:00:00Z", client=fake)
     assert fake.last_kwargs["from_time"] == "2026-09-08T00:00:00Z"
 
 
 @pytest.mark.anyio
 async def test_search_is_forwarded_for_spans_and_echoed() -> None:
     fake = FakeOpikClient(spans=_page([{"id": "s-1", "name": "tool"}]))
-    out = await run_list("span", project_id="p-1", search="order-42", client=fake)
+    out = await run_list("span", project_id=PROJECT_1, search="order-42", client=fake)
     assert fake.last_kwargs["search"] == "order-42"
     assert _applied(out) == '[list: span | filters: source = "sdk" | search: "order-42"]'
 
@@ -1065,7 +1088,7 @@ async def test_search_on_a_type_without_it_is_refused_not_quietly_dropped() -> N
     """The reason is in the list tool beside the refusal: a page that is not
     what was asked for is worse than an error. This pins that the error names
     the thing that would have worked."""
-    fake = FakeOpikClient(projects=_page([{"id": "p-1", "name": "demo"}]))
+    fake = FakeOpikClient(projects=_page([{"id": PROJECT_1, "name": "demo"}]))
     with pytest.raises(ToolError) as err:
         await run_list("project", search="demo", client=fake)
     message = str(err.value)
@@ -1103,34 +1126,34 @@ async def test_search_refusal_on_dataset_items_points_at_the_payload_filter() ->
 @pytest.mark.anyio
 async def test_sort_reaches_the_backend_as_one_sorting_field() -> None:
     fake = FakeOpikClient()
-    await run_list("trace", project_id="p-1", sort="duration desc", client=fake)
+    await run_list("trace", project_id=PROJECT_1, sort="duration desc", client=fake)
     assert json.loads(fake.last_kwargs["sorting"]) == [{"field": "duration", "direction": "DESC"}]
 
 
 @pytest.mark.anyio
 async def test_sort_direction_defaults_to_desc_and_is_case_insensitive() -> None:
     fake = FakeOpikClient()
-    await run_list("trace", project_id="p-1", sort="total_estimated_cost", client=fake)
+    await run_list("trace", project_id=PROJECT_1, sort="total_estimated_cost", client=fake)
     assert json.loads(fake.last_kwargs["sorting"])[0]["direction"] == "DESC"
-    await run_list("trace", project_id="p-1", sort="start_time ASC", client=fake)
+    await run_list("trace", project_id=PROJECT_1, sort="start_time ASC", client=fake)
     assert json.loads(fake.last_kwargs["sorting"])[0]["direction"] == "ASC"
 
 
 @pytest.mark.anyio
 async def test_sort_accepts_dynamic_score_and_usage_fields() -> None:
     fake = FakeOpikClient()
-    await run_list("trace", project_id="p-1", sort="feedback_scores.accuracy asc", client=fake)
+    await run_list("trace", project_id=PROJECT_1, sort="feedback_scores.accuracy asc", client=fake)
     assert json.loads(fake.last_kwargs["sorting"]) == [
         {"field": "feedback_scores.accuracy", "direction": "ASC"}
     ]
-    await run_list("span", project_id="p-1", sort="usage.total_tokens", client=fake)
+    await run_list("span", project_id=PROJECT_1, sort="usage.total_tokens", client=fake)
     assert json.loads(fake.last_kwargs["sorting"])[0]["field"] == "usage.total_tokens"
 
 
 @pytest.mark.anyio
 async def test_sort_on_an_unsupported_field_lists_the_sortable_ones() -> None:
     with pytest.raises(ToolError) as ei:
-        await run_list("trace", project_id="p-1", sort="error_type", client=FakeOpikClient())
+        await run_list("trace", project_id=PROJECT_1, sort="error_type", client=FakeOpikClient())
     message = str(ei.value)
     assert "'error_type' is not sortable for trace" in message
     assert "Sortable: " in message
@@ -1141,7 +1164,9 @@ async def test_sort_on_an_unsupported_field_lists_the_sortable_ones() -> None:
 @pytest.mark.anyio
 async def test_sort_with_a_bad_direction_names_the_accepted_forms() -> None:
     with pytest.raises(ToolError, match=r"<field> \[asc\|desc\]"):
-        await run_list("trace", project_id="p-1", sort="duration sideways", client=FakeOpikClient())
+        await run_list(
+            "trace", project_id=PROJECT_1, sort="duration sideways", client=FakeOpikClient()
+        )
 
 
 @pytest.mark.anyio
@@ -1156,7 +1181,7 @@ async def test_projects_sort_by_the_column_that_says_which_one_is_live() -> None
     by creation, so "which one is actually live" meant comparing two date
     columns down fifteen rows by eye. The backend sorts by it
     (``SortingFactoryProjects``); this never passed it on."""
-    fake = FakeOpikClient(projects=_page([{"id": "p-1", "name": "demo"}]))
+    fake = FakeOpikClient(projects=_page([{"id": PROJECT_1, "name": "demo"}]))
     out = await run_list("project", sort="last_updated_trace_at", client=fake)
 
     assert _applied(out) == "[list: project | sort: last_updated_trace_at desc]"
@@ -1176,11 +1201,11 @@ async def test_header_echoes_the_sort_and_flags_a_dropped_one() -> None:
     honoured = FakeOpikClient(
         traces=_page([{"id": "t-1", "name": "chat"}], sortable_by=["duration", "start_time"])
     )
-    out = await run_list("trace", project_id="p-1", sort="duration", client=honoured)
+    out = await run_list("trace", project_id=PROJECT_1, sort="duration", client=honoured)
     assert _applied(out) == '[list: trace | filters: source = "sdk" | sort: duration desc]'
 
     dropped = FakeOpikClient(traces=_page([{"id": "t-1", "name": "chat"}], sortable_by=[]))
-    out = await run_list("trace", project_id="p-1", sort="duration", client=dropped)
+    out = await run_list("trace", project_id=PROJECT_1, sort="duration", client=dropped)
     assert (
         "sort: duration desc (dropped by the backend for this workspace size" in out.splitlines()[0]
     )
@@ -1191,7 +1216,7 @@ async def test_header_lists_filters_sort_window_search_in_that_order() -> None:
     fake = FakeOpikClient(traces=_page([{"id": "t-1", "name": "chat"}]))
     out = await run_list(
         "trace",
-        project_id="p-1",
+        project_id=PROJECT_1,
         filters="duration > 5000",
         sort="duration",
         since="2026-09-08T00:00:00Z",
@@ -1221,7 +1246,7 @@ async def test_sort_field_becomes_a_column_resolved_from_the_usage_map() -> None
             ]
         )
     )
-    out = await run_list("trace", project_id="p-1", sort="usage.total_tokens", client=fake)
+    out = await run_list("trace", project_id=PROJECT_1, sort="usage.total_tokens", client=fake)
     header = out.splitlines()[3]
     assert header == (
         "id | name | start_time | duration_ms | error_type | total_estimated_cost"
@@ -1249,7 +1274,7 @@ async def test_filter_fields_become_columns_deduplicated_and_in_order() -> None:
     )
     out = await run_list(
         "trace",
-        project_id="p-1",
+        project_id=PROJECT_1,
         filters=(
             'duration > 5000 AND tags contains "prod" AND metadata.environment = "staging" '
             "AND feedback_scores.accuracy < 0.5 AND tags is_not_empty"
@@ -1276,7 +1301,7 @@ async def test_body_and_source_fields_are_never_appended_as_columns() -> None:
     fake = FakeOpikClient(traces=_page([{"id": "t-1", "name": "chat"}]))
     out = await run_list(
         "trace",
-        project_id="p-1",
+        project_id=PROJECT_1,
         filters='input contains "hello" AND error_info is_not_empty AND source = "evaluator"',
         client=fake,
     )
@@ -1290,7 +1315,7 @@ async def test_dynamic_columns_still_truncate_long_values() -> None:
         spans=_page([{"id": "s-1", "name": "llm", "metadata": {"prompt": "x" * 200}}])
     )
     out = await run_list(
-        "span", project_id="p-1", filters='metadata.prompt contains "x"', client=fake
+        "span", project_id=PROJECT_1, filters='metadata.prompt contains "x"', client=fake
     )
     assert "x" * 57 + "..." in out
     assert "x" * 58 not in out
@@ -1348,7 +1373,9 @@ async def test_experiment_list_without_filters_sends_none() -> None:
 @pytest.mark.anyio
 async def test_thread_and_experiment_unknown_fields_list_their_own_fields() -> None:
     with pytest.raises(ToolError) as ei:
-        await run_list("thread", project_id="p-1", filters='model = "x"', client=FakeOpikClient())
+        await run_list(
+            "thread", project_id=PROJECT_1, filters='model = "x"', client=FakeOpikClient()
+        )
     assert "first_message" in str(ei.value)
     assert "model" in str(ei.value)
 
@@ -1376,7 +1403,7 @@ async def test_thread_rows_carry_duration() -> None:
             ]
         )
     )
-    out = await run_list("thread", project_id="p-1", client=fake)
+    out = await run_list("thread", project_id=PROJECT_1, client=fake)
     assert "id | status | number_of_messages | duration_ms | last_updated_at" in out
     assert "th-1 | inactive | 12 | 91000 | 2026-09-08T09:00:00Z" in out
 
@@ -1435,7 +1462,9 @@ class FilterOnlyEmptyClient(FakeOpikClient):
 @pytest.mark.anyio
 async def test_a_filter_that_matched_none_of_a_project_with_traffic_says_so() -> None:
     fake = FilterOnlyEmptyClient()
-    out = await run_list("trace", project_id="p-1", filters="error_info is_not_empty", client=fake)
+    out = await run_list(
+        "trace", project_id=PROJECT_1, filters="error_info is_not_empty", client=fake
+    )
     assert "No traces found." in out
     assert "Without your filter this listing has 164 traces; none of them match it." in out
     assert "match without the default" not in out, "the source hint has nothing to say here"
@@ -1444,7 +1473,7 @@ async def test_a_filter_that_matched_none_of_a_project_with_traffic_says_so() ->
 @pytest.mark.anyio
 async def test_the_unfiltered_probe_is_one_row_wide_and_keeps_only_the_default() -> None:
     fake = FilterOnlyEmptyClient()
-    await run_list("trace", project_id="p-1", filters="duration > 5", size=50, client=fake)
+    await run_list("trace", project_id=PROJECT_1, filters="duration > 5", size=50, client=fake)
     probe = fake.list_calls[-1]
     assert json.loads(probe["filters"]) == [SDK_SOURCE], "only the default survives"
     assert probe["size"] == 1
@@ -1454,7 +1483,7 @@ async def test_the_unfiltered_probe_is_one_row_wide_and_keeps_only_the_default()
 @pytest.mark.anyio
 async def test_an_unfiltered_empty_page_pays_for_no_probe() -> None:
     fake = FilterOnlyEmptyClient(in_scope=0)
-    out = await run_list("trace", project_id="p-1", client=fake)
+    out = await run_list("trace", project_id=PROJECT_1, client=fake)
     assert len(fake.list_calls) == 1, "the listing, and nothing else"
     assert "Without your filter" not in out
 
@@ -1462,7 +1491,10 @@ async def test_an_unfiltered_empty_page_pays_for_no_probe() -> None:
 @pytest.mark.anyio
 async def test_a_genuinely_empty_scope_says_nothing_about_the_filter() -> None:
     out = await run_list(
-        "trace", project_id="p-1", filters="duration > 5", client=FilterOnlyEmptyClient(in_scope=0)
+        "trace",
+        project_id=PROJECT_1,
+        filters="duration > 5",
+        client=FilterOnlyEmptyClient(in_scope=0),
     )
     assert out.splitlines()[-1] == "No traces found."
 

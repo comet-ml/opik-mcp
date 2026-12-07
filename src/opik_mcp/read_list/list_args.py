@@ -20,6 +20,7 @@ from opik_mcp.read_list.handler import EntityHandler, Vocabulary
 from opik_mcp.read_list.oql import OQLError, compile_filters, render_filters, split_param_clauses
 from opik_mcp.read_list.oql_fields import PARENT_ID_FIELDS, SDK_SOURCE_CLAUSE
 from opik_mcp.read_list.paging import clamp_size
+from opik_mcp.read_list.project_scope import refuse_non_uuid_project_id
 from opik_mcp.read_list.registry import VOCABULARIES
 from opik_mcp.read_list.sorting import SortError, compile_sort
 from opik_mcp.read_list.visibility import (
@@ -105,6 +106,11 @@ def resolve_list_args(
     list_kwargs.update(
         {key: value for key, value in candidates.items() if value is not None and key in accepted}
     )
+
+    try:
+        refuse_non_uuid_project_id(list_kwargs.get("project_id"))
+    except EntityArgValidationError as not_a_uuid:
+        raise ToolError(str(not_a_uuid)) from not_a_uuid
 
     for required in handler.list_required_kwargs:
         if list_kwargs.get(required) is None:

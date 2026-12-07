@@ -45,6 +45,8 @@ from opik_mcp.read_list.size import size_header
 from opik_mcp.read_list.ui_links import ProjectArea, view_link
 from tests.factories import make_settings
 
+PROJECT_7 = "00000000-0000-4000-8000-000000000007"
+
 
 def _note_of(entity_type: str) -> PageNoteFn:
     note = page_note_of(ENTITY_REGISTRY[entity_type])
@@ -167,10 +169,10 @@ def live_project_url(url: str) -> bool:
 @pytest.mark.parametrize(
     "url",
     [
-        "https://opik.test/ws/projects/p-1/logs",
-        "https://opik.test/ws/projects/p-1/logs?logsType=traces&trace=t-1",
-        "https://opik.test/ws/projects/p-1/diagnostics/resolved?issue=i-1",
-        "https://opik.test/ws/projects/p-1/datasets/ds-1",
+        "https://opik.test/ws/projects/00000000-0000-4000-8000-000000000001/logs",
+        "https://opik.test/ws/projects/00000000-0000-4000-8000-000000000001/logs?logsType=traces&trace=t-1",
+        "https://opik.test/ws/projects/00000000-0000-4000-8000-000000000001/diagnostics/resolved?issue=i-1",
+        "https://opik.test/ws/projects/00000000-0000-4000-8000-000000000001/datasets/ds-1",
         "https://opik.test/api/v1/session/redirect/projects/?trace_id=t-1&path=aHR0cA",
     ],
 )
@@ -191,7 +193,7 @@ def test_live_project_url_accepts_the_shapes_the_ui_serves(url: str) -> None:
             "workspace-level: the shape experiments_compare_url shipped",
         ),
         (
-            "https://opik.test/ws/projects/p-1/traces?tab=logs&trace=t-1",
+            "https://opik.test/ws/projects/00000000-0000-4000-8000-000000000001/traces?tab=logs&trace=t-1",
             "project-scoped but /traces is kept only to forward to /logs",
         ),
         (
@@ -254,10 +256,10 @@ def test_experiment_link_opens_the_compare_view_under_its_own_project() -> None:
     """The project is in the record the link function is already reading."""
     links = experiment_links(
         _settings(),
-        {"id": "e-1", "dataset_id": "ds-1", "project_id": "p-7"},
+        {"id": "e-1", "dataset_id": "ds-1", "project_id": PROJECT_7},
     )
     assert links["url"] == (
-        "https://opik.test/demo-ws/projects/p-7/experiments/ds-1/compare"
+        "https://opik.test/demo-ws/projects/00000000-0000-4000-8000-000000000007/experiments/ds-1/compare"
         "?experiments=%5B%22e-1%22%5D"
     )
     # The percent-encoded form is what the UI's address bar carries for a
@@ -276,8 +278,10 @@ def test_trace_link_opens_logs_directly_when_the_workspace_is_known() -> None:
     """The redirect lands on /projects/{id}/traces, which v2 keeps only to
     forward to /logs. We know the project from the record, so we can address
     the destination instead of the forwarder."""
-    links = trace_links(_settings(), {"trace": {"id": "t-1", "project_id": "p-7"}})
-    assert links["url"] == ("https://opik.test/demo-ws/projects/p-7/logs?logsType=traces&trace=t-1")
+    links = trace_links(_settings(), {"trace": {"id": "t-1", "project_id": PROJECT_7}})
+    assert links["url"] == (
+        "https://opik.test/demo-ws/projects/00000000-0000-4000-8000-000000000007/logs?logsType=traces&trace=t-1"
+    )
     assert live_project_url(links["url"])
 
 
@@ -287,7 +291,7 @@ def test_trace_link_falls_back_to_the_redirect_when_the_workspace_is_unknown() -
     the session keeps its links instead of silently losing them."""
     token = inbound_authorization.set(f"Bearer {OAUTH_ACCESS_TOKEN_PREFIX}abc")
     try:
-        links = trace_links(_settings(), {"trace": {"id": "t-1", "project_id": "p-7"}})
+        links = trace_links(_settings(), {"trace": {"id": "t-1", "project_id": PROJECT_7}})
         assert "/v1/session/redirect/projects/" in links["url"]
         assert "trace_id=t-1" in links["url"]
         assert live_project_url(links["url"])
@@ -306,9 +310,9 @@ def test_trace_link_falls_back_to_the_redirect_without_a_project() -> None:
 
 
 def test_thread_link_opens_logs_on_the_threads_view() -> None:
-    links = thread_links(_settings(), {"thread": {"id": "th-1", "project_id": "p-7"}})
+    links = thread_links(_settings(), {"thread": {"id": "th-1", "project_id": PROJECT_7}})
     assert links["url"] == (
-        "https://opik.test/demo-ws/projects/p-7/logs?logsType=threads&thread=th-1"
+        "https://opik.test/demo-ws/projects/00000000-0000-4000-8000-000000000007/logs?logsType=threads&thread=th-1"
     )
     assert live_project_url(links["url"])
 
@@ -324,25 +328,28 @@ def test_span_link_opens_its_trace_with_the_span_selected() -> None:
     span is addressed through the trace it belongs to."""
     links = span_links(
         _settings(),
-        {"id": "s-1", "trace_id": "t-1", "project_id": "p-7"},
+        {"id": "s-1", "trace_id": "t-1", "project_id": PROJECT_7},
     )
     assert links["url"] == (
-        "https://opik.test/demo-ws/projects/p-7/logs?logsType=traces&trace=t-1&span=s-1"
+        "https://opik.test/demo-ws/projects/00000000-0000-4000-8000-000000000007/logs?logsType=traces&trace=t-1&span=s-1"
     )
     assert live_project_url(links["url"])
 
 
 def test_span_without_its_trace_gets_no_link() -> None:
     """Nothing to open it inside, and the spans view does not open a panel."""
-    assert span_links(_settings(), {"id": "s-1", "project_id": "p-7"}) == {}
+    assert span_links(_settings(), {"id": "s-1", "project_id": PROJECT_7}) == {}
 
 
 # --- tickets 04 and 05: scoped entities, and the things that are not pages - #
 
 
 def test_dataset_links_to_its_page_when_it_is_project_scoped() -> None:
-    links = dataset_links(_settings(), {"id": "ds-1", "project_id": "p-7", "name": "cases"})
-    assert links["url"] == "https://opik.test/demo-ws/projects/p-7/datasets/ds-1"
+    links = dataset_links(_settings(), {"id": "ds-1", "project_id": PROJECT_7, "name": "cases"})
+    assert (
+        links["url"]
+        == "https://opik.test/demo-ws/projects/00000000-0000-4000-8000-000000000007/datasets/ds-1"
+    )
     assert live_project_url(links["url"])
 
 
@@ -357,9 +364,12 @@ def test_a_workspace_level_dataset_says_why_it_has_no_link() -> None:
 
 def test_prompt_links_to_its_page_when_it_is_project_scoped() -> None:
     links = prompt_links(
-        _settings(), {"prompt": {"id": "pr-1", "project_id": "p-7", "name": "judge"}}
+        _settings(), {"prompt": {"id": "pr-1", "project_id": PROJECT_7, "name": "judge"}}
     )
-    assert links["url"] == "https://opik.test/demo-ws/projects/p-7/prompts/pr-1"
+    assert (
+        links["url"]
+        == "https://opik.test/demo-ws/projects/00000000-0000-4000-8000-000000000007/prompts/pr-1"
+    )
 
 
 def test_a_workspace_level_prompt_says_why_it_has_no_link() -> None:
@@ -371,9 +381,12 @@ def test_a_workspace_level_prompt_says_why_it_has_no_link() -> None:
 def test_a_view_tier_link_names_the_page_it_opens() -> None:
     """A score name is a column, not a page. The link still helps, but the
     label has to stop it reading as though the score is waiting behind it."""
-    note = view_link_note(_settings(), "score_name", "p-7")
+    note = view_link_note(_settings(), "score_name", PROJECT_7)
     assert note is not None
-    assert note["url"] == "https://opik.test/demo-ws/projects/p-7/logs"
+    assert (
+        note["url"]
+        == "https://opik.test/demo-ws/projects/00000000-0000-4000-8000-000000000007/logs"
+    )
     assert "column" in note["url_opens"].lower()
     assert live_project_url(note["url"])
 
@@ -387,9 +400,9 @@ def test_a_view_tier_link_names_the_page_it_opens() -> None:
     ],
 )
 def test_every_view_tier_entity_has_a_page_and_a_label(entity: str, area: str) -> None:
-    note = view_link_note(_settings(), entity, "p-7")
+    note = view_link_note(_settings(), entity, PROJECT_7)
     assert note is not None
-    assert note["url"].endswith(f"/projects/p-7/{area}")
+    assert note["url"].endswith(f"/projects/00000000-0000-4000-8000-000000000007/{area}")
     assert note["url_opens"]
 
 
@@ -401,8 +414,8 @@ def test_a_view_tier_label_does_not_describe_rows_an_empty_page_has_none_of() ->
     """ "where this rule is a row" is false on a page with no rows. The link is
     still worth having — it is where the reader goes to make one — so the
     label changes rather than the link disappearing."""
-    full = view_link_note(_settings(), "online_rule", "p-7")
-    empty = view_link_note(_settings(), "online_rule", "p-7", empty=True)
+    full = view_link_note(_settings(), "online_rule", PROJECT_7)
+    empty = view_link_note(_settings(), "online_rule", PROJECT_7, empty=True)
     assert full is not None
     assert empty is not None
     assert full["url"] == empty["url"]
@@ -416,13 +429,19 @@ def test_a_view_tier_label_does_not_describe_rows_an_empty_page_has_none_of() ->
 @pytest.mark.parametrize(
     ("entity", "expected"),
     [
-        ("trace", "https://opik.test/demo-ws/projects/p-7/logs?logsType=traces&trace={id}"),
+        (
+            "trace",
+            "https://opik.test/demo-ws/projects/00000000-0000-4000-8000-000000000007/logs?logsType=traces&trace={id}",
+        ),
         (
             "span",
-            "https://opik.test/demo-ws/projects/p-7/logs"
+            "https://opik.test/demo-ws/projects/00000000-0000-4000-8000-000000000007/logs"
             "?logsType=traces&trace={trace_id}&span={id}",
         ),
-        ("thread", "https://opik.test/demo-ws/projects/p-7/logs?logsType=threads&thread={id}"),
+        (
+            "thread",
+            "https://opik.test/demo-ws/projects/00000000-0000-4000-8000-000000000007/logs?logsType=threads&thread={id}",
+        ),
     ],
 )
 def test_a_project_scoped_page_carries_one_template_for_every_row(
@@ -430,7 +449,7 @@ def test_a_project_scoped_page_carries_one_template_for_every_row(
 ) -> None:
     """Every row shares the project, so only the id varies — one template for
     the page costs what one url would, instead of one per row."""
-    assert row_link_template(_settings(), entity, "p-7") == expected
+    assert row_link_template(_settings(), entity, PROJECT_7) == expected
     # the template with its slots filled must be a link the UI serves
     filled = expected.replace("{id}", "x-1").replace("{trace_id}", "t-1")
     assert live_project_url(filled)
@@ -449,7 +468,7 @@ def test_no_template_where_the_row_cannot_fill_one() -> None:
     shows neither — it shows dataset_name. A template nothing can fill is
     worse than none, so the entity gets no template rather than two more id
     columns on every row."""
-    assert row_link_template(_settings(), "experiment", "p-7") is None
+    assert row_link_template(_settings(), "experiment", PROJECT_7) is None
 
 
 def test_no_template_without_a_project() -> None:
@@ -489,7 +508,7 @@ async def test_a_projection_that_drops_the_url_drops_the_header_promise_too() ->
             return {
                 "id": experiment_id,
                 "name": "baseline-seed",
-                "project_id": "p-7",
+                "project_id": PROJECT_7,
                 "dataset_id": "ds-1",
             }
 
@@ -510,9 +529,9 @@ def test_project_metric_has_a_page_and_is_reachable_through_the_runner() -> None
     handler declares the hook that now gets called."""
     from opik_mcp.read_list.registry import ENTITY_REGISTRY
 
-    note = view_link_note(_settings(), "project_metric", "p-7")
+    note = view_link_note(_settings(), "project_metric", PROJECT_7)
     assert note is not None
-    assert note["url"].endswith("/projects/p-7/dashboards")
+    assert note["url"].endswith("/projects/00000000-0000-4000-8000-000000000007/dashboards")
     assert page_note_of(ENTITY_REGISTRY["project_metric"]) is not None
 
 
@@ -541,11 +560,11 @@ async def test_a_list_scoped_by_name_reads_the_project_off_its_own_rows() -> Non
         PageContext(
             project_id=None,
             project_name="checkout",
-            rows=({"id": "t-1", "project_id": "p-7"},),
+            rows=({"id": "t-1", "project_id": PROJECT_7},),
         ),
     )
     assert note is not None
-    assert "/projects/p-7/logs?logsType=traces&trace={id}" in note
+    assert "/projects/00000000-0000-4000-8000-000000000007/logs?logsType=traces&trace={id}" in note
     assert _Client.calls == 0, "the rows had it; nothing should have been asked"
 
 
@@ -573,14 +592,14 @@ async def test_a_score_name_page_scoped_by_name_keeps_its_link() -> None:
     is what the note uses, so the page costs exactly what it did before and
     the name-scoped call is no poorer than the id-scoped one.
     """
-    remember_resolved_project("p-7")
+    remember_resolved_project(PROJECT_7)
     note = await _note_of("score_name")(
         cast("OpikListClient", object()),
         _settings(),
         PageContext(project_id=None, project_name="checkout", rows=({"name": "helpfulness"},)),
     )
     assert note is not None
-    assert "/projects/p-7/logs" in note
+    assert "/projects/00000000-0000-4000-8000-000000000007/logs" in note
     assert "column" in note
 
 
@@ -592,7 +611,7 @@ async def test_one_page_never_inherits_another_page_s_project() -> None:
     back door."""
     remember_resolved_project("p-from-an-earlier-call")
     await run_list(
-        "score_name", project_id="p-7", client=cast("OpikListClient", _ScoreNameClient())
+        "score_name", project_id=PROJECT_7, client=cast("OpikListClient", _ScoreNameClient())
     )
     assert resolved_project() is None, "run_list clears it before doing anything"
 
@@ -608,7 +627,7 @@ async def test_a_url_column_is_never_cut_to_fit() -> None:
         async def list_experiments(self, **kw: object) -> dict[str, object]:
             return {
                 "content": [
-                    {"id": "e-1", "name": "x" * 200, "project_id": "p-7", "dataset_id": "ds-1"}
+                    {"id": "e-1", "name": "x" * 200, "project_id": PROJECT_7, "dataset_id": "ds-1"}
                 ],
                 "total": 1,
             }
@@ -616,7 +635,7 @@ async def test_a_url_column_is_never_cut_to_fit() -> None:
     out = await run_list(
         "experiment", settings=_settings(), client=cast("OpikListClient", _Experiments())
     )
-    url = "https://opik.test/demo-ws/projects/p-7/experiments/ds-1/compare?experiments="
+    url = "https://opik.test/demo-ws/projects/00000000-0000-4000-8000-000000000007/experiments/ds-1/compare?experiments="
     assert url in out
     assert "x" * 200 not in out
     assert "x" * 57 + "..." in out
@@ -638,12 +657,12 @@ async def test_a_failed_call_leaves_nothing_for_the_next_one_to_pick_up() -> Non
 
     remember_resolved_project("p-stale")
     with pytest.raises(RuntimeError):
-        await run_list("score_name", project_id="p-7", client=cast("OpikListClient", _Boom()))
+        await run_list("score_name", project_id=PROJECT_7, client=cast("OpikListClient", _Boom()))
 
     out = await run_list(
-        "score_name", project_id="p-7", client=cast("OpikListClient", _ScoreNameClient())
+        "score_name", project_id=PROJECT_7, client=cast("OpikListClient", _ScoreNameClient())
     )
-    assert "/projects/p-7/logs" in out
+    assert "/projects/00000000-0000-4000-8000-000000000007/logs" in out
     assert "p-stale" not in out
 
 
@@ -662,7 +681,7 @@ async def test_a_runner_call_clears_it_too() -> None:
     remember_resolved_project("p-stale")
     await run_list(
         "project_metric",
-        project_id="p-7",
+        project_id=PROJECT_7,
         metric_type="trace_count",
         client=cast("OpikListClient", _Metrics()),
     )
@@ -699,7 +718,7 @@ async def test_a_case_listing_links_to_the_page_its_dataset_is_on() -> None:
 
     class _Client:
         async def get_dataset(self, dataset_id: str, /) -> dict[str, object]:
-            return {"id": dataset_id, "name": "cases", "project_id": "p-7"}
+            return {"id": dataset_id, "name": "cases", "project_id": PROJECT_7}
 
     note = await _note_of("dataset_item")(
         cast("OpikListClient", _Client()),
@@ -707,7 +726,7 @@ async def test_a_case_listing_links_to_the_page_its_dataset_is_on() -> None:
         PageContext(parent_id="ds-1", rows=({"id": "c-1"},)),
     )
     assert note is not None
-    assert "/projects/p-7/datasets/ds-1/items" in note
+    assert "/projects/00000000-0000-4000-8000-000000000007/datasets/ds-1/items" in note
     assert "Open in Opik" in note
 
 
@@ -749,8 +768,16 @@ async def test_a_case_listing_survives_a_parent_that_cannot_be_read() -> None:
 @pytest.mark.parametrize(
     ("entity", "parent_kwarg", "page"),
     [
-        ("dataset_item", "dataset_id", "/projects/p-7/datasets/par-1/items"),
-        ("prompt_version", "prompt_id", "/projects/p-7/prompts/par-1"),
+        (
+            "dataset_item",
+            "dataset_id",
+            "/projects/00000000-0000-4000-8000-000000000007/datasets/par-1/items",
+        ),
+        (
+            "prompt_version",
+            "prompt_id",
+            "/projects/00000000-0000-4000-8000-000000000007/prompts/par-1",
+        ),
     ],
 )
 async def test_every_listing_under_a_parent_links_the_parent_page(
@@ -766,10 +793,10 @@ async def test_every_listing_under_a_parent_links_the_parent_page(
 
     class _Client:
         async def get_dataset(self, dataset_id: str, /) -> dict[str, object]:
-            return {"id": dataset_id, "name": "cases", "project_id": "p-7"}
+            return {"id": dataset_id, "name": "cases", "project_id": PROJECT_7}
 
         async def get_prompt(self, prompt_id: str, /) -> dict[str, object]:
-            return {"id": prompt_id, "name": "judge", "project_id": "p-7"}
+            return {"id": prompt_id, "name": "judge", "project_id": PROJECT_7}
 
         async def list_dataset_items(self, dataset_id: str, /, **kw: object) -> dict[str, object]:
             return {"content": [{"id": "c-1", "data": {"q": "hi"}}], "total": 1}
