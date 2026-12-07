@@ -112,7 +112,8 @@ project if set, tool selection, the link rule, and today's UTC date.
   ones (`test_unknown_field_suggests_the_closest_name_and_lists_the_fields`).
   An emptiness check or a blank value on a whole body (`input`, `output`) is
   refused with the per-key filter that works, `output_json.<key>`. The backend
-  reads a key holding an object or array as empty, so the refusal says so
+  reads a key holding an object or array as empty, so the refusal says so and
+  gives the bracket form for a value inside an array, `"<key>[0].<leaf>"`
   (`test_a_whole_body_emptiness_refusal_points_at_a_per_key_filter_that_compiles`).
   Checked clauses go JSON-encoded in the `filters` query parameter, except
   the vocabulary's `param_fields`, which become parameters of their own.

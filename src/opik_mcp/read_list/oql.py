@@ -255,10 +255,12 @@ def _whole_field(vocabulary: Vocabulary, json_field: str) -> str | None:
 
 def _json_key_notes(json_field: str, whole_field: str) -> str:
     # The backend reads a key with JSON_VALUE, which gives '' for an object or
-    # array, so such a key passes is_empty and fails is_not_empty.
+    # array, so such a key passes is_empty and fails is_not_empty. An array
+    # index works only in brackets: "<key>.0.<leaf>" reads as empty too.
     return (
         f" A key holding an object or array reads as empty; name a value under it: "
-        f'{json_field}."<key>.<leaf>". A page\'s fields: line names keys as {whole_field}.<key>.'
+        f'{json_field}."<key>.<leaf>", or "<key>[0].<leaf>" in an array. '
+        f"A page's fields: line names keys as {whole_field}.<key>."
     )
 
 

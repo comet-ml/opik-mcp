@@ -250,6 +250,10 @@ def test_a_whole_body_emptiness_refusal_points_at_a_per_key_filter_that_compiles
     # The per-key filter the refusal points at, and the nested form it offers, compile.
     assert compile_filters(entity_type, f"{json_field}.answer is_not_empty")
     assert compile_filters(entity_type, f'{json_field}."answer.text" is_empty')
+    # Inside an array the backend needs the bracket index: "answer.0.text" reads as empty.
+    assert "<key>[0].<leaf>" in message
+    in_array = compile_filters(entity_type, f'{json_field}."answer[0].text" is_empty')
+    assert "answer[0].text" in str(in_array)
 
 
 @pytest.mark.parametrize("query", ["name is_empty", "output >= 5", 'metadata = "x"'])
