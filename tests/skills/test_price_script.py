@@ -390,6 +390,32 @@ def test_turned_off_prices_stop_with_the_reason(opik: StubOpik, run: RunScript) 
     assert "TOGGLE_MODEL_PRICES_ENABLED" in out
 
 
+def test_on_opik_cloud_turned_off_prices_ask_for_nothing_the_user_cant_do() -> None:
+    cloud = model_prices.Connection(
+        url="https://www.comet.com/opik/api/", workspace="team", api_key="key", source="test"
+    )
+    disabled = model_prices.OpikError(503, {"message": "Custom model prices are disabled"})
+
+    stop = model_prices.stop_for(disabled, cloud)
+
+    assert stop.code == model_prices.EXIT_UNAVAILABLE
+    assert "aren't available on Opik Cloud yet" in str(stop)
+    assert "TOGGLE_MODEL_PRICES_ENABLED" not in str(stop)
+
+
+def test_an_opik_without_the_prices_api_names_the_version_it_needs(
+    opik: StubOpik, run: RunScript
+) -> None:
+    opik.answer(
+        method="GET", path=PRICES, status=404, body={"code": 404, "message": "HTTP 404 Not Found"}
+    )
+
+    code, out = run("show")
+
+    assert code == model_prices.EXIT_UNAVAILABLE, out
+    assert "need Opik 2.4.4 or later" in out
+
+
 def test_a_failed_admin_check_asks_to_retry_instead_of_blaming_the_toggle(
     opik: StubOpik, run: RunScript, tmp_path: Path
 ) -> None:
