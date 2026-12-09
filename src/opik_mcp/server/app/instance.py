@@ -6,6 +6,7 @@ from opik_mcp.config import Settings, get_settings
 from opik_mcp.features.toggles import FeatureToggles
 from opik_mcp.instructions import render_instructions
 from opik_mcp.server.tools import register_tools
+from opik_mcp.tool_tracing import install_tool_tracing
 
 
 def build_server(settings: Settings) -> FastMCP[object]:
@@ -18,6 +19,7 @@ def build_server(settings: Settings) -> FastMCP[object]:
     # server logs any settings issues at startup rather than mid-call.
     server = FastMCP("opik-mcp", instructions=render_instructions(settings))
     register_tools(server, FeatureToggles.resolve(settings), settings)
+    install_tool_tracing(server, settings)
     return server
 
 

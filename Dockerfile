@@ -25,11 +25,13 @@ ENV UV_COMPILE_BYTECODE=1 \
 WORKDIR /app
 
 # Resolve deps from the lockfile first, WITHOUT the project, so this layer
-# is reused across every code-only change.
+# is reused across every code-only change. The `tracing` group is the opik SDK
+# for tool-call tracing on the hosted server (docs/tool-tracing); it is not a
+# dependency of the package, so only this image has it.
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
     --mount=type=bind,source=uv.lock,target=uv.lock \
-    uv sync --locked --no-install-project --no-dev
+    uv sync --locked --no-install-project --no-dev --group tracing
 
 COPY pyproject.toml uv.lock README.md version.txt ./
 # hatch computes the build version from scripts/_build_version.py and
@@ -44,7 +46,7 @@ COPY plugins/opik/skills ./plugins/opik/skills
 # Install the project itself into the venv; --no-editable so the runtime
 # stage doesn't need the source tree mounted.
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev --no-editable
+    uv sync --locked --no-dev --no-editable --group tracing
 
 # Runtime stage --------------------------------------------------------------
 

@@ -47,6 +47,13 @@ dev = [
     "types-pyyaml>=6",
 ]
 
+# The opik SDK, for tool-call tracing on the hosted server (docs/tool-tracing).
+# A group, not a dependency or an extra: it is not in the wheel's metadata, so a
+# local install never gets the SDK and its ~60 packages. The Docker image syncs
+# it with `--group tracing`, so the lock pins them all, with hashes.
+[dependency-groups]
+tracing = ["opik==2.4.3"]
+
 [project.scripts]
 opik-mcp = "opik_mcp.__main__:main"
 
