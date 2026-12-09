@@ -60,6 +60,7 @@ def _reset_analytics_wrappers_state() -> Generator[None]:
         _reset_seen_sessions_for_tests,
         _reset_seen_tools_listed_for_tests,
     )
+    from opik_mcp.client.rate_limit import reset_rate_limit_state_for_tests
     from opik_mcp.identity.store import reset_identities_for_tests
     from opik_mcp.read_list.project_scope import reset_project_cache_for_tests
 
@@ -74,6 +75,9 @@ def _reset_analytics_wrappers_state() -> Generator[None]:
     # test fakes carry no config, so without a reset one test's resolution
     # would satisfy the next test's lookup.
     reset_project_cache_for_tests()
+    # Bucket readings are process-wide and keyed by workspace; one test's
+    # empty bucket would make the next test's request wait.
+    reset_rate_limit_state_for_tests()
     # main() sets this sentinel so the build_app() lifespan skips its own emit.
     # Clear it between tests or a test that calls main() leaves the build_app()
     # lifespan (e.g. the session http_client fixture) permanently muted.

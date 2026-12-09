@@ -1,0 +1,167 @@
+"""Opik's request budgets, from its response headers, and the wait one tool call may spend.
+
+Opik counts some reads per workspace (30 a minute for trace and span lists)
+and says so on every response: ``Opik-<Bucket>-Remaining-Limit`` and
+``Opik-<Bucket>-Remaining-Limit-TTL-Millis``. A 429 adds ``RateLimit-Reset``,
+in whole seconds. The budget is shared with the Opik UI and SDKs, so what is
+learned here is a floor, never the whole picture.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import re
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Final
+
+import httpx
+
+#: The most one tool call sleeps on rate limits in total. Past it the caller
+#: gets the typed error with the wait, since MCP hosts time a tool call out
+#: and a long silent sleep reads as a hang.
+WAIT_BUDGET_SECONDS: Final = 10.0
+
+_REMAINING_HEADER = re.compile(r"^opik-(?P<bucket>.+)-remaining-limit$", re.IGNORECASE)
+_TTL_SUFFIX: Final = "-ttl-millis"
+_UUID_SEGMENT = re.compile(
+    r"/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+)
+
+#: A long-lived hosted process sees many workspaces; past this many entries the
+#: table is dropped rather than grown, at the cost of one avoidable 429 each.
+_MAX_ENTRIES: Final = 1024
+
+_sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
+
+#: (scope, bucket) → monotonic time the bucket's window ends, for buckets the
+#: last response said were empty.
+_empty_until: dict[tuple[str, str], float] = {}
+
+#: "METHOD /path" → the buckets its last response reported.
+_buckets_of: dict[str, frozenset[str]] = {}
+
+
+@dataclass(frozen=True)
+class BucketReading:
+    bucket: str
+    remaining: int
+    ttl_seconds: float
+
+
+def bucket_readings(headers: httpx.Headers) -> list[BucketReading]:
+    readings = []
+    for name, value in headers.items():
+        match = _REMAINING_HEADER.match(name)
+        if match is None:
+            continue
+        try:
+            remaining = int(value)
+            ttl_millis = int(headers.get(name + _TTL_SUFFIX, "0"))
+        except ValueError:
+            continue
+        readings.append(
+            BucketReading(
+                bucket=match["bucket"].lower(),
+                remaining=remaining,
+                ttl_seconds=max(ttl_millis, 0) / 1000,
+            )
+        )
+    return readings
+
+
+def reset_seconds(resp: httpx.Response) -> int | None:
+    """``RateLimit-Reset`` of a 429, or ``None`` when absent or unreadable."""
+    try:
+        seconds = int(resp.headers.get("RateLimit-Reset", ""))
+    except ValueError:
+        return None
+    return max(seconds, 1)
+
+
+def budget_scope(*, workspace: str | None, credential: str | None) -> str:
+    """What Opik keys a budget by: the workspace, or for an OAuth bearer
+    without one, a digest of the credential that stands in for it."""
+    if workspace:
+        return f"ws:{workspace}"
+    if credential:
+        return "cred:" + hashlib.sha256(credential.encode()).hexdigest()[:16]
+    return ""
+
+
+def endpoint_key(request: httpx.Request) -> str:
+    return f"{request.method} {_UUID_SEGMENT.sub('/{id}', request.url.path)}"
+
+
+def note_response(scope: str, endpoint: str, resp: httpx.Response) -> None:
+    readings = bucket_readings(resp.headers)
+    if not readings:
+        return
+    now = time.monotonic()
+    if len(_empty_until) > _MAX_ENTRIES:
+        _empty_until.clear()
+    if len(_buckets_of) > _MAX_ENTRIES:
+        _buckets_of.clear()
+    _buckets_of[endpoint] = frozenset(r.bucket for r in readings)
+    for reading in readings:
+        key = (scope, reading.bucket)
+        if reading.remaining <= 0:
+            _empty_until[key] = now + reading.ttl_seconds
+        else:
+            _empty_until.pop(key, None)
+
+
+def seconds_until_open(scope: str, endpoint: str) -> float:
+    """How long until every bucket this endpoint spends has room, as last reported."""
+    now = time.monotonic()
+    waits = [
+        _empty_until.get((scope, bucket), now) - now for bucket in _buckets_of.get(endpoint, ())
+    ]
+    return max([0.0, *waits])
+
+
+class WaitBudget:
+    """The rate-limit sleep one tool call may still spend."""
+
+    def __init__(self, seconds: float = WAIT_BUDGET_SECONDS) -> None:
+        self.left = seconds
+
+    def allows(self, seconds: float) -> bool:
+        return seconds <= self.left
+
+    async def spend(self, seconds: float) -> None:
+        self.left -= seconds
+        await _sleep(seconds)
+
+
+async def send_within_budget(
+    http: httpx.AsyncClient,
+    request: httpx.Request,
+    *,
+    scope: str,
+    budget: WaitBudget,
+) -> httpx.Response:
+    """Send, waiting first for a bucket known to be empty and again after a 429,
+    while the waits fit ``budget``; the last response is returned either way."""
+    endpoint = endpoint_key(request)
+    pause = seconds_until_open(scope, endpoint)
+    if pause > 0 and budget.allows(pause):
+        await budget.spend(pause)
+    # After a 429 its own RateLimit-Reset is the wait; the bucket reading it
+    # also carries says the same thing and must not be slept a second time.
+    while True:
+        resp = await http.send(request)
+        note_response(scope, endpoint, resp)
+        if resp.status_code != 429:
+            return resp
+        reset = reset_seconds(resp)
+        if reset is None or not budget.allows(reset):
+            return resp
+        await budget.spend(reset)
+
+
+def reset_rate_limit_state_for_tests() -> None:
+    _empty_until.clear()
+    _buckets_of.clear()

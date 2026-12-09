@@ -11,6 +11,7 @@ from typing import ClassVar
 import httpx
 
 from opik_mcp.client.errors.hints import credential_hint
+from opik_mcp.client.rate_limit import reset_seconds
 from opik_mcp.config import DOCS_WORKSPACE
 from opik_mcp.error_kinds import ErrorKind
 from opik_mcp.identity.context import (
@@ -74,6 +75,27 @@ class OpikServerError(RuntimeError):
 
     error_kind: ClassVar[ErrorKind] = "upstream_5xx"
     http_status: ClassVar[int | None] = 500
+
+
+class OpikRateLimitError(OpikServerError):
+    """Opik refused the call for this workspace's request budget (429).
+
+    ``retry_after_seconds`` is the backend's ``RateLimit-Reset``, for a caller
+    that names the wait next to a call of its own. A subclass of
+    ``OpikServerError`` so every handler of a failed backend call keeps
+    catching it; the ClassVars shadow the parent's for analytics.
+    """
+
+    error_kind: ClassVar[ErrorKind] = "rate_limited"
+    http_status: ClassVar[int | None] = 429
+
+    def __init__(self, message: str, *, retry_after_seconds: int | None) -> None:
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds
+
+
+def rate_limit_wait_text(retry_after_seconds: int | None) -> str:
+    return f"after {retry_after_seconds} s" if retry_after_seconds else "in a minute"
 
 
 def note_backend_401() -> str | None:
@@ -156,6 +178,15 @@ def raise_for_status(resp: httpx.Response, entity_hint: str) -> None:
             f"Opik rejected the request for {entity_hint} ({status}). Check the "
             f"arguments passed.{said}",
             backend_reason=reason,
+        )
+    if status == 429:
+        wait = reset_seconds(resp)
+        raise OpikRateLimitError(
+            f"Opik rate limit reached for {entity_hint} (429): this workspace's request "
+            "budget, shared with the Opik UI and SDKs, is spent for now. Repeat the same "
+            f"call {rate_limit_wait_text(wait)}; one list(...) with fields=[...] spends "
+            "less of it than many reads.",
+            retry_after_seconds=wait,
         )
     if status >= 500:
         raise OpikServerError(

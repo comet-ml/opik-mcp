@@ -88,6 +88,7 @@ with an entity hint and an excerpt of the backend's message.
 | 403 | `OpikPermissionError` (subclass of `OpikAuthError`) | `permission` |
 | 404 | `OpikNotFoundError` | `not_found` |
 | 400, 422 | `OpikValidationError` | `validation` |
+| 429 | `OpikRateLimitError` (subclass of `OpikServerError`) | `rate_limited` |
 | 5xx, other | `OpikServerError` | `upstream_5xx` |
 
 A 401 that no OAuth bearer explains says "Check OPIK_API_KEY and
@@ -108,6 +109,31 @@ server names the base URL without any user:password and, on this machine, asks
 whether Opik is running (`hints.unreachable`). The optional blocks of a
 composite read also catch `httpx.HTTPError` and give up after
 `DEADLINE_SECONDS` (`src/opik_mcp/read_list/decorations.py`).
+
+### Rate limits
+
+Opik limits some endpoints per workspace, for example 30 trace or span list
+calls a minute, shared with the Opik UI and SDKs. Every request goes through
+`send_within_budget` (`src/opik_mcp/client/rate_limit.py`):
+
+- Each response's `Opik-<Bucket>-Remaining-Limit` and
+  `-Remaining-Limit-TTL-Millis` are kept per workspace (or, for an OAuth
+  bearer without one, per credential digest) and bucket. When the last
+  response said a bucket the endpoint spends is empty, the request first waits
+  for its TTL.
+- A 429 is sent again after its `RateLimit-Reset`.
+- Both waits come out of `WAIT_BUDGET_SECONDS` per tool call. A wait that does
+  not fit is not taken: a refused call becomes `OpikRateLimitError`, which
+  names the wait in seconds, says the budget is shared, and says to repeat the
+  same call. Writes get the same retry; a 429 that remains reaches
+  [writes](../writes/design-doc.md) as their raw response.
+
+A composite read whose child collection fails keeps the record and says why,
+with the one call that loads the collection on its own
+(`describe_child_failure` in `src/opik_mcp/read_list/decorations.py`):
+`read('trace')` drops `spans` and adds `spansError`; `read('thread')` keeps
+`messages: []` and names the cause in `messagesError`. Tests:
+`tests/client/test_rate_limits.py`.
 
 ### Timeouts and connections
 

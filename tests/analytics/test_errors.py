@@ -75,7 +75,7 @@ def _http_status_error(status: int) -> httpx.HTTPStatusError:
         (400, "validation"),
         (409, "validation"),
         (422, "validation"),
-        (429, "validation"),
+        (429, "rate_limited"),
         # 5xx → upstream_5xx (excluding 504 above, which is a timeout).
         (500, "upstream_5xx"),
         (502, "upstream_5xx"),
@@ -460,8 +460,7 @@ def test_bucket_exception_unwraps_http_status_error_through_wrapper() -> None:
     response = httpx.Response(429, request=request)
     inner = httpx.HTTPStatusError("rate-limited", request=request, response=response)
     chain = _raise_chain(ToolError("rate limited"), inner)
-    # 429 → 4xx that isn't auth/permission/not-found/timeout → validation.
-    assert bucket_exception(chain) == "validation"
+    assert bucket_exception(chain) == "rate_limited"
     assert derive_http_status(chain) == 429
 
 
@@ -512,7 +511,7 @@ def _backend_error(status: int) -> BackendError:
         (404, "not_found", 404),
         (408, "timeout", 408),
         (422, "validation", 422),
-        (429, "validation", 429),
+        (429, "rate_limited", 429),
         (500, "upstream_5xx", 500),
         (502, "upstream_5xx", 502),
         (503, "upstream_5xx", 503),

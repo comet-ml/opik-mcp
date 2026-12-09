@@ -1,0 +1,145 @@
+"""Opik's per-workspace request budget (429) at the read tool's door.
+
+The transport is mocked with respx and the sleep is recorded instead of taken,
+so a test sees how long the server would have waited without waiting.
+"""
+
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+import respx
+from mcp.server.fastmcp.exceptions import ToolError
+
+from opik_mcp.analytics.errors import bucket_exception
+from opik_mcp.client import rate_limit
+from opik_mcp.client.rate_limit import WAIT_BUDGET_SECONDS
+from opik_mcp.config import Settings
+from opik_mcp.read_list.read_tool import run_read
+
+OPIK_BASE = "https://opik.test"
+SETTINGS = Settings(opik_api_key="k", comet_workspace="ws", opik_url=OPIK_BASE)
+
+TRACE_ID = "11111111-1111-4111-8111-111111111111"
+PROJECT_ID = "22222222-2222-4222-8222-222222222222"
+TRACE = {"id": TRACE_ID, "name": "t", "project_id": PROJECT_ID}
+SPANS = {"content": [{"id": "sp-1", "name": "child"}], "page": 1, "size": 1, "total": 1}
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+@pytest.fixture
+def slept(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    waits: list[float] = []
+
+    async def record(seconds: float) -> None:
+        waits.append(seconds)
+
+    monkeypatch.setattr(rate_limit, "_sleep", record)
+    return waits
+
+
+def _too_many(reset_seconds: int) -> httpx.Response:
+    return httpx.Response(
+        429,
+        headers={
+            "RateLimit-Reset": str(reset_seconds),
+            "Opik-Get-Spans-Remaining-Limit": "0",
+            "Opik-Get-Spans-Remaining-Limit-TTL-Millis": str(reset_seconds * 1000),
+        },
+        json={"code": 429, "message": "Too Many Requests"},
+    )
+
+
+def _payload(out: str) -> dict[str, object]:
+    body: dict[str, object] = json.loads(out.split("\n", 1)[1])
+    return body
+
+
+@pytest.mark.anyio
+async def test_a_429_that_resets_within_the_budget_is_retried_and_the_read_succeeds(
+    slept: list[float],
+) -> None:
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        mock.get(f"/v1/private/traces/{TRACE_ID}").mock(
+            return_value=httpx.Response(200, json=TRACE)
+        )
+        spans = mock.get("/v1/private/spans").mock(
+            side_effect=[_too_many(2), httpx.Response(200, json=SPANS)]
+        )
+        out = _payload(await run_read("trace", TRACE_ID, settings=SETTINGS))
+
+    assert spans.call_count == 2
+    assert slept == [2]
+    assert out["spans"] == SPANS["content"]
+
+
+@pytest.mark.anyio
+async def test_a_429_past_the_budget_is_a_rate_limit_error_with_the_wait_and_no_sleep(
+    slept: list[float],
+) -> None:
+    reset = int(WAIT_BUDGET_SECONDS) + 20
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        trace = mock.get(f"/v1/private/traces/{TRACE_ID}").mock(return_value=_too_many(reset))
+        with pytest.raises(ToolError) as refused:
+            await run_read("trace", TRACE_ID, settings=SETTINGS)
+
+    assert trace.call_count == 1
+    assert slept == []
+    message = str(refused.value)
+    assert "rate limit" in message
+    assert f"after {reset} s" in message
+    assert bucket_exception(refused.value) == "rate_limited"
+
+
+@pytest.mark.anyio
+async def test_a_bucket_reported_empty_is_waited_out_before_the_next_request(
+    slept: list[float],
+) -> None:
+    emptied = httpx.Response(
+        200,
+        headers={
+            "Opik-Get-Spans-Remaining-Limit": "0",
+            "Opik-Get-Spans-Remaining-Limit-TTL-Millis": "4000",
+        },
+        json=SPANS,
+    )
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        mock.get(f"/v1/private/traces/{TRACE_ID}").mock(
+            return_value=httpx.Response(200, json=TRACE)
+        )
+        spans = mock.get("/v1/private/spans").mock(
+            side_effect=[emptied, httpx.Response(200, json=SPANS)]
+        )
+        await run_read("trace", TRACE_ID, settings=SETTINGS)
+        assert slept == []
+        await run_read("trace", TRACE_ID, settings=SETTINGS)
+
+    assert spans.call_count == 2
+    assert len(slept) == 1
+    assert 3.5 < slept[0] <= 4.0
+
+
+@pytest.mark.anyio
+async def test_a_trace_whose_spans_hit_the_rate_limit_says_so_and_gives_the_call(
+    slept: list[float],
+) -> None:
+    reset = int(WAIT_BUDGET_SECONDS) + 20
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        mock.get(f"/v1/private/traces/{TRACE_ID}").mock(
+            return_value=httpx.Response(200, json=TRACE)
+        )
+        mock.get("/v1/private/spans").mock(return_value=_too_many(reset))
+        out = _payload(await run_read("trace", TRACE_ID, settings=SETTINGS))
+
+    assert "spans" not in out, "a failed spans call must not read as a trace without spans"
+    error = str(out["spansError"])
+    assert "rate limit" in error
+    assert f"after {reset} s" in error
+    assert f"list('span', project_id='{PROJECT_ID}'" in error
+    assert slept == []

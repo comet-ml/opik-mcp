@@ -534,8 +534,8 @@ async def test_read_thread_degrades_on_messages_failure() -> None:
     out = await run_read("thread", THREAD, project_id=PROJECT_9, client=fake)
     assert '"messages": []' in out
     assert '"messagesTruncated": false' in out
-    # the load failure is surfaced, not silently reported as "no messages"
-    assert "messagesError" in out
+    # the load failure is surfaced with its cause, not silently reported as "no messages"
+    assert "boom" in _payload(out)["messagesError"]
     # metadata still present
     assert '"status"' in out
 
@@ -1973,6 +1973,18 @@ async def test_a_trace_whose_spans_failed_to_load_carries_no_notice() -> None:
     fake.fail_list_spans = True
 
     assert "spanBodies" not in _payload(await run_read("trace", UUID, client=fake))
+
+
+@pytest.mark.anyio
+async def test_a_trace_whose_spans_failed_names_the_cause_instead_of_an_empty_tree() -> None:
+    fake = FakeOpikClient(traces_by_id={UUID: {"id": UUID, "project_id": PROJECT_1}})
+    fake.fail_list_spans = True
+
+    out = _payload(await run_read("trace", UUID, client=fake))
+
+    assert "spans" not in out
+    assert "boom" in out["spansError"]
+    assert f"list('span', project_id='{PROJECT_1}'" in out["spansError"]
 
 
 @pytest.mark.anyio

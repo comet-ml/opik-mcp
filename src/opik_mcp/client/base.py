@@ -11,6 +11,7 @@ from typing import Any, Final
 import httpx
 
 from opik_mcp.client.errors import OpikServerError, raise_for_status
+from opik_mcp.client.rate_limit import WaitBudget, budget_scope, send_within_budget
 from opik_mcp.config import (
     DEFAULT_WORKSPACE,
     DOCS_LOCAL_SERVER,
@@ -97,6 +98,13 @@ class OpikClientBase:
         self._workspace = workspace
         self._client = client
         self._timeout = timeout
+        # One client serves one tool call, so the rate-limit sleep it may
+        # still spend lives here and ends with it.
+        self._wait_budget = WaitBudget()
+
+    async def _send(self, http: httpx.AsyncClient, request: httpx.Request) -> httpx.Response:
+        scope = budget_scope(workspace=self._workspace, credential=self._api_key)
+        return await send_within_budget(http, request, scope=scope, budget=self._wait_budget)
 
     def _headers(self) -> dict[str, str]:
         headers = {
@@ -134,7 +142,8 @@ class OpikClientBase:
         """
         url = f"{self._base_url}{path}"
         async with self._http() as http:
-            resp = await http.request("GET", url, params=params, headers=self._headers())
+            request = http.build_request("GET", url, params=params, headers=self._headers())
+            resp = await self._send(http, request)
         raise_for_status(resp, entity_hint)
         if resp.status_code != 200:
             raise OpikServerError(
@@ -197,9 +206,10 @@ class OpikClientBase:
         url = f"{self._base_url}{path}"
         content = _json.dumps(json, separators=(",", ":")).encode()
         async with self._http() as http:
-            resp = await http.request(
+            request = http.build_request(
                 "POST", url, params=params, content=content, headers=self._headers()
             )
+            resp = await self._send(http, request)
         raise_for_status(resp, entity_hint)
         if resp.status_code != 200:
             raise OpikServerError(
@@ -225,7 +235,8 @@ class OpikClientBase:
         # order in 3.13 too, but encoding it ourselves removes that dependency.
         content = _json.dumps(json, separators=(",", ":")).encode()
         async with self._http() as http:
-            resp = await http.request(method, url, content=content, headers=self._headers())
+            request = http.build_request(method, url, content=content, headers=self._headers())
+            resp = await self._send(http, request)
         raise_for_status(resp, entity_hint)
         if resp.status_code != expected_status:
             # Body present but wrong code (e.g. 200 instead of 204) — not fatal
@@ -265,7 +276,8 @@ class OpikClientBase:
         if idempotency_key is not None:
             headers["Idempotency-Key"] = idempotency_key
         async with self._http() as http:
-            return await http.request(method, url, content=content, headers=headers)
+            request = http.build_request(method, url, content=content, headers=headers)
+            return await self._send(http, request)
 
 
 def resolve_opik_config(settings: Settings) -> tuple[str, str | None, str | None]:
