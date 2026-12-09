@@ -21,6 +21,7 @@ Json = dict[str, object]
 Key = tuple[str, str]
 
 CLOUD_URL = "https://www.comet.com/opik/api/"
+CLOUD_HOSTS = frozenset({"www.comet.com", "comet.com"})
 PRICES_PATH = "/v1/private/model-prices"
 FIELDS = ("input_price", "output_price", "cache_read_price", "cache_write_price")
 FIELD_BY_SHEET_NAME = {
@@ -122,8 +123,7 @@ class Connection:
         return f"Opik {self.url.rstrip('/')} · workspace {self.workspace} · {key} ({self.source})"
 
     def is_cloud(self) -> bool:
-        host = urllib.parse.urlparse(self.url).hostname or ""
-        return host == "comet.com" or host.endswith(".comet.com")
+        return urllib.parse.urlparse(self.url).hostname in CLOUD_HOSTS
 
     def cost_center_link(self) -> str | None:
         base = self.url.rstrip("/")
@@ -223,6 +223,12 @@ def stop_for(error: OpikError, connection: Connection, *, writing: bool = False)
             "Custom model prices are turned off on this Opik. Whoever runs it turns them on with "
             "TOGGLE_MODEL_PRICES_ENABLED=true on opik-backend. Nothing was changed.",
             EXIT_UNAVAILABLE,
+        )
+    if error.status == 404 and connection.is_cloud():
+        return Stop(
+            f"Opik Cloud has no model prices API at {connection.url}: check the Opik URL "
+            "(OPIK_URL_OVERRIDE, or url_override in ~/.opik.config). Nothing was changed.",
+            EXIT_FAILED,
         )
     if error.status == 404:
         return Stop(

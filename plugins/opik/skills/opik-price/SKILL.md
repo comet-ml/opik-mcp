@@ -89,8 +89,8 @@ Version saved; counts (updated, added, unchanged, skipped, errors); the rows tha
 Stop at the **earliest** and return **exactly one** next step:
 - No connection, or exit 1 on `show` → "Run `opik configure` (or set `OPIK_URL_OVERRIDE`, `OPIK_API_KEY` and `OPIK_WORKSPACE`), then rerun `/opik-price`."
 - Exit 1 that says to try again, twice in a row → "Opik couldn't answer just now. Rerun `/opik-price` in a few minutes."
-- Exit 5 on Opik Cloud → "Custom model prices aren't available on Opik Cloud yet, so there is nowhere to save these prices. Nothing was changed."
-- Exit 5 on a self-hosted Opik → the script's reason, as one step: "Whoever runs this Opik sets `TOGGLE_MODEL_PRICES_ENABLED=true` on opik-backend (upgrading to Opik 2.4.4 or later first if it is older), then rerun `/opik-price`."
+- Exit 5 on Opik Cloud, where it only means prices are turned off → "Custom model prices aren't available on Opik Cloud yet, so there is nowhere to save these prices. Nothing was changed."
+- Exit 5 on any other Opik → the script's reason, as one step: "Whoever runs this Opik sets `TOGGLE_MODEL_PRICES_ENABLED=true` on opik-backend (upgrading to Opik 2.4.4 or later first if it is older), then rerun `/opik-price`."
 - Exit 4 → "Only an admin of the workspace's organization can preview and save prices. Ask one to run this, or to make you an admin."
 - The prices aren't in US dollars → "Opik stores prices in dollars. Give me the exchange rate to use, or a price sheet in dollars."
 - A discount with no prices ("20% off list") → "Opik needs a price per model. List the models and their prices, or the prices after the discount."
