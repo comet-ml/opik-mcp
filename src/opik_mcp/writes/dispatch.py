@@ -112,7 +112,11 @@ async def run_write(
 
     assert http_client is not None  # set above whenever not dry_run
     resp = await http_client.write_json(
-        method, request.path, request.body, idempotency_key=effective_idem
+        method,
+        request.path,
+        request.body,
+        idempotency_key=effective_idem,
+        events=max(_rows_sent(op=op, items=items, body=request.body), 1),
     )
     if op.retry_fn is not None:
         request, resp = await op.retry_fn(op, http_client, request, resp)

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import math
 import re
 import time
 from collections.abc import Awaitable, Callable
@@ -36,9 +37,9 @@ _MAX_ENTRIES: Final = 1024
 
 _sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
 
-#: (scope, bucket) → monotonic time the bucket's window ends, for buckets the
-#: last response said were empty.
-_empty_until: dict[tuple[str, str], float] = {}
+#: (scope, bucket) → what the last response said is left in the bucket, and the
+#: monotonic time its window ends.
+_left_until: dict[tuple[str, str], tuple[int, float]] = {}
 
 #: "METHOD /path" → the buckets its last response reported.
 _buckets_of: dict[str, frozenset[str]] = {}
@@ -149,27 +150,55 @@ def note_response(scope: BudgetScope, endpoint: str, resp: httpx.Response) -> No
     if not readings:
         return
     now = time.monotonic()
-    if len(_empty_until) > _MAX_ENTRIES:
-        _empty_until.clear()
+    if len(_left_until) > _MAX_ENTRIES:
+        _left_until.clear()
     if len(_buckets_of) > _MAX_ENTRIES:
         _buckets_of.clear()
     _buckets_of[endpoint] = frozenset(r.bucket for r in readings)
     for reading in readings:
         key = (scope.key_for(reading.bucket), reading.bucket)
-        if reading.remaining <= 0:
-            _empty_until[key] = now + reading.ttl_seconds
-        else:
-            _empty_until.pop(key, None)
+        _left_until[key] = (reading.remaining, now + reading.ttl_seconds)
 
 
-def seconds_until_open(scope: BudgetScope, endpoint: str) -> float:
-    """How long until every bucket this endpoint spends has room, as last reported."""
+@dataclass(frozen=True)
+class Closed:
+    """A bucket the endpoint spends that, as last reported, cannot take the request."""
+
+    bucket: str
+    seconds: float
+
+
+def closed_bucket(scope: BudgetScope, endpoint: str, *, events: int = 1) -> Closed | None:
+    """The bucket that holds the request back longest, or ``None`` when all have room.
+
+    Opik charges each limited bucket one event per row a write carries (a
+    batch of 50 spans is 50), and one for any other request.
+    """
     now = time.monotonic()
-    waits = [
-        _empty_until.get((scope.key_for(bucket), bucket), now) - now
-        for bucket in _buckets_of.get(endpoint, ())
-    ]
-    return max([0.0, *waits])
+    longest: Closed | None = None
+    for bucket in _buckets_of.get(endpoint, ()):
+        left, until = _left_until.get((scope.key_for(bucket), bucket), (events, now))
+        wait = until - now
+        if left >= events or wait <= 0:
+            continue
+        if longest is None or wait > longest.seconds:
+            longest = Closed(bucket, wait)
+    return longest
+
+
+def _refusal_without_sending(request: httpx.Request, closed: Closed) -> httpx.Response:
+    """The 429 Opik would answer, built here: the last reading says the bucket
+    stays short for longer than this call may wait, so sending only spends budget."""
+    seconds = max(math.ceil(closed.seconds), 1)
+    return httpx.Response(
+        429,
+        headers={
+            "RateLimit-Reset": str(seconds),
+            f"Opik-{closed.bucket}-Remaining-Limit": "0",
+            f"Opik-{closed.bucket}-Remaining-Limit-TTL-Millis": str(seconds * 1000),
+        },
+        request=request,
+    )
 
 
 class WaitBudget:
@@ -200,13 +229,17 @@ async def send_within_budget(
     *,
     scope: BudgetScope,
     budget: WaitBudget,
+    events: int = 1,
 ) -> httpx.Response:
-    """Send, waiting first for a bucket known to be empty and again after a 429,
-    while the waits fit ``budget``; the last response is returned either way."""
+    """Send, waiting first for a bucket known to be short and again after a 429,
+    while the waits fit ``budget``. A bucket known to stay short past the budget
+    gets a 429 built here, unsent; otherwise the last response is returned."""
     endpoint = endpoint_key(request)
-    pause = seconds_until_open(scope, endpoint)
-    if pause > 0 and budget.allows(pause):
-        await budget.spend(pause)
+    closed = closed_bucket(scope, endpoint, events=events)
+    if closed is not None:
+        if not budget.allows(closed.seconds):
+            return _refusal_without_sending(request, closed)
+        await budget.spend(closed.seconds)
     # After a 429 its own RateLimit-Reset is the wait; the bucket reading it
     # also carries says the same thing and must not be slept a second time.
     while True:
@@ -221,5 +254,5 @@ async def send_within_budget(
 
 
 def reset_rate_limit_state_for_tests() -> None:
-    _empty_until.clear()
+    _left_until.clear()
     _buckets_of.clear()

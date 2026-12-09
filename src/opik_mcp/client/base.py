@@ -102,9 +102,13 @@ class OpikClientBase:
         # still spend lives here and ends with it.
         self._wait_budget = WaitBudget()
 
-    async def _send(self, http: httpx.AsyncClient, request: httpx.Request) -> httpx.Response:
+    async def _send(
+        self, http: httpx.AsyncClient, request: httpx.Request, *, events: int = 1
+    ) -> httpx.Response:
         scope = budget_scope(workspace=self._workspace, credential=self._api_key)
-        return await send_within_budget(http, request, scope=scope, budget=self._wait_budget)
+        return await send_within_budget(
+            http, request, scope=scope, budget=self._wait_budget, events=events
+        )
 
     def _headers(self) -> dict[str, str]:
         headers = {
@@ -254,8 +258,12 @@ class OpikClientBase:
         body: dict[str, Any] | list[Any],
         *,
         idempotency_key: str | None = None,
+        events: int = 1,
     ) -> httpx.Response:
         """Generic write — used by the universal write tool's dispatcher.
+
+        ``events`` is the rows the body carries: what Opik charges each rate
+        limit bucket for it.
 
         Unlike ``_request``, this does NOT raise on 4xx/5xx; the dispatcher
         wraps non-2xx responses into structured ``BackendError`` envelopes
@@ -277,7 +285,7 @@ class OpikClientBase:
             headers["Idempotency-Key"] = idempotency_key
         async with self._http() as http:
             request = http.build_request(method, url, content=content, headers=headers)
-            return await self._send(http, request)
+            return await self._send(http, request, events=events)
 
 
 def resolve_opik_config(settings: Settings) -> tuple[str, str | None, str | None]:

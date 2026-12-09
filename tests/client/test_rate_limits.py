@@ -18,6 +18,7 @@ from opik_mcp.analytics.errors import bucket_exception
 from opik_mcp.client import rate_limit
 from opik_mcp.client.rate_limit import WAIT_BUDGET_SECONDS, WaitBudget
 from opik_mcp.config import Settings
+from opik_mcp.read_list.list_tool import run_list
 from opik_mcp.read_list.read_tool import run_read
 from opik_mcp.writes.write_tool import run_write
 
@@ -328,3 +329,69 @@ async def test_parallel_waits_in_one_call_cannot_spend_the_same_seconds() -> Non
     first.cancel()
     with pytest.raises(asyncio.CancelledError):
         await first
+
+
+@pytest.mark.anyio
+async def test_a_bucket_empty_for_longer_than_the_budget_is_not_asked_again(
+    slept: list[float],
+) -> None:
+    emptied = httpx.Response(
+        200,
+        headers={
+            "Opik-Get-Spans-Remaining-Limit": "0",
+            "Opik-Get-Spans-Remaining-Limit-TTL-Millis": "40000",
+        },
+        json=SPANS,
+    )
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        mock.get(f"/v1/private/traces/{TRACE_ID}").mock(
+            return_value=httpx.Response(200, json=TRACE)
+        )
+        spans = mock.get("/v1/private/spans").mock(return_value=emptied)
+        await run_read("trace", TRACE_ID, settings=SETTINGS)
+        out = _payload(await run_read("trace", TRACE_ID, settings=SETTINGS))
+
+    assert spans.call_count == 1
+    assert slept == []
+    assert str(out["spansError"]).endswith("after 40 s.")
+
+
+def _traces(count: int) -> list[dict[str, str]]:
+    return [{"name": f"t{n}", "start_time": "2026-05-18T12:00:00Z"} for n in range(count)]
+
+
+@pytest.mark.anyio
+async def test_a_batch_waits_when_the_bucket_holds_fewer_events_than_its_rows(
+    slept: list[float],
+) -> None:
+    two_left = httpx.Response(
+        200,
+        headers={
+            "Opik-Workspace-Remaining-Limit": "2",
+            "Opik-Workspace-Remaining-Limit-TTL-Millis": "5000",
+        },
+    )
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        mock.post("/v1/private/traces/batch").mock(return_value=two_left)
+        await run_write(operation="trace.create", data=_traces(2), settings=SETTINGS)
+        await run_write(operation="trace.create", data=_traces(2), settings=SETTINGS)
+        assert slept == [], "two rows fit the two events left"
+        await run_write(operation="trace.create", data=_traces(3), settings=SETTINGS)
+
+    assert len(slept) == 1
+    assert 4.5 < slept[0] <= 5.0
+
+
+@pytest.mark.anyio
+async def test_an_empty_page_whose_explanation_hit_the_rate_limit_says_so(
+    slept: list[float],
+) -> None:
+    empty = {"content": [], "page": 1, "size": 10, "total": 0}
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        mock.get("/v1/private/experiments").mock(
+            side_effect=[httpx.Response(200, json=empty), _too_many(40)]
+        )
+        out = await run_list("experiment", name="nightly", settings=SETTINGS)
+
+    assert "Could not check how many experiments the workspace has: Opik rate limit (429)" in out
+    assert "after 40 s" in out

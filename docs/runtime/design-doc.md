@@ -119,9 +119,12 @@ key. Every request goes through `send_within_budget`
 
 - Each response's `Opik-<Bucket>-Remaining-Limit` and
   `-Remaining-Limit-TTL-Millis` are kept per bucket: by workspace, and the
-  per-key `user` bucket by a digest of the credential. When the last response
-  said a bucket the endpoint spends is empty, the request first sleeps for its
-  TTL.
+  per-key `user` bucket by a digest of the credential. Opik charges every
+  bucket one event per row a write carries, and one for any other request.
+  When the last response said a bucket the endpoint spends holds fewer events
+  than the request needs, the request first sleeps for its TTL. When that TTL
+  is longer than the budget left, the request is not sent: the caller gets
+  the 429 Opik would have answered, with the TTL as its wait.
 - A 429 is sent again after its `RateLimit-Reset`.
 - Both sleeps come out of `WAIT_BUDGET_SECONDS` per tool call, taken before
   the sleep so parallel requests of one call share it; a cancelled sleep gives
@@ -141,7 +144,9 @@ No read hides a failed backend call:
   falls through to the read only when the search refuses the name (400, 404).
   Any other failure is the answer, so a rate limit never reads as "not found".
 - A note that decorates an answer (counts, links, Diagnostics state) is left
-  out when its call fails, as [the answer rules](../../.claude/rules/tool-surface.md) ask.
+  out when its call fails, as [the answer rules](../../.claude/rules/tool-surface.md) ask,
+  except on a rate limit: then the note says what it could not check, and the
+  wait (`rate_limit_note` in `src/opik_mcp/read_list/decorations.py`).
 
 Tests: `tests/client/test_rate_limits.py`, and the `spansError`,
 `messagesError` and `versionsError` probes in

@@ -11,6 +11,7 @@ from urllib.parse import unquote
 from opik_mcp.client.protocols import OpikListClient, OpikReadClient
 from opik_mcp.config import Settings
 from opik_mcp.read_list.columns import has_value, resolve
+from opik_mcp.read_list.decorations import rate_limit_note
 from opik_mcp.read_list.handler import (
     EntityHandler,
     ListProjection,
@@ -243,13 +244,13 @@ async def page_note(client: OpikListClient, _settings: Settings, page: PageConte
         return f"Page {page.page} is past the end; the listing has {page.total}."
     try:
         whole = await client.list_experiments(size=1)
-    except Exception:
+    except Exception as exc:
         # A note decorates an answer the caller already has, so nothing here
         # may turn an answered page into an error — and "the lookup failed" is
         # not a set of exception types anyone can enumerate correctly: a body
         # of the wrong shape fails as surely as a 500 does.
         logger.debug("experiment page note: workspace count lookup failed", exc_info=True)
-        return None
+        return rate_limit_note("how many experiments the workspace has", exc)
     stock = whole.get("total") if isinstance(whole, dict) else None
     if not isinstance(stock, int) or stock <= 0:
         # "No experiments found." already says this, and says it once.
