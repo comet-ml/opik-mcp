@@ -28,7 +28,7 @@ Operate: **read the whole sheet, let the script convert units, preview before sa
 
 ## Activation — the only in-scope work
 
-The script is `scripts/model_prices.py` in this skill's folder; run it with `python3`. It needs only the Python standard library. It prints the Opik URL and workspace it uses on every run, and never the API key. Exit codes: 0 done, 1 failed (the message says whether to try again), 2 invalid rows, 3 someone saved in between, 4 not allowed, 5 prices turned off or Opik too old.
+The Opik MCP has no price tools, so reading and saving prices always goes through this script and Opik's REST API; tell the user so once. Where the MCP helps (finding the names spans send, step 3), use it first. The script is `scripts/model_prices.py` in this skill's folder; run it with `python3`. It needs only the Python standard library. It prints the Opik URL and workspace it uses on every run, and never the API key. Exit codes: 0 done, 1 failed (the message says whether to try again), 2 invalid rows (or a rows file changed since its preview), 3 someone saved in between, 4 not allowed, 5 prices turned off or Opik too old.
 
 ### 1. Check the connection
 `python3 <skill>/scripts/model_prices.py show` — the Opik and workspace, the price list version and the rows saved now. Confirm it is the Opik and workspace the user means. A non-zero exit is a blocker.
@@ -39,7 +39,7 @@ Read every table: every tab of a workbook, every page of a PDF. `references/read
 ### 3. Use the names spans send
 Sheets name models for people ("GPT-4o (2024-08-06)"); spans name them as the app's SDK sends them (`gpt-4o-2024-08-06` on `openai`). In Opik, open a trace and select an LLM span: its model and provider are the names to use. With the Opik MCP connected, listing a project's spans with `filters='type = "llm"'` shows them too. Ask the user when you can't tell.
 
-`python3 <skill>/scripts/model_prices.py check <model> [<model> …] --provider <provider>` says how spans with each name are priced now: `your row …` (which saved row, and whether it matched by the name without its date), `built-in price`, or `NO PRICE` (those spans cost $0 now). Leave out `--provider` for spans that send none.
+Write the names to check in a JSON file in the temporary folder, `[{"model": "gpt-4o-2024-08-06", "provider": "openai"}, {"model": "our-finetune"}]`, and run `python3 <skill>/scripts/model_prices.py check <names file>`. Never put a name from a sheet or a span on the command line: it can hold characters the shell runs. `check` says how spans with each name are priced now: `your row …` (which saved row, and whether it matched by the name without its date), `built-in price`, or `NO PRICE` (those spans cost $0 now). Leave out `provider` for spans that send none.
 - Check each name you mapped. `NO PRICE` for a well-known model usually means the name or the provider is wrong; fix it before writing the row.
 - When the sheet lists a dated model and the spans send the plain name (or the reverse), use the name the spans send.
 - For a model only this organization uses (a fine-tune, a self-hosted model, a gateway name), `NO PRICE` is expected. The provider is what its spans send, or empty to match any provider.
@@ -77,8 +77,9 @@ Write it in a temporary folder, never in the user's repository:
 Show the user the preview: each change with its sheet reference, totals, skipped rows with reasons, warnings that matter. Ask for an explicit yes to save. Anything short of a yes is a no.
 
 ### 6. Save
-Only after the yes, run the save command the preview printed, with the rows file unchanged since that preview. It saves only if the list is still at the previewed version, then reads every row back and prints what new spans of each model will be charged per rate, and whether each rate is the organization's or the built-in one.
+Only after the yes, run the save command the preview printed. It carries the rows file's fingerprint, so a file changed after the preview is refused (exit 2): preview again and ask again. It saves only if the list is still at the previewed version, then reads every row back and prints what new spans of each model will be charged per rate, and whether each rate is the organization's or the built-in one.
 - Exit 3: someone saved in between and nothing was saved. Preview again, show what changed, and ask again.
+- When the script says Opik didn't say how new spans of a model are priced, the prices are saved; run `check` for those models and report their rates.
 
 ### 7. Report
 Version saved; counts (updated, added, unchanged, skipped, errors); the rows that changed, before → after; skipped rows with reasons; the Cost center link the script printed. Say that the prices apply to new spans only, and that the Cost center page shows them and their history.

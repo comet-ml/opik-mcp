@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import configparser
+import hashlib
 import importlib
 import json
 import os
@@ -245,20 +246,17 @@ def fetch_list(connection: Connection) -> Json:
 
 
 def parse_price(value: object) -> Decimal:
-    if isinstance(value, bool):
-        raise ValueError("is not a number")
-    if isinstance(value, float):
-        text = repr(value)
-    elif isinstance(value, int):
-        text = str(value)
+    if isinstance(value, Decimal):
+        price = value
+    elif isinstance(value, int) and not isinstance(value, bool):
+        price = Decimal(value)
     elif isinstance(value, str):
-        text = value.strip().removeprefix("$").strip()
+        try:
+            price = Decimal(value.strip().removeprefix("$").strip())
+        except InvalidOperation:
+            raise ValueError(f"'{value}' is not a number of dollars") from None
     else:
         raise ValueError("is not a number")
-    try:
-        price = Decimal(text)
-    except InvalidOperation:
-        raise ValueError(f"'{value}' is not a number of dollars") from None
     if not price.is_finite():
         raise ValueError(f"'{value}' is not a number of dollars")
     return price
@@ -381,11 +379,20 @@ def parse_row(raw: object, position: int, default_unit: str) -> SheetRow:
     return row
 
 
-def read_rows_file(path: str) -> list[SheetRow]:
+@dataclass(frozen=True)
+class RowsFile:
+    sha256: str
+    rows: list[SheetRow]
+
+
+def read_rows_file(path: str) -> RowsFile:
     try:
-        data: object = json.loads(Path(path).read_text(encoding="utf-8"))
+        raw = Path(path).read_bytes()
     except OSError as error:
         raise Stop(f"Can't read {path}: {error.strerror}", EXIT_INVALID) from None
+    try:
+        # Decimal, not float: an unquoted price keeps every digit the sheet wrote.
+        data: object = json.loads(raw.decode("utf-8"), parse_float=Decimal)
     except ValueError as error:
         raise Stop(f"{path} is not valid JSON: {error}", EXIT_INVALID) from None
     document = as_dict(data)
@@ -395,7 +402,10 @@ def read_rows_file(path: str) -> list[SheetRow]:
         raise Stop(f"unit '{unit}' is not one of {', '.join(UNITS)}", EXIT_INVALID)
     if not rows:
         raise Stop(f"{path} has no rows", EXIT_INVALID)
-    return [parse_row(raw, position, unit) for position, raw in enumerate(rows, start=1)]
+    return RowsFile(
+        sha256=hashlib.sha256(raw).hexdigest(),
+        rows=[parse_row(row, position, unit) for position, row in enumerate(rows, start=1)],
+    )
 
 
 @dataclass
@@ -490,11 +500,11 @@ def resolve(connection: Connection, model: str, provider: str) -> Json:
     return as_dict(call(connection, "POST", "/resolve", {"model": model, "provider": provider}))
 
 
-def resolve_rates(connection: Connection, model: str, provider: str) -> list[Json]:
+def resolve_rates(connection: Connection, model: str, provider: str) -> list[Json] | None:
     try:
         answer = resolve(connection, model, provider)
     except (OpikError, Stop):
-        return []
+        return None
     return [as_dict(line) for line in as_list(answer.get("lines"))]
 
 
@@ -532,7 +542,7 @@ def prices_of(row: Json) -> str:
 
 
 def over_built_in(connection: Connection, row: Json) -> str:
-    lines = resolve_rates(connection, as_str(row.get("model")), as_str(row.get("provider")))
+    lines = resolve_rates(connection, as_str(row.get("model")), as_str(row.get("provider"))) or []
     rates = {as_str(line.get("name")): line for line in lines}
     parts = []
     for name in FIELDS:
@@ -652,9 +662,9 @@ def print_problems_and_stop(plan: Plan) -> None:
 
 
 def preview(connection: Connection, path: str) -> Plan:
-    sheet_rows = read_rows_file(path)
+    rows_file = read_rows_file(path)
     current = fetch_list(connection)
-    plan = build_plan(current, sheet_rows)
+    plan = build_plan(current, rows_file.rows)
     say(connection.describe())
     saved_rows = len(as_list(current.get("rows")))
     say(f"Price list version {plan.version}, {saved_rows} saved rows. {UNIT_NOTE}")
@@ -680,10 +690,18 @@ def preview(connection: Connection, path: str) -> Plan:
     if outcome.updated or outcome.added:
         say("To save after the user confirms:")
         command = ["python3", str(Path(__file__).resolve()), "save", str(Path(path).resolve())]
-        say(f"  {shlex.join(command)} --expected-version {plan.version}")
+        say(
+            f"  {shlex.join(command)} --expected-version {plan.version} "
+            f"--rows-sha256 {rows_file.sha256}"
+        )
     else:
         say("Nothing to save: every row already matches the saved prices.")
     return plan
+
+
+def alias_target_key(target: Json) -> Key:
+    model = as_str(target.get("model")).strip()
+    return model, provider_key(as_str(target.get("provider")), model)
 
 
 def verify(connection: Connection, plan: Plan) -> list[str]:
@@ -695,6 +713,22 @@ def verify(connection: Connection, plan: Plan) -> list[str]:
         if stored is None:
             mismatches.append(f"{sheet.label()} [{sheet.ref}] is not in the saved list")
             continue
+        sent_kind = "alias" if sheet.same_as is not None else "fixed"
+        if as_str(stored.get("kind")) != sent_kind:
+            mismatches.append(
+                f"{sheet.label()} [{sheet.ref}] kind: saved "
+                f"{as_str(stored.get('kind')) or '—'}, sent {sent_kind}"
+            )
+            continue
+        stored_target = as_dict(stored.get("alias_of"))
+        if sheet.same_as is not None and alias_target_key(stored_target) != alias_target_key(
+            dict(sheet.same_as)
+        ):
+            mismatches.append(
+                f"{sheet.label()} [{sheet.ref}] priced like: saved {name_of(stored_target)}, "
+                f"sent {name_of(dict(sheet.same_as))}"
+            )
+            continue
         mismatches.extend(
             f"{sheet.label()} [{sheet.ref}] {LABELS[name]}: saved "
             f"{as_str(stored.get(name)) or '—'}, sent {sent}"
@@ -704,20 +738,34 @@ def verify(connection: Connection, plan: Plan) -> list[str]:
     return mismatches
 
 
-def effective_rates(connection: Connection, plan: Plan) -> list[str]:
-    lines = []
+@dataclass
+class EffectiveRates:
+    lines: list[str] = field(default_factory=list)
+    unread: list[str] = field(default_factory=list)
+
+
+def effective_rates(connection: Connection, plan: Plan) -> EffectiveRates:
+    effective = EffectiveRates()
     for index in plan.sheet_by_index:
         row = plan.rows[index]
-        rates = rates_of(
-            resolve_rates(connection, as_str(row.get("model")), as_str(row.get("provider")))
-        )
+        lines = resolve_rates(connection, as_str(row.get("model")), as_str(row.get("provider")))
+        if lines is None:
+            effective.unread.append(name_of(row))
+            continue
+        rates = rates_of(lines)
         if rates:
-            lines.append(f"  {name_of(row)}: {rates}")
-    return lines
+            effective.lines.append(f"  {name_of(row)}: {rates}")
+    return effective
 
 
-def save(connection: Connection, path: str, expected_version: int) -> None:
-    sheet_rows = read_rows_file(path)
+def save(connection: Connection, path: str, expected_version: int, rows_sha256: str) -> None:
+    rows_file = read_rows_file(path)
+    if rows_file.sha256 != rows_sha256.strip().lower():
+        raise Stop(
+            "The rows file changed since its preview, so the user hasn't seen these rows. "
+            "Nothing was saved. Run preview again and ask the user again.",
+            EXIT_INVALID,
+        )
     current = fetch_list(connection)
     if as_int(current.get("version")) != expected_version:
         raise Stop(
@@ -726,7 +774,7 @@ def save(connection: Connection, path: str, expected_version: int) -> None:
             "Run preview again and confirm the new changes.",
             EXIT_CONFLICT,
         )
-    plan = build_plan(current, sheet_rows)
+    plan = build_plan(current, rows_file.rows)
     if plan.errors or not plan.sheet_by_index:
         print_problems_and_stop(plan)
     say(connection.describe())
@@ -748,10 +796,15 @@ def save(connection: Connection, path: str, expected_version: int) -> None:
         say("\n".join(f"  {line}" for line in mismatches))
         raise Stop("", EXIT_FAILED)
     say(f"Checked: all {len(plan.sheet_by_index)} rows read back as sent.")
-    rates = effective_rates(connection, plan)
-    if rates:
+    effective = effective_rates(connection, plan)
+    if effective.lines:
         say("New spans of these models are now priced at (dollars per 1M tokens):")
-        say("\n".join(rates))
+        say("\n".join(effective.lines))
+    if effective.unread:
+        say(
+            f"Opik didn't say how new spans of {', '.join(effective.unread)} are priced. "
+            "The prices are saved; run check for these models to see their rates."
+        )
     say("Spans logged before keep their cost. Every Opik server uses the new prices within 60 s.")
     link = connection.cost_center_link()
     if link:
@@ -787,19 +840,42 @@ def how_priced(answer: Json, provider: str) -> str:
     return f"your row {name_of(row)}{via}"
 
 
-def check(connection: Connection, models: list[str], provider: str) -> None:
-    if any(not model.strip() for model in models):
+@dataclass(frozen=True)
+class SpanName:
+    model: str
+    provider: str
+
+
+def read_names_file(path: str) -> list[SpanName]:
+    try:
+        data: object = json.loads(Path(path).read_text(encoding="utf-8"))
+    except OSError as error:
+        raise Stop(f"Can't read {path}: {error.strerror}", EXIT_INVALID) from None
+    except ValueError as error:
+        raise Stop(f"{path} is not valid JSON: {error}", EXIT_INVALID) from None
+    names = [
+        SpanName(model=as_str(entry.get("model")), provider=as_str(entry.get("provider")).strip())
+        for entry in map(as_dict, as_list(data))
+    ]
+    if not names:
+        raise Stop(f"{path} has no names: write a list of {{model, provider}}", EXIT_INVALID)
+    if any(not name.model.strip() for name in names):
         raise Stop("Give each model a name.", EXIT_INVALID)
+    return names
+
+
+def check(connection: Connection, path: str) -> None:
+    names = read_names_file(path)
     say(connection.describe())
     say(f"How spans are priced now. {UNIT_NOTE}")
-    for model in models:
+    for name in names:
         try:
-            answer = resolve(connection, model, provider)
+            answer = resolve(connection, name.model, name.provider)
         except OpikError as error:
             raise stop_for(error) from None
         rates = rates_of([as_dict(line) for line in as_list(answer.get("lines"))])
-        span = f"{model} · {provider or 'no provider'}"
-        say(f"  {span}: {how_priced(answer, provider)}")
+        span = f"{name.model} · {name.provider or 'no provider'}"
+        say(f"  {span}: {how_priced(answer, name.provider)}")
         if rates:
             say(f"      {rates}")
 
@@ -811,11 +887,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("show", help="the saved price list and its version")
     check_parser = commands.add_parser(
-        "check", help="how spans with these model names and this provider are priced now"
+        "check", help="how spans with the names in a JSON file are priced now"
     )
-    check_parser.add_argument("models", nargs="+", metavar="model")
     check_parser.add_argument(
-        "--provider", default="", help="the provider the spans send; leave out for none"
+        "names_file",
+        help='a JSON list of {"model": ..., "provider": ...}; leave provider out for none',
     )
     preview_parser = commands.add_parser(
         "preview", help="what a rows file would change; saves nothing"
@@ -826,17 +902,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     save_parser.add_argument("rows_file")
     save_parser.add_argument("--expected-version", type=int, required=True)
+    save_parser.add_argument(
+        "--rows-sha256", required=True, help="the rows file's fingerprint the preview printed"
+    )
     args = parser.parse_args(argv)
     try:
         connection = load_connection()
         if args.command == "show":
             show(connection)
         elif args.command == "check":
-            check(connection, args.models, args.provider)
+            check(connection, args.names_file)
         elif args.command == "preview":
             preview(connection, args.rows_file)
         else:
-            save(connection, args.rows_file, args.expected_version)
+            save(connection, args.rows_file, args.expected_version, args.rows_sha256)
     except Stop as stop:
         if str(stop):
             sys.stderr.write(f"{stop}\n")
