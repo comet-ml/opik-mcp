@@ -8,6 +8,7 @@ from pydantic import Field
 
 from opik_mcp.analytics.events import bucket_count
 from opik_mcp.analytics.wrappers import instrument_tool
+from opik_mcp.server.repeat_reads import forgets_session_reads
 from opik_mcp.server.tools.description import described
 from opik_mcp.server.tools.hints import writes
 from opik_mcp.writes import WRITE_TOOL_DESCRIPTION, run_write
@@ -47,6 +48,7 @@ WRITE_OPERATION_ENUM: list[str] = list(WRITE_OPERATIONS)
 
 
 @instrument_tool("write", props_fn=_write_props)
+@forgets_session_reads
 async def write(
     operation: Annotated[
         str,

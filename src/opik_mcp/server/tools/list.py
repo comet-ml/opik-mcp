@@ -14,6 +14,7 @@ from opik_mcp.read_list.oql import OQLError, filter_field_names
 from opik_mcp.read_list.registry import VOCABULARIES
 from opik_mcp.read_list.sorting import sort_field_label
 from opik_mcp.read_list.visibility import DEFAULT_LISTABLE_TYPES
+from opik_mcp.server.repeat_reads import serves_repeats
 from opik_mcp.server.tools.description import described
 from opik_mcp.server.tools.fields import FIELDS_LIST_DESCRIPTION
 from opik_mcp.server.tools.hints import reads
@@ -69,6 +70,7 @@ def _list_failure_props(cause: BaseException) -> dict[str, str]:
 
 
 @instrument_tool("list", props_fn=_list_props, failure_props_fn=_list_failure_props)
+@serves_repeats("list")
 async def list_entities(
     entity_type: Annotated[
         str,
