@@ -25,6 +25,7 @@ ErrorKind = Literal[
     "timeout",
     "network",
     "upstream_5xx",
+    "rate_limited",
     "cancelled",
     "unknown",
     # Startup-only bucket emitted by ``__main__._emit_startup_error`` when

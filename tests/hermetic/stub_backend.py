@@ -140,6 +140,9 @@ class StubBackend:
     #: Paths that should answer 500, to prove a failing part does not take the
     #: whole read down with it.
     failing: set[str] = field(default_factory=set)
+    #: Exact paths that should answer 500, for a path that is a prefix of
+    #: others (``/v1/private/traces`` would also fail every thread route).
+    failing_exactly: set[str] = field(default_factory=set)
     #: Paths that should answer 400 with an ``ErrorMessage`` and a key that is
     #: not one, to prove only the error strings reach the caller.
     rejecting: set[str] = field(default_factory=set)
@@ -256,7 +259,7 @@ class StubBackend:
         if _bearer(headers or {}) in self.dead_bearers:
             # opik-backend's AuthFilter, which runs before any resource.
             return 401, {"code": 401, "message": "User not allowed to access workspace"}
-        if any(fragment in path for fragment in self.failing):
+        if path in self.failing_exactly or any(fragment in path for fragment in self.failing):
             return 500, {"message": "stub failure"}
         if any(fragment in path for fragment in self.rejecting):
             return 400, {"errors": ["name must be unique"], "trace": "stub internals"}
