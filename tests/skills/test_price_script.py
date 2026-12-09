@@ -13,6 +13,7 @@ import importlib.util
 import json
 import sys
 import threading
+import urllib.request
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -388,6 +389,90 @@ def test_turned_off_prices_stop_with_the_reason(opik: StubOpik, run: RunScript) 
 
     assert code == model_prices.EXIT_UNAVAILABLE, out
     assert "TOGGLE_MODEL_PRICES_ENABLED" in out
+
+
+class ServeAt(Protocol):
+    def __call__(self, base_url: str) -> None: ...
+
+
+@pytest.fixture
+def served_at(opik: StubOpik, monkeypatch: pytest.MonkeyPatch) -> ServeAt:
+    """Points the script at a public Opik URL and answers it from the stub."""
+
+    def serve(base_url: str) -> None:
+        monkeypatch.setenv("OPIK_URL_OVERRIDE", base_url)
+        open_url = urllib.request.urlopen
+
+        def to_stub(request: urllib.request.Request, timeout: float) -> object:
+            request.full_url = request.full_url.replace(base_url, opik.url, 1)
+            return open_url(request, timeout=timeout)
+
+        monkeypatch.setattr(urllib.request, "urlopen", to_stub)
+
+    return serve
+
+
+@pytest.mark.parametrize(
+    ("base_url", "said", "not_said"),
+    [
+        (
+            "https://www.comet.com/opik/api",
+            "aren't available on Opik Cloud yet",
+            "TOGGLE_MODEL_PRICES_ENABLED",
+        ),
+        (
+            "https://staging.comet.com/opik/api",
+            "TOGGLE_MODEL_PRICES_ENABLED=true",
+            "aren't available on Opik Cloud",
+        ),
+    ],
+)
+def test_turned_off_prices_ask_only_what_the_user_can_do_there(
+    opik: StubOpik, run: RunScript, served_at: ServeAt, base_url: str, said: str, not_said: str
+) -> None:
+    served_at(base_url)
+    opik.answer(
+        method="GET",
+        path=PRICES,
+        status=503,
+        body={"code": 503, "message": "Custom model prices are disabled"},
+    )
+
+    code, out = run("show")
+
+    assert len(opik.sent(method="GET", path=PRICES)) == 1, "the request must reach the stub"
+    assert code == model_prices.EXIT_UNAVAILABLE, out
+    assert said in out
+    assert not_said not in out
+
+
+def test_a_wrong_opik_cloud_url_points_at_the_url_not_at_a_version(
+    opik: StubOpik, run: RunScript, served_at: ServeAt
+) -> None:
+    served_at("https://www.comet.com/opik/api")
+    opik.answer(
+        method="GET", path=PRICES, status=404, body={"code": 404, "message": "HTTP 404 Not Found"}
+    )
+
+    code, out = run("show")
+
+    assert len(opik.sent(method="GET", path=PRICES)) == 1, "the request must reach the stub"
+    assert code == model_prices.EXIT_FAILED, out
+    assert "check the Opik URL" in out
+    assert "2.4.4" not in out
+
+
+def test_an_opik_without_the_prices_api_names_the_version_it_needs(
+    opik: StubOpik, run: RunScript
+) -> None:
+    opik.answer(
+        method="GET", path=PRICES, status=404, body={"code": 404, "message": "HTTP 404 Not Found"}
+    )
+
+    code, out = run("show")
+
+    assert code == model_prices.EXIT_UNAVAILABLE, out
+    assert "need Opik 2.4.4 or later" in out
 
 
 def test_a_failed_admin_check_asks_to_retry_instead_of_blaming_the_toggle(

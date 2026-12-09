@@ -21,6 +21,7 @@ Json = dict[str, object]
 Key = tuple[str, str]
 
 CLOUD_URL = "https://www.comet.com/opik/api/"
+CLOUD_HOSTS = frozenset({"www.comet.com", "comet.com"})
 PRICES_PATH = "/v1/private/model-prices"
 FIELDS = ("input_price", "output_price", "cache_read_price", "cache_write_price")
 FIELD_BY_SHEET_NAME = {
@@ -48,6 +49,7 @@ WHOSE = {"organization": "yours", "built_in": "built-in"}
 # Opik answers 503 both when the prices toggle is off and when it can't ask Comet whether the
 # caller is an organization admin; only this message means the toggle.
 PRICES_DISABLED = "Custom model prices are disabled"
+FIRST_VERSION_WITH_PRICES = "2.4.4"
 NAME_FORMS = {
     "lower_cased": "its name in lower case",
     "normalized": "its normalized name",
@@ -119,6 +121,9 @@ class Connection:
     def describe(self) -> str:
         key = "API key set" if self.api_key else "no API key"
         return f"Opik {self.url.rstrip('/')} · workspace {self.workspace} · {key} ({self.source})"
+
+    def is_cloud(self) -> bool:
+        return urllib.parse.urlparse(self.url).hostname in CLOUD_HOSTS
 
     def cost_center_link(self) -> str | None:
         base = self.url.rstrip("/")
@@ -199,7 +204,7 @@ def error_text(body: object) -> str:
     return "; ".join(messages) or message or (body if isinstance(body, str) else "")
 
 
-def stop_for(error: OpikError, *, writing: bool = False) -> Stop:
+def stop_for(error: OpikError, connection: Connection, *, writing: bool = False) -> Stop:
     detail = error_text(error.body)
     if error.status == 503 and detail != PRICES_DISABLED:
         return Stop(
@@ -207,15 +212,28 @@ def stop_for(error: OpikError, *, writing: bool = False) -> Stop:
             "Try again in a minute.",
             EXIT_FAILED,
         )
+    if error.status == 503 and connection.is_cloud():
+        return Stop(
+            "Custom model prices aren't available on Opik Cloud yet, so there is nowhere to save "
+            "these prices. Nothing was changed.",
+            EXIT_UNAVAILABLE,
+        )
     if error.status == 503:
         return Stop(
-            "Custom model prices are turned off on this Opik. An Opik admin turns them on "
-            "(TOGGLE_MODEL_PRICES_ENABLED=true on the backend).",
+            "Custom model prices are turned off on this Opik. Whoever runs it turns them on with "
+            "TOGGLE_MODEL_PRICES_ENABLED=true on opik-backend. Nothing was changed.",
             EXIT_UNAVAILABLE,
+        )
+    if error.status == 404 and connection.is_cloud():
+        return Stop(
+            f"Opik Cloud has no model prices API at {connection.url}: check the Opik URL "
+            "(OPIK_URL_OVERRIDE, or url_override in ~/.opik.config). Nothing was changed.",
+            EXIT_FAILED,
         )
     if error.status == 404:
         return Stop(
-            "This Opik has no model prices API. It needs an Opik version with the Cost center.",
+            f"This Opik has no model prices API: custom model prices need Opik "
+            f"{FIRST_VERSION_WITH_PRICES} or later. Nothing was changed.",
             EXIT_UNAVAILABLE,
         )
     if error.status == 401:
@@ -242,7 +260,7 @@ def fetch_list(connection: Connection) -> Json:
     try:
         return as_dict(call(connection, "GET", ""))
     except OpikError as error:
-        raise stop_for(error) from None
+        raise stop_for(error, connection) from None
 
 
 def parse_price(value: object) -> Decimal:
@@ -472,7 +490,7 @@ def send(connection: Connection, plan: Plan, *, dry_run: bool) -> Json:
         if error.status == 422:
             attach_problems(plan, as_list(as_dict(error.body).get("errors")))
             return {}
-        raise stop_for(error, writing=True) from None
+        raise stop_for(error, connection, writing=True) from None
 
 
 def attach_problems(plan: Plan, problems: list[object]) -> None:
@@ -872,7 +890,7 @@ def check(connection: Connection, path: str) -> None:
         try:
             answer = resolve(connection, name.model, name.provider)
         except OpikError as error:
-            raise stop_for(error) from None
+            raise stop_for(error, connection) from None
         rates = rates_of([as_dict(line) for line in as_list(answer.get("lines"))])
         span = f"{name.model} · {name.provider or 'no provider'}"
         say(f"  {span}: {how_priced(answer, name.provider)}")

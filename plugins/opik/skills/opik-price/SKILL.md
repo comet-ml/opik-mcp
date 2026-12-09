@@ -1,7 +1,7 @@
 ---
 name: opik-price
 description: Upload an organization's own model prices to Opik's Cost center from a price sheet in any format (Excel, CSV, PDF, an email or a pasted rate card), so Opik estimates span costs at the prices the organization really pays (negotiated discounts, fine-tuned or self-hosted models) instead of public list prices. Maps the sheet's columns, converts units to dollars per 1M tokens, previews what will change (updates, new models, errors, skipped rows), saves only after the user confirms, then reads the prices back. Uses its bundled script against the Opik REST API, because the Opik MCP has no price tools yet. Use for "upload our model prices", "import this rate card into Opik", "set our negotiated price for gpt-4o", "add a price for our fine-tuned model", "Opik's costs are wrong, here are our real prices". Not for adding tracing (use instrument) or for explaining one trace's cost (use explain).
-compatibility: Tested with Claude Code; works with any Agent Skills-compatible host that can run Python 3.9+ in a shell. Requires an Opik with the Cost center (custom model prices turned on) and, to preview or save, an API key of an admin of the workspace's organization. Reads the Opik URL, API key and workspace the way the Opik SDK does (`opik configure`, `~/.opik.config`, or `OPIK_URL_OVERRIDE`, `OPIK_API_KEY`, `OPIK_WORKSPACE`).
+compatibility: Tested with Claude Code; works with any Agent Skills-compatible host that can run Python 3.9+ in a shell. Requires Opik 2.4.4 or later with custom model prices turned on (on a self-hosted Opik, `TOGGLE_MODEL_PRICES_ENABLED=true`) and, to preview or save, an API key of an admin of the workspace's organization. Reads the Opik URL, API key and workspace the way the Opik SDK does (`opik configure`, `~/.opik.config`, or `OPIK_URL_OVERRIDE`, `OPIK_API_KEY`, `OPIK_WORKSPACE`).
 metadata:
   last_updated: "2026-12-09"
   source_commit: "d14b1c1c2b3d087a9a8445ab995cf468b5ac567e"
@@ -89,7 +89,8 @@ Version saved; counts (updated, added, unchanged, skipped, errors); the rows tha
 Stop at the **earliest** and return **exactly one** next step:
 - No connection, or exit 1 on `show` → "Run `opik configure` (or set `OPIK_URL_OVERRIDE`, `OPIK_API_KEY` and `OPIK_WORKSPACE`), then rerun `/opik-price`."
 - Exit 1 that says to try again, twice in a row → "Opik couldn't answer just now. Rerun `/opik-price` in a few minutes."
-- Exit 5 → "Custom model prices are off on this Opik, or it is too old. Ask your Opik admin to turn them on, then rerun."
+- Exit 5 on Opik Cloud, where it only means prices are turned off → "Custom model prices aren't available on Opik Cloud yet, so there is nowhere to save these prices. Nothing was changed."
+- Exit 5 on any other Opik → the script's reason, as one step: "Whoever runs this Opik sets `TOGGLE_MODEL_PRICES_ENABLED=true` on opik-backend (upgrading to Opik 2.4.4 or later first if it is older), then rerun `/opik-price`."
 - Exit 4 → "Only an admin of the workspace's organization can preview and save prices. Ask one to run this, or to make you an admin."
 - The prices aren't in US dollars → "Opik stores prices in dollars. Give me the exchange rate to use, or a price sheet in dollars."
 - A discount with no prices ("20% off list") → "Opik needs a price per model. List the models and their prices, or the prices after the discount."
