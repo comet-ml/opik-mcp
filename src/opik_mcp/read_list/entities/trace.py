@@ -270,6 +270,8 @@ HANDLER = EntityHandler(
         "Single trace + child spans tree (up to 200 spans inlined, bodies "
         "slim). Returns {trace, spans, spansTruncated}, plus spanBodies "
         "saying what the cut took when any span was inlined, and moreSpans "
-        "with the call for the rest when the tree is longer than 200."
+        "with the call for the rest when the tree is longer than 200. "
+        "Spans that fail to load come back as spansError: the cause and the "
+        "call that loads them."
     ),
 )

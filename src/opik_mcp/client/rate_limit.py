@@ -81,21 +81,38 @@ def reset_seconds(resp: httpx.Response) -> int | None:
     return max(seconds, 1)
 
 
-def budget_scope(*, workspace: str | None, credential: str | None) -> str:
-    """What Opik keys a budget by: the workspace, or for an OAuth bearer
-    without one, a digest of the credential that stands in for it."""
-    if workspace:
-        return f"ws:{workspace}"
-    if credential:
-        return "cred:" + hashlib.sha256(credential.encode()).hexdigest()[:16]
-    return ""
+#: The backend's per-API-key bucket (``generalLimit.headerName``); every other
+#: bucket it reports is counted per workspace.
+_PER_CREDENTIAL_BUCKET: Final = "user"
+
+
+@dataclass(frozen=True)
+class BudgetScope:
+    """Who Opik charges a request to: the workspace, and the credential for the
+    per-key bucket. An OAuth bearer without a workspace header stands in for both."""
+
+    workspace: str
+    credential: str
+
+    def key_for(self, bucket: str) -> str:
+        if bucket == _PER_CREDENTIAL_BUCKET:
+            return self.credential
+        return self.workspace or self.credential
+
+
+def budget_scope(*, workspace: str | None, credential: str | None) -> BudgetScope:
+    digest = hashlib.sha256(credential.encode()).hexdigest()[:16] if credential else ""
+    return BudgetScope(
+        workspace=f"ws:{workspace}" if workspace else "",
+        credential=f"cred:{digest}" if digest else "",
+    )
 
 
 def endpoint_key(request: httpx.Request) -> str:
     return f"{request.method} {_UUID_SEGMENT.sub('/{id}', request.url.path)}"
 
 
-def note_response(scope: str, endpoint: str, resp: httpx.Response) -> None:
+def note_response(scope: BudgetScope, endpoint: str, resp: httpx.Response) -> None:
     readings = bucket_readings(resp.headers)
     if not readings:
         return
@@ -106,18 +123,19 @@ def note_response(scope: str, endpoint: str, resp: httpx.Response) -> None:
         _buckets_of.clear()
     _buckets_of[endpoint] = frozenset(r.bucket for r in readings)
     for reading in readings:
-        key = (scope, reading.bucket)
+        key = (scope.key_for(reading.bucket), reading.bucket)
         if reading.remaining <= 0:
             _empty_until[key] = now + reading.ttl_seconds
         else:
             _empty_until.pop(key, None)
 
 
-def seconds_until_open(scope: str, endpoint: str) -> float:
+def seconds_until_open(scope: BudgetScope, endpoint: str) -> float:
     """How long until every bucket this endpoint spends has room, as last reported."""
     now = time.monotonic()
     waits = [
-        _empty_until.get((scope, bucket), now) - now for bucket in _buckets_of.get(endpoint, ())
+        _empty_until.get((scope.key_for(bucket), bucket), now) - now
+        for bucket in _buckets_of.get(endpoint, ())
     ]
     return max([0.0, *waits])
 
@@ -132,15 +150,22 @@ class WaitBudget:
         return seconds <= self.left
 
     async def spend(self, seconds: float) -> None:
+        # A decoration's deadline can cancel the sleep; only the time it
+        # actually slept is gone, or the read it decorates loses the rest.
+        started = time.monotonic()
+        try:
+            await _sleep(seconds)
+        except BaseException:
+            self.left -= time.monotonic() - started
+            raise
         self.left -= seconds
-        await _sleep(seconds)
 
 
 async def send_within_budget(
     http: httpx.AsyncClient,
     request: httpx.Request,
     *,
-    scope: str,
+    scope: BudgetScope,
     budget: WaitBudget,
 ) -> httpx.Response:
     """Send, waiting first for a bucket known to be empty and again after a 429,

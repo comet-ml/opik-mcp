@@ -171,6 +171,11 @@ CLAIMS: tuple[Claim, ...] = (
         "moreSpans with the call for the rest when the tree is longer than 200",
         "trace_hands_over_the_call_for_the_rest",
     ),
+    Claim(
+        "trace",
+        "Spans that fail to load come back as spansError: the cause and the call that loads them",
+        "trace_names_why_its_spans_are_missing",
+    ),
     # -- span ---------------------------------------------------------------- #
     Claim(
         "span",
@@ -478,6 +483,15 @@ async def _trace_slim_spans(drive: Driver) -> None:
 async def _trace_keys(drive: Driver) -> None:
     payload = await drive.read_json(entity_type="trace", id=TRACE_ID)
     assert {"trace", "spans", "spansTruncated"} <= payload.keys()
+
+
+@probe("trace_names_why_its_spans_are_missing")
+async def _trace_spans_error(drive: Driver) -> None:
+    drive.backend.failing.add("/v1/private/spans")
+    payload = await drive.read_json(entity_type="trace", id=TRACE_ID)
+    assert "spans" not in payload, "a failed spans call must not read as a trace without spans"
+    assert "500" in payload["spansError"]
+    assert "list('span'" in payload["spansError"]
 
 
 @probe("trace_counts_the_spans_the_cut_took")

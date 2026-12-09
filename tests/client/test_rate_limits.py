@@ -6,6 +6,7 @@ so a test sees how long the server would have waited without waiting.
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import httpx
@@ -15,7 +16,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 
 from opik_mcp.analytics.errors import bucket_exception
 from opik_mcp.client import rate_limit
-from opik_mcp.client.rate_limit import WAIT_BUDGET_SECONDS
+from opik_mcp.client.rate_limit import WAIT_BUDGET_SECONDS, WaitBudget
 from opik_mcp.config import Settings
 from opik_mcp.read_list.read_tool import run_read
 
@@ -143,3 +144,40 @@ async def test_a_trace_whose_spans_hit_the_rate_limit_says_so_and_gives_the_call
     assert f"after {reset} s" in error
     assert f"list('span', project_id='{PROJECT_ID}'" in error
     assert slept == []
+
+
+@pytest.mark.anyio
+async def test_the_per_key_bucket_is_waited_out_by_that_key_only(slept: list[float]) -> None:
+    emptied = httpx.Response(
+        200,
+        headers={
+            "Opik-User-Remaining-Limit": "0",
+            "Opik-User-Remaining-Limit-TTL-Millis": "4000",
+        },
+        json=SPANS,
+    )
+    other_key = Settings(opik_api_key="other", comet_workspace="ws", opik_url=OPIK_BASE)
+    same_key_other_ws = Settings(opik_api_key="k", comet_workspace="ws-2", opik_url=OPIK_BASE)
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        mock.get(f"/v1/private/traces/{TRACE_ID}").mock(
+            return_value=httpx.Response(200, json=TRACE)
+        )
+        mock.get("/v1/private/spans").mock(
+            side_effect=[emptied, httpx.Response(200, json=SPANS), httpx.Response(200, json=SPANS)]
+        )
+        await run_read("trace", TRACE_ID, settings=SETTINGS)
+        await run_read("trace", TRACE_ID, settings=other_key)
+        assert slept == [], "another key in the same workspace has its own per-key budget"
+        await run_read("trace", TRACE_ID, settings=same_key_other_ws)
+
+    assert len(slept) == 1, "the same key in another workspace shares the per-key budget"
+
+
+@pytest.mark.anyio
+async def test_a_cancelled_wait_costs_only_the_time_it_slept() -> None:
+    budget = WaitBudget(10.0)
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.05):
+            await budget.spend(8.0)
+
+    assert budget.left > 9.0
