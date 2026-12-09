@@ -192,6 +192,12 @@ CLAIMS: tuple[Claim, ...] = (
     Claim("thread", "up to 200 inlined", "thread_inlines_at_most_200_turns"),
     Claim(
         "thread",
+        "Turns that fail to load come back as messagesError: the cause and the call that "
+        "loads them",
+        "thread_names_why_its_turns_are_missing",
+    ),
+    Claim(
+        "thread",
         "Returns {thread, messages, messagesTruncated}",
         "thread_returns_its_three_keys",
     ),
@@ -251,6 +257,12 @@ CLAIMS: tuple[Claim, ...] = (
     Claim("experiment", "Experiment status + summary scores", "experiment_status_and_scores"),
     # -- prompt --------------------------------------------------------------- #
     Claim("prompt", "full version list (up to 100 inlined)", "prompt_inlines_at_most_100"),
+    Claim(
+        "prompt",
+        "Versions that fail to load come back as versionsError: the cause and the call that "
+        "loads them",
+        "prompt_names_why_its_versions_are_missing",
+    ),
     Claim(
         "prompt",
         "Returns {prompt, versions, versionsTruncated}, plus moreVersions with "
@@ -488,10 +500,13 @@ async def _trace_keys(drive: Driver) -> None:
 @probe("trace_names_why_its_spans_are_missing")
 async def _trace_spans_error(drive: Driver) -> None:
     drive.backend.failing.add("/v1/private/spans")
-    payload = await drive.read_json(entity_type="trace", id=TRACE_ID)
-    assert "spans" not in payload, "a failed spans call must not read as a trace without spans"
-    assert "500" in payload["spansError"]
-    assert "list('span'" in payload["spansError"]
+    try:
+        payload = await drive.read_json(entity_type="trace", id=TRACE_ID)
+        assert "spans" not in payload, "a failed spans call must not read as a trace without spans"
+        assert "500" in payload["spansError"]
+        assert "list('span'" in payload["spansError"]
+    finally:
+        drive.backend.failing.discard("/v1/private/spans")
 
 
 @probe("trace_counts_the_spans_the_cut_took")
@@ -568,6 +583,22 @@ async def _thread_inline_limit(drive: Driver) -> None:
 async def _thread_keys(drive: Driver) -> None:
     payload = await drive.read_json(entity_type="thread", id=THREAD_ID, project_name=PROJECT_NAME)
     assert {"thread", "messages", "messagesTruncated"} <= payload.keys()
+
+
+@probe("thread_names_why_its_turns_are_missing")
+async def _thread_messages_error(drive: Driver) -> None:
+    drive.backend.failing_exactly.add("/v1/private/traces")
+    try:
+        payload = await drive.read_json(
+            entity_type="thread", id=THREAD_ID, project_name=PROJECT_NAME
+        )
+        assert "messages" not in payload, (
+            "a failed turns call must not read as a thread with no turns"
+        )
+        assert "500" in payload["messagesError"]
+        assert "list('trace'" in payload["messagesError"]
+    finally:
+        drive.backend.failing_exactly.discard("/v1/private/traces")
 
 
 @probe("thread_counts_the_turns_the_cut_took")
@@ -698,6 +729,20 @@ async def _experiment_summary(drive: Driver) -> None:
     assert payload["status"] == "completed"
     names = {score["name"] for score in payload["feedback_scores"]}
     assert names == {"correctness", "hallucination"}
+
+
+@probe("prompt_names_why_its_versions_are_missing")
+async def _prompt_versions_error(drive: Driver) -> None:
+    drive.backend.failing.add(f"/v1/private/prompts/{PROMPT_ID}/versions")
+    try:
+        payload = await drive.read_json(entity_type="prompt", id=PROMPT_ID)
+        assert "versions" not in payload, (
+            "a failed versions call must not read as a prompt with none"
+        )
+        assert "500" in payload["versionsError"]
+        assert f"list('prompt_version', prompt_id='{PROMPT_ID}')" in payload["versionsError"]
+    finally:
+        drive.backend.failing.discard(f"/v1/private/prompts/{PROMPT_ID}/versions")
 
 
 @probe("prompt_inlines_at_most_100")

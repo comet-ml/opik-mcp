@@ -113,27 +113,39 @@ composite read also catch `httpx.HTTPError` and give up after
 ### Rate limits
 
 Opik limits some endpoints per workspace, for example 30 trace or span list
-calls a minute, shared with the Opik UI and SDKs. Every request goes through
-`send_within_budget` (`src/opik_mcp/client/rate_limit.py`):
+calls a minute, shared with the Opik UI and SDKs, and every request per API
+key. Every request goes through `send_within_budget`
+(`src/opik_mcp/client/rate_limit.py`):
 
 - Each response's `Opik-<Bucket>-Remaining-Limit` and
-  `-Remaining-Limit-TTL-Millis` are kept per workspace (or, for an OAuth
-  bearer without one, per credential digest) and bucket. When the last
-  response said a bucket the endpoint spends is empty, the request first waits
-  for its TTL.
+  `-Remaining-Limit-TTL-Millis` are kept per bucket: by workspace, and the
+  per-key `user` bucket by a digest of the credential. When the last response
+  said a bucket the endpoint spends is empty, the request first sleeps for its
+  TTL.
 - A 429 is sent again after its `RateLimit-Reset`.
-- Both waits come out of `WAIT_BUDGET_SECONDS` per tool call. A wait that does
-  not fit is not taken: a refused call becomes `OpikRateLimitError`, which
-  names the wait in seconds, says the budget is shared, and says to repeat the
-  same call. Writes get the same retry; a 429 that remains reaches
-  [writes](../writes/design-doc.md) as their raw response.
+- Both sleeps come out of `WAIT_BUDGET_SECONDS` per tool call, taken before
+  the sleep so parallel requests of one call share it; a cancelled sleep gives
+  back what it did not use. The budget covers sleeping, not the requests
+  themselves. A sleep that does not fit is not taken.
+- A 429 that remains is `OpikRateLimitError` for reads and lists, and a
+  `BackendError` for writes. Both say which budget ran out (the workspace's or
+  the API key's), the wait in seconds, and the call to repeat.
 
-A composite read whose child collection fails keeps the record and says why,
-with the one call that loads the collection on its own
-(`describe_child_failure` in `src/opik_mcp/read_list/decorations.py`):
-`read('trace')` drops `spans` and adds `spansError`; `read('thread')` keeps
-`messages: []` and names the cause in `messagesError`. Tests:
-`tests/client/test_rate_limits.py`.
+No read hides a failed backend call:
+
+- A composite read whose child collection fails keeps the record, drops the
+  collection and says why in `spansError`, `messagesError` or
+  `versionsError`, with the one call that loads it
+  (`describe_child_failure` in `src/opik_mcp/read_list/decorations.py`).
+- A name lookup (`read('project', '<name>')` and the other nameable types)
+  falls through to the read only when the search refuses the name (400, 404).
+  Any other failure is the answer, so a rate limit never reads as "not found".
+- A note that decorates an answer (counts, links, Diagnostics state) is left
+  out when its call fails, as [the answer rules](../../.claude/rules/tool-surface.md) ask.
+
+Tests: `tests/client/test_rate_limits.py`, and the `spansError`,
+`messagesError` and `versionsError` probes in
+`tests/hermetic/test_description_claims.py`.
 
 ### Timeouts and connections
 

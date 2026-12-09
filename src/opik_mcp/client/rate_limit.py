@@ -81,6 +81,38 @@ def reset_seconds(resp: httpx.Response) -> int | None:
     return max(seconds, 1)
 
 
+@dataclass(frozen=True)
+class RateLimitRefusal:
+    """What a 429 says about itself: how long to wait, and whose budget ran out."""
+
+    retry_after_seconds: int | None
+    is_per_key: bool
+
+    @classmethod
+    def of(cls, resp: httpx.Response) -> RateLimitRefusal:
+        return cls(
+            retry_after_seconds=reset_seconds(resp),
+            is_per_key=any(
+                r.bucket == _PER_CREDENTIAL_BUCKET and r.remaining <= 0
+                for r in bucket_readings(resp.headers)
+            ),
+        )
+
+    @property
+    def cause(self) -> str:
+        if self.is_per_key:
+            return (
+                "this API key's request budget, shared by every client that uses "
+                "the key, is spent for now"
+            )
+        return "this workspace's request budget, shared with the Opik UI and SDKs, is spent for now"
+
+    @property
+    def wait(self) -> str:
+        seconds = self.retry_after_seconds
+        return f"after {seconds} s" if seconds else "in a minute"
+
+
 #: The backend's per-API-key bucket (``generalLimit.headerName``); every other
 #: bucket it reports is counted per workspace.
 _PER_CREDENTIAL_BUCKET: Final = "user"
@@ -150,15 +182,16 @@ class WaitBudget:
         return seconds <= self.left
 
     async def spend(self, seconds: float) -> None:
-        # A decoration's deadline can cancel the sleep; only the time it
-        # actually slept is gone, or the read it decorates loses the rest.
+        # Taken before the sleep, so parallel legs of one tool call cannot all
+        # pass ``allows`` against the same seconds. A decoration's deadline can
+        # cancel the sleep; the part not slept goes back.
+        self.left -= seconds
         started = time.monotonic()
         try:
             await _sleep(seconds)
         except BaseException:
-            self.left -= time.monotonic() - started
+            self.left += max(seconds - (time.monotonic() - started), 0.0)
             raise
-        self.left -= seconds
 
 
 async def send_within_budget(

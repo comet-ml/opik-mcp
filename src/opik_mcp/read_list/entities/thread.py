@@ -86,9 +86,8 @@ async def fetch(
 
     Two project-scoped calls reproduce the UI's Thread panel: ``get_thread``
     for metadata, then ``list_traces`` filtered by ``thread_id`` for the turns.
-    Mirrors ``_fetch_trace``'s defensive inline: if the messages call fails,
-    return the metadata with an empty messages list rather than failing the
-    whole read.
+    If the messages call fails, the metadata comes back with ``messagesError``
+    in place of the messages rather than failing the whole read.
     """
     thread = await client.get_thread(
         entity_id, project_id=project_id, project_name=project_name, should_truncate=True
@@ -105,13 +104,11 @@ async def fetch(
             should_truncate=True,
         )
     except BLOCK_ERRORS as exc:
-        # Messages ARE a thread's primary payload, so an empty list here must
-        # NOT read as "no messages": the error says why and how to load them.
+        # An empty list here would read as "no messages"; the error says why
+        # there are none and how to load them.
         call = f"list('trace', {scope}, filters='thread_id = \"{entity_id}\"')"
         return {
             "thread": thread,
-            "messages": [],
-            "messagesTruncated": False,
             "messagesError": describe_child_failure("thread messages", exc, call=call),
         }
     traces = page_items(traces_page)
@@ -269,7 +266,8 @@ HANDLER = EntityHandler(
         "input/output, up to 200 inlined, bodies slim). Returns {thread, "
         "messages, messagesTruncated}, plus messageBodies saying what the cut "
         "took when any turn was inlined, and moreMessages with the call for "
-        "the rest past 200. Requires project scope — pass a "
+        "the rest past 200. Turns that fail to load come back as messagesError: "
+        "the cause and the call that loads them. Requires project scope — pass a "
         "thread link/URI or project_id. list('thread', project_id=…) "
         "enumerates a project's threads."
     ),

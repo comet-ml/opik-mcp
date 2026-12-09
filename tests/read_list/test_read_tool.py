@@ -532,8 +532,7 @@ async def test_read_thread_degrades_on_messages_failure() -> None:
     fake = _thread_fake()
     fake.fail_list_traces = True
     out = await run_read("thread", THREAD, project_id=PROJECT_9, client=fake)
-    assert '"messages": []' in out
-    assert '"messagesTruncated": false' in out
+    assert '"messages"' not in out
     # the load failure is surfaced with its cause, not silently reported as "no messages"
     assert "boom" in _payload(out)["messagesError"]
     # metadata still present

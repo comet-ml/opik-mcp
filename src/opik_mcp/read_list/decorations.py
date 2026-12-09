@@ -29,7 +29,6 @@ from opik_mcp.client.errors import (
     OpikRateLimitError,
     OpikServerError,
     OpikValidationError,
-    rate_limit_wait_text,
 )
 from opik_mcp.client.protocols import OpikListClient
 from opik_mcp.config import Settings
@@ -66,9 +65,10 @@ def describe_child_failure(what: str, exc: BaseException, *, call: str) -> str:
     """The text a composite read carries in place of a child collection it
     could not load: the cause, and the one call that loads it on its own."""
     if isinstance(exc, OpikRateLimitError):
+        refusal = exc.refusal
         return (
-            f"Could not load {what}: Opik rate limit (429), this workspace's request "
-            f"budget is spent for now. Run {call} {rate_limit_wait_text(exc.retry_after_seconds)}."
+            f"Could not load {what}: Opik rate limit (429), {refusal.cause}. "
+            f"Run {call} {refusal.wait}."
         )
     return f"{describe(what, exc)} Load them with {call}."
 

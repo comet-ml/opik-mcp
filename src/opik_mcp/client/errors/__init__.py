@@ -11,7 +11,7 @@ from typing import ClassVar
 import httpx
 
 from opik_mcp.client.errors.hints import credential_hint
-from opik_mcp.client.rate_limit import reset_seconds
+from opik_mcp.client.rate_limit import RateLimitRefusal
 from opik_mcp.config import DOCS_WORKSPACE
 from opik_mcp.error_kinds import ErrorKind
 from opik_mcp.identity.context import (
@@ -78,24 +78,20 @@ class OpikServerError(RuntimeError):
 
 
 class OpikRateLimitError(OpikServerError):
-    """Opik refused the call for this workspace's request budget (429).
+    """Opik refused the call for a request budget (429).
 
-    ``retry_after_seconds`` is the backend's ``RateLimit-Reset``, for a caller
-    that names the wait next to a call of its own. A subclass of
-    ``OpikServerError`` so every handler of a failed backend call keeps
-    catching it; the ClassVars shadow the parent's for analytics.
+    ``refusal`` carries the wait and whose budget it was, for a caller that
+    names them next to a call of its own. A subclass of ``OpikServerError`` so
+    every handler of a failed backend call keeps catching it; the ClassVars
+    shadow the parent's for analytics.
     """
 
     error_kind: ClassVar[ErrorKind] = "rate_limited"
     http_status: ClassVar[int | None] = 429
 
-    def __init__(self, message: str, *, retry_after_seconds: int | None) -> None:
+    def __init__(self, message: str, *, refusal: RateLimitRefusal) -> None:
         super().__init__(message)
-        self.retry_after_seconds = retry_after_seconds
-
-
-def rate_limit_wait_text(retry_after_seconds: int | None) -> str:
-    return f"after {retry_after_seconds} s" if retry_after_seconds else "in a minute"
+        self.refusal = refusal
 
 
 def note_backend_401() -> str | None:
@@ -180,13 +176,12 @@ def raise_for_status(resp: httpx.Response, entity_hint: str) -> None:
             backend_reason=reason,
         )
     if status == 429:
-        wait = reset_seconds(resp)
+        refusal = RateLimitRefusal.of(resp)
         raise OpikRateLimitError(
-            f"Opik rate limit reached for {entity_hint} (429): this workspace's request "
-            "budget, shared with the Opik UI and SDKs, is spent for now. Repeat the same "
-            f"call {rate_limit_wait_text(wait)}; one list(...) with fields=[...] spends "
-            "less of it than many reads.",
-            retry_after_seconds=wait,
+            f"Opik rate limit reached for {entity_hint} (429): {refusal.cause}. Repeat "
+            f"the same call {refusal.wait}; one list(...) with fields=[...] spends less "
+            "of it than many reads.",
+            refusal=refusal,
         )
     if status >= 500:
         raise OpikServerError(

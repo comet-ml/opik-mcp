@@ -11,6 +11,7 @@ from typing import Any
 
 from opik_mcp.client.protocols import OpikListClient, OpikReadClient
 from opik_mcp.config import Settings
+from opik_mcp.read_list.decorations import BLOCK_ERRORS, describe_child_failure
 from opik_mcp.read_list.handler import EntityHandler, ParentPage
 from opik_mcp.read_list.paging import (
     collection_total,
@@ -34,8 +35,12 @@ async def fetch(client: OpikReadClient, entity_id: str) -> dict[str, Any]:
         versions_page = await client.list_prompt_versions(
             entity_id, page=1, size=VERSIONS_INLINE_LIMIT
         )
-    except Exception:
-        return {"prompt": prompt, "versions": [], "versionsTruncated": False}
+    except BLOCK_ERRORS as exc:
+        call = f"list('prompt_version', prompt_id='{entity_id}')"
+        return {
+            "prompt": prompt,
+            "versionsError": describe_child_failure("versions", exc, call=call),
+        }
     versions = page_items(versions_page)
     truncated = collection_truncated(
         versions_page, inlined=len(versions), limit=VERSIONS_INLINE_LIMIT
@@ -104,7 +109,8 @@ HANDLER = EntityHandler(
     description=(
         "Prompt metadata + full version list (up to 100 inlined). Returns {prompt, "
         "versions, versionsTruncated}, plus moreVersions with the call for the rest "
-        "past 100."
+        "past 100. Versions that fail to load come back as versionsError: the cause "
+        "and the call that loads them."
     ),
 )
 
