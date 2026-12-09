@@ -3,8 +3,8 @@ name: opik-price
 description: Upload an organization's own model prices to Opik's Cost center from a price sheet in any format (Excel, CSV, PDF, an email or a pasted rate card), so Opik estimates span costs at the prices the organization really pays (negotiated discounts, fine-tuned or self-hosted models) instead of public list prices. Maps the sheet's columns, converts units to dollars per 1M tokens, previews what will change (updates, new models, errors, skipped rows), saves only after the user confirms, then reads the prices back. Uses its bundled script against the Opik REST API, because the Opik MCP has no price tools yet. Use for "upload our model prices", "import this rate card into Opik", "set our negotiated price for gpt-4o", "add a price for our fine-tuned model", "Opik's costs are wrong, here are our real prices". Not for adding tracing (use instrument) or for explaining one trace's cost (use explain).
 compatibility: Tested with Claude Code; works with any Agent Skills-compatible host that can run Python 3.9+ in a shell. Requires an Opik with the Cost center (custom model prices turned on) and, to preview or save, an API key of an admin of the workspace's organization. Reads the Opik URL, API key and workspace the way the Opik SDK does (`opik configure`, `~/.opik.config`, or `OPIK_URL_OVERRIDE`, `OPIK_API_KEY`, `OPIK_WORKSPACE`).
 metadata:
-  last_updated: "2026-11-25"
-  source_commit: "4dc2a6da347dc8f312f917c5a6296721b7b0c3df"
+  last_updated: "2026-12-09"
+  source_commit: "d14b1c1c2b3d087a9a8445ab995cf468b5ac567e"
   argument-hint: "[path to the price sheet, or paste the prices]"
 ---
 
@@ -18,8 +18,8 @@ Operate: **read the whole sheet, let the script convert units, preview before sa
 
 - Opik estimates each LLM span's cost once, when the span arrives, from built-in public prices. An organization's own price replaces the built-in one for **new** spans only. Spans logged before keep their cost, and so does a span whose app sent its own cost.
 - There is one price list per organization, shared by its workspaces. Every save makes a new version and says which version it started from, so a save never overwrites a colleague's edit made in between.
-- A model has up to four rates: input, output, cache read, cache write, in **dollars per 1M tokens**. A rate left out keeps the built-in rate for a model Opik knows. For a model it doesn't know, a missing rate bills nothing, and cached tokens bill at the input rate.
-- A price applies to spans whose model name and provider match it. Use the names spans send, or the price applies to nothing. A row also prices the same name with a date added: a `gpt-4o` row prices spans named `gpt-4o-2024-08-06`, unless a row names the dated model.
+- A model has up to four rates: input, output, cache read, cache write, in **dollars per 1M tokens**. A rate left out keeps the built-in rate for a model Opik knows. For a model it doesn't know, a missing rate bills nothing, and cached tokens bill at the input rate. A row with input 0 makes the cache rates it leaves out 0 too: a free model's cached tokens are free.
+- A price applies to spans whose model name and provider match it. Use the names spans send, or the price applies to nothing. A model name with a prefix such as `azure/` matches spans by the part after the first `/`. A row also prices the same name with a date added: a `gpt-4o` row prices spans named `gpt-4o-2024-08-06`, unless a row names the dated model.
 - A model Opik prices per second or per character (speech, audio, video) keeps its built-in price. Token rates don't apply to it.
 
 ## Inputs
@@ -59,7 +59,7 @@ Write it in a temporary folder, never in the user's repository:
 ```
 - Copy each price exactly as the sheet writes it and set `unit` to `per_1m`, `per_1k` or `per_token`, for the file or per row. The script converts with exact decimals; don't convert in your head.
 - Bring every rate the sheet has (input, output, cache read, cache write), not only input and output. When the user asks to include custom price fields, this is what they mean, with the note.
-- Leave a rate out when the sheet has none. Never write 0 for a missing cache rate: Opik refuses a cache rate of 0, and leaving it out keeps the built-in one.
+- Leave a rate out when the sheet has none. Never write 0 for a missing cache rate: Opik refuses a cache rate of 0 unless the row's input is 0, and leaving it out keeps the built-in one.
 - `same_as` prices a model exactly like another one (a gateway's name for a known model), with no prices of its own.
 - `ref` says where the row is in the sheet (tab and cell, page and line). `note`, up to 500 characters, says where the price comes from.
 - Every sheet row that won't upload gets a `skip` row with the reason, so nothing disappears silently.
@@ -70,7 +70,7 @@ Write it in a temporary folder, never in the user's repository:
 - **Errors:** fix the row, or mark it `skip` with the reason, and preview again. Nothing saves while one remains.
 - **`price_out_of_range`** (over 10× or under a tenth of the built-in price) almost always means a wrong unit. Check the unit before going on.
 - **`priced_per_unit`:** Opik prices this model per second or per character, so the row would change nothing. Mark it `skip` with that reason.
-- **`name_normalized`:** a note, not a problem. For a model, it says which span names the row will match: with a prefix such as `azure/`, only the part after the first `/` counts. Check that this is the name spans send, and leave the file as it is. For a provider, Opik saves its own spelling (`google_ai` as `gemini`).
+- **`name_normalized`:** a note, not a problem. Opik saved a name in another form: a model name without the spaces or invisible characters at its ends, or a provider in its own spelling (`google_ai` as `gemini`). Leave the file as it is.
 - **`shadows_builtin`:** a `same_as` row replaces the built-in price of a model Opik knows. Say so in the preview.
 - **`provider_unpriced` and `no_base`** are expected for a custom model. Say once that only these rates will price it.
 
