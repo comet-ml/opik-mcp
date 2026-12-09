@@ -128,23 +128,26 @@ limit. `src/opik_mcp/server/repeat_reads.py` answers such a repeat from the
 session:
 
 - Same call: the same tool and the same arguments, an argument left at `None`
-  counting as not passed, in the same session: the `ServerSession` FastMCP
-  hands the tool, one per `Mcp-Session-Id` on HTTP and one per process on
-  stdio. A call with no session is never served from here.
-- Within `WINDOW_SECONDS` (60) of Opik's answer, the repeat gets that answer
+  counting as not passed, under the same key and workspace (both re-read on
+  every HTTP call), in the same session: the `ServerSession` FastMCP hands the
+  tool, one per `Mcp-Session-Id` on HTTP and one per process on stdio. A call
+  with no session is never served from here.
+- Within `WINDOW_SECONDS` of Opik's answer, the repeat gets that answer
   under one line: `[repeat: same call and arguments as Ns ago in this
   session; this is that answer, Opik was not called again. A fresh answer
   comes in Ms or after a write.]` Opik is not called.
-- Only a whole answer is kept. An error (429, 5xx, a refused argument) raises
-  and is never kept, nor is an answer that says a part failed to load
-  ("Could not load", "Could not check", "Failed to load"), so the repeat asks
-  Opik again.
+- Only a whole answer is kept. An error raises and is never kept. Neither is
+  an answer during which any request to Opik got a 429, a 5xx or no answer,
+  even when the read hid it (a trace read with no spans because the spans
+  call failed): `src/opik_mcp/client/backend_failures.py` watches the
+  requests of the call.
 - Any `write` call, dry runs included, drops every answer kept for its
-  session before it runs. A write always reaches Opik.
+  session before and after it runs, and a read that ran alongside a write is
+  not kept. A write always reaches Opik.
 - `read_skill` and `schema` serve local text and are not kept.
-- Memory: at most 2,000 answers and 50 M characters for the process, oldest
-  first out; an answer over 200 K characters is not kept. Answers expire with
-  the window.
+- Memory: capped in answers and characters for the process, oldest first
+  out; a very long answer is not kept. Expired answers go on the next read,
+  list or write of any session.
 
 ## How it works
 
@@ -231,7 +234,7 @@ write     -> writes/dispatch.py -> make_opik_client -> OpikClient.write_json
 - Settings and alias precedence: `tests/server/test_config.py`.
 - Read paths, queries and the error mapping: `tests/client/test_read.py`, `tests/client/test_search.py`.
 - One connection per call: `tests/client/test_connection_per_tool_call.py`.
-- Repeated reads, the window, session isolation and writes: `tests/server/test_repeat_reads.py`.
+- Repeated reads, the window, session and caller isolation, partial answers and writes: `tests/server/test_repeat_reads.py`.
 - Timeout and unreachable messages in `list`: `tests/read_list/test_list_filters.py`.
 - The decoration deadline: `test_a_slow_decoration_does_not_hold_up_the_answer`.
 - Startup refusals: `tests/analytics/test_server_startup.py`, `tests/analytics/test_subprocess.py`.
