@@ -18,10 +18,13 @@ says whether the tool or the model was wrong.
   and asserts exact values from the manifest. Marker `live`, run by `make live`.
 - `.github/workflows/live.yaml` runs it on every pull request, on main and
   nightly, and posts failures on main, nightly and dispatched runs to Slack.
-- `scripts/live_alert.py` builds that Slack message. It leads with what failed
-  on which backend and the likely cause, then the buttons to the run, each
-  failing job's log and the commits since the last green run, then each
-  failing test with its file and assertion and the next steps, including a
+- `scripts/live_alert.py` builds that Slack message. Its first line says what
+  to do: "Fix now" for a wrong answer or a 429 under the open source limit,
+  "Infra or flaky, rerun" for network errors, timeouts, 5xx and a 429 on cloud
+  alone. Each failure gets its kind from its whole error text. Then what
+  failed on which backend and the likely cause, the buttons to the run, each
+  failing job's log and the commits since the last green nightly, each
+  failing test with its file and assertion, and the next steps, including a
   command that reruns exactly those tests.
 
 ## How it works
@@ -66,7 +69,9 @@ gets the rest.
 
 **Two jobs.** `live-local` starts an open source Opik at its latest release
 from GHCR images with `opik.sh --backend --port-mapping`, seeds it and runs the
-suite. `live-prod` runs the same suite against a shared cloud workspace and
+suite. It turns on the read limits cloud runs with (`RATE_LIMIT_ENABLED`, at
+the backend's defaults) and checks they answer, so a suite that makes more
+reads a minute than cloud allows one workspace fails on the PR. `live-prod` runs the same suite against a shared cloud workspace and
 prints the cloud version next to the open source one. It skips with a notice
 until `OPIK_E2E_API_KEY` and `OPIK_E2E_WORKSPACE` exist.
 
@@ -78,6 +83,10 @@ Start an Opik backend, point `OPIK_URL` at it, run `make live`:
 cd <opik checkout> && OPIK_VERSION=<release> ./opik.sh --backend --port-mapping
 OPIK_URL=http://localhost:8080 make live
 ```
+
+To run under cloud's read limits as CI does, set
+`.services.backend.environment.RATE_LIMIT_ENABLED` to `"true"` in
+`deployment/docker-compose/docker-compose.override.yaml` before starting.
 
 On a machine that already runs other Opik stacks, use an isolated compose
 project that publishes only the backend on loopback. On Apple Silicon the
@@ -152,3 +161,6 @@ OPIK_URL=http://127.0.0.1:28080 uv run python scripts/seed_e2e_backend.py --pref
 
 - 2026-09-25: live tool e2e against a seeded open source Opik on every PR and a
   cloud workspace nightly, with a Slack alert (#211).
+- 2026-12-09: open source runs under cloud's read limits, the record-shapes
+  check lists a record once, and the alert says fix now or rerun; a call per
+  field had spent cloud's limit and failed the nightly for two weeks.

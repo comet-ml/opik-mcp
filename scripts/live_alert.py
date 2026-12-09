@@ -51,11 +51,32 @@ _TRIGGERS = {
 # --- the test summary -----------------------------------------------------------
 
 
+#: What a failure's whole text shows about its cause, checked in this order.
+#: Anything else is an assertion: opik-mcp, or Opik, answered something wrong.
+_KINDS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("rate_limit", re.compile(r"\bstatus 429\b|\(429\)|Too Many Requests")),
+    (
+        "network",
+        re.compile(
+            r"did not reach|timed out|Timeout|ConnectError|Connection (?:reset|refused)"
+            r"|RemoteProtocolError|Temporary failure in name resolution"
+        ),
+    ),
+    ("server_error", re.compile(r"\bstatus 5\d\d\b|\(5\d\d\)")),
+)
+
+
+def _kind(text: str) -> str:
+    return next((kind for kind, pattern in _KINDS if pattern.search(text)), "assertion")
+
+
 @dataclass(frozen=True)
 class Failure:
     module: str
     test: str
     message: str
+    #: ``rate_limit``, ``network``, ``server_error`` or ``assertion``.
+    kind: str = "assertion"
 
 
 @dataclass(frozen=True)
@@ -79,7 +100,12 @@ class Report:
             failed=int(data.get("failed", 0)),
             skipped=int(data.get("skipped", 0)),
             failures=tuple(
-                Failure(str(f.get("module", "")), str(f.get("test", "")), str(f.get("message", "")))
+                Failure(
+                    str(f.get("module", "")),
+                    str(f.get("test", "")),
+                    str(f.get("message", "")),
+                    str(f.get("kind", "assertion")),
+                )
                 for f in (failures if isinstance(failures, list) else [])
                 if isinstance(f, dict)
             ),
@@ -89,6 +115,10 @@ class Report:
 def _plain(message: str) -> str:
     """An assertion message without the exception class pytest puts in front."""
     return re.sub(r"^(AssertionError|Failed): ", "", message)
+
+
+def _error_lines(traceback: str) -> list[str]:
+    return [line for line in traceback.splitlines() if line.startswith("E ")]
 
 
 def read_report(path: Path) -> Report | None:
@@ -105,12 +135,18 @@ def read_report(path: Path) -> Report | None:
         if problem is None:
             problem = case.find("error")
         if problem is not None:
-            first = (problem.get("message") or "").strip().splitlines()
+            whole = (problem.get("message") or "").strip()
+            first = whole.splitlines()
             failures.append(
                 Failure(
                     module=case.get("classname") or "",
                     test=case.get("name") or "",
                     message=_plain(first[0] if first else "")[:200],
+                    # From the whole message and the traceback's error lines: the
+                    # status sits past the 200 characters kept above when the call
+                    # it names is long. Not the traceback's source lines, which can
+                    # quote any error text the code around them handles.
+                    kind=_kind("\n".join([whole, *_error_lines(problem.text or "")])),
                 )
             )
         elif (skip := case.find("skipped")) is not None and skip.get("type") != "pytest.xfail":
@@ -137,7 +173,7 @@ class Run:
     event: str
     run_url: str
     commit_title: str
-    #: The commit of the last successful Live run on this branch, when known.
+    #: The commit of the last successful nightly Live run on this branch, when known.
     last_green_sha: str | None = None
     #: How many commits landed after it, when known.
     commits_since_green: int | None = None
@@ -198,11 +234,11 @@ def _outcome(job: Job) -> str:
     return f"{text}, {r.skipped} skipped." if r.skipped else f"{text}."
 
 
-def _failing(jobs: list[Job], key: str) -> set[tuple[str, str]]:
+def _failing(jobs: list[Job], key: str, kind: str | None = None) -> set[tuple[str, str]]:
     job = next((j for j in jobs if j.key == key), None)
     if job is None or job.report is None:
         return set()
-    return {(f.module, f.test) for f in job.report.failures}
+    return {(f.module, f.test) for f in job.report.failures if kind is None or f.kind == kind}
 
 
 def _compare_url(run: Run) -> str | None:
@@ -216,20 +252,110 @@ def _since_green(run: Run) -> str:
     url = _compare_url(run)
     if url is None or not run.commits_since_green:
         return ""
-    return _link(url, f"{_plural(run.commits_since_green, 'commit')} since the last green run")
+    return _link(url, f"{_plural(run.commits_since_green, 'commit')} since the last green nightly")
+
+
+def _kinds(jobs: list[Job], key: str | None = None) -> dict[str, int]:
+    """How many failures of each kind, in one job or in all of them."""
+    counts: dict[str, int] = {}
+    for job in jobs:
+        if job.report is None or (key is not None and job.key != key):
+            continue
+        for failure in job.report.failures:
+            counts[failure.kind] = counts.get(failure.kind, 0) + 1
+    return counts
+
+
+def _is_fix_now(jobs: list[Job]) -> bool:
+    """Whether a failure points at opik-mcp: an assertion, or a 429 under the open source limit.
+
+    Open source runs with cloud's read limit on, so a 429 there is the suite's
+    own reads. A 429 on cloud alone is the shared workspace's budget, spent by
+    whatever else used it that minute. Network errors, timeouts, 5xx and a job
+    that never reached its tests are infrastructure: rerun first.
+
+    The local job's success is the test of "the suite fits the limit", so it
+    is also what clears wrong answers on a rate-limited cloud run.
+    """
+    if "rate_limit" in _kinds(jobs, "live-local"):
+        return True
+    local = next((job for job in jobs if job.key == "live-local"), None)
+    if local is not None and local.result == "success" and "rate_limit" in _kinds(jobs):
+        # Wrong answers on cloud next to its 429s are most likely their side
+        # effect; a rerun without the 429s says whether they stay.
+        return False
+    return "assertion" in _kinds(jobs)
+
+
+def _verdict(jobs: list[Job]) -> str:
+    """The first line: what to do, before what happened."""
+    if _is_fix_now(jobs):
+        return "Fix now"
+    return "Infra or flaky, rerun"
+
+
+_KIND_NAMES = {
+    "rate_limit": "rate limited (429)",
+    "network": "could not reach Opik",
+    "server_error": "Opik server error (5xx)",
+}
+
+
+def _breakdown(jobs: list[Job]) -> str:
+    """Each broken job's failures by kind, as one sentence."""
+    parts: list[str] = []
+    for job in jobs:
+        counts = _kinds(jobs, job.key)
+        if counts:
+            kinds = ", ".join(
+                f"{counts[k]} {_KIND_NAMES[k]}"
+                if k in _KIND_NAMES
+                else _plural(counts[k], "wrong answer")
+                for k in (*_KIND_NAMES, "assertion")
+                if k in counts
+            )
+            parts.append(f"{_SHORT.get(job.key, job.key).capitalize()}: {kinds}.")
+    return " ".join(parts)
 
 
 def _causes(run: Run, jobs: list[Job]) -> list[str]:
-    """What the pattern of failures suggests, on top of what the summary states."""
+    """What the kinds and the pattern of failures say, on top of what the summary states."""
     causes = [
         _SETUP_CAUSES[job.key]
         for job in jobs
         if job.result == "failure" and job.report is None and job.key in _SETUP_CAUSES
     ]
-    local, cloud = _failing(jobs, "live-local"), _failing(jobs, "live-prod")
-    if run.last_green_sha == run.sha and (local or cloud):
+    kinds, local_kinds = _kinds(jobs), _kinds(jobs, "live-local")
+    if "rate_limit" in local_kinds:
         causes.append(
-            "The last green run was on this same commit, so nothing in opik-mcp changed and "
+            "Open source runs with cloud's read limit (30 trace and 30 span lists a minute per "
+            "workspace), so a test or a tool makes more reads than that."
+        )
+    elif "rate_limit" in kinds:
+        local_job = next((job for job in jobs if job.key == "live-local"), None)
+        causes.append(
+            "Cloud's read limit for the workspace was spent. Open source passed under the same "
+            "limit, so something else used the workspace that minute."
+            if local_job is not None and local_job.result == "success"
+            else "Cloud's read limit for the workspace was spent (30 trace and 30 span lists a "
+            "minute)."
+        )
+    if "rate_limit" in kinds and "assertion" in kinds:
+        causes.append(
+            "Wrong answers in a rate-limited run can be its side effect: a read whose "
+            "sub-request got a 429 comes back without that part. Recheck them once the 429s stop."
+        )
+    if "network" in kinds:
+        causes.append("Opik did not answer in time or at all, which is the network or the host.")
+    if "server_error" in kinds:
+        causes.append("Opik answered with a server error. If it repeats, take it to the backend.")
+    if "assertion" not in kinds or not _is_fix_now(jobs):
+        return causes
+    local = _failing(jobs, "live-local", "assertion")
+    cloud = _failing(jobs, "live-prod", "assertion")
+    if run.last_green_sha == run.sha:
+        causes.append(
+            "The last green nightly ran this same commit, so nothing in opik-mcp changed and "
             "the cause is on the Opik side, either a new release or a change on cloud."
         )
     elif local & cloud:
@@ -294,6 +420,11 @@ def _steps(run: Run, jobs: list[Job], failures: list[tuple[Failure, list[str]]])
         )
         verb = "stopped in" if stopped.result == "cancelled" else "failed at"
         steps.append(f"Open {where} and find the step it {verb}.")
+    if not _is_fix_now(jobs):
+        steps.append(
+            f"Re-run the failed jobs from {_link(run.run_url, 'the run')}. If they fail again "
+            "the same way, it is not a flake."
+        )
     since = _since_green(run)
     if since:
         steps.append(f"Look through the {since}.")
@@ -354,13 +485,16 @@ def build_message(run: Run, jobs: list[Job]) -> dict[str, object]:
     trigger = _TRIGGERS.get(run.event, run.event)
     timed_out = all(job.result == "cancelled" for job in jobs if _is_broken(job))
     verb = "timed out" if timed_out else "failed"
-    headline = f"🔴 Live tests {verb} on {run.ref}"
+    mark = "🔴" if _is_fix_now(jobs) else "🟡"
+    headline = f"{mark} {_verdict(jobs)}: live tests {verb} on {run.ref}"
     commit_url = f"https://github.com/{run.repo}/commit/{run.sha}"
     title = run.commit_title if len(run.commit_title) <= 80 else f"{run.commit_title[:79]}…"
     origin = f"{trigger} of {_link(commit_url, run.sha[:7])}"
     if title:
         origin += f": {_esc(title)}"
-    lead = " ".join(part for part in (_summary(jobs), *_causes(run, jobs)) if part)
+    lead = " ".join(
+        part for part in (_summary(jobs), _breakdown(jobs), *_causes(run, jobs)) if part
+    )
 
     buttons: list[dict[str, object]] = [
         {"type": "button", "text": {"type": "plain_text", "text": "View run"}, "url": run.run_url}
@@ -447,9 +581,14 @@ def _job_logs(repo: str, run_id: str) -> dict[str, str]:
 
 
 def _last_green(repo: str, ref: str, sha: str) -> tuple[str | None, int | None]:
-    """The last successful Live run's commit on this branch, and commits since."""
+    """The last successful nightly's commit on this branch, and commits since.
+
+    Nightly only: cloud runs only then, and a push run is green with the cloud
+    job skipped, which once made a broken cloud read as "green on this commit".
+    """
     found = _github(
-        f"/repos/{repo}/actions/workflows/{WORKFLOW}/runs?branch={ref}&status=success&per_page=1"
+        f"/repos/{repo}/actions/workflows/{WORKFLOW}/runs"
+        f"?branch={ref}&event=schedule&status=success&per_page=1"
     )
     runs = found.get("workflow_runs") if isinstance(found, dict) else None
     first = runs[0] if isinstance(runs, list) and runs else None
