@@ -71,7 +71,7 @@ def _list_failure_props(cause: BaseException) -> dict[str, str]:
 
 
 @instrument_tool("list", props_fn=_list_props, failure_props_fn=_list_failure_props)
-@serves_repeats("list")
+@serves_repeats("list", answer_facts=page_facts)
 async def list_entities(
     entity_type: Annotated[
         str,

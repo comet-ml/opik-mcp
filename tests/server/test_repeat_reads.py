@@ -4,13 +4,19 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 
+import anyio
+import httpx
 import pytest
+import respx
 from mcp import ClientSession
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
 
+from opik_mcp import config
 from opik_mcp.analytics import EVENT_TOOL_CALLED
+from opik_mcp.read_list import list_tool as list_tool_impl
 from opik_mcp.server import mcp, repeat_reads
 from opik_mcp.server.tools import list as list_tool
 from opik_mcp.server.tools import read, write
@@ -155,35 +161,110 @@ async def test_a_write_reaches_opik_every_time_and_drops_the_sessions_reads(
 
 
 @pytest.mark.anyio
-async def test_an_error_is_not_kept(
+async def test_an_error_is_not_kept_and_the_next_whole_answer_is(
     backend: _Backend, clock: list[float], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    answers: list[str | Exception] = [RuntimeError("Opik answered 429"), "[read: trace] {}"]
     calls = 0
 
-    async def failing_read(**_kwargs: object) -> str:
+    async def read_once_failing(**_kwargs: object) -> str:
         nonlocal calls
         calls += 1
-        raise RuntimeError("Opik answered 429")
+        answer = answers[min(calls, len(answers)) - 1]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
-    monkeypatch.setattr(read, "run_read", failing_read)
+    monkeypatch.setattr(read, "run_read", read_once_failing)
     async with _session() as session:
-        for _ in range(2):
-            result = await session.call_tool("read", TRACE)
-            assert result.isError
+        assert (await session.call_tool("read", TRACE)).isError
+        await _call(session, "read", TRACE)
+        served = await _call(session, "read", TRACE)
 
     assert calls == 2
+    assert served.startswith("[repeat:")
 
 
 @pytest.mark.anyio
-async def test_an_answer_with_a_part_that_failed_to_load_is_not_kept(
-    backend: _Backend, clock: list[float]
+async def test_an_answer_missing_a_part_opik_failed_to_send_is_not_kept(
+    clock: list[float], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    backend.read_answer = '{"spansError": "Could not load the spans: timeout"}'
+    """A trace read answers with no spans when the spans call fails."""
+    monkeypatch.setenv("OPIK_URL", "https://opik.test/api")
+    monkeypatch.setenv("OPIK_API_KEY", "key-abc")
+    monkeypatch.setenv("COMET_WORKSPACE", "ws")
+    config.get_settings.cache_clear()
+    project_id = "0198f0aa-0000-7000-8000-0000000000ff"
+    with respx.mock(base_url="https://opik.test/api") as opik:
+        trace = opik.get(f"/v1/private/traces/{TRACE['id']}").mock(
+            return_value=httpx.Response(200, json={"id": TRACE["id"], "project_id": project_id})
+        )
+        opik.get("/v1/private/spans").mock(
+            side_effect=[
+                httpx.Response(500, json={}),
+                httpx.Response(200, json={"content": [], "total": 0}),
+            ]
+        )
+        async with _session() as session:
+            await _call(session, "read", TRACE)
+            await _call(session, "read", TRACE)
+            served = await _call(session, "read", TRACE)
+
+    assert trace.call_count == 2
+    assert served.startswith("[repeat:")
+
+
+@pytest.mark.anyio
+async def test_a_read_that_ran_alongside_a_write_is_not_kept(
+    backend: _Backend, clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read_started = anyio.Event()
+    write_done = anyio.Event()
+
+    async def slow_read(**_kwargs: object) -> str:
+        backend.reads += 1
+        read_started.set()
+        await write_done.wait()
+        return "[read: trace] {} before the write"
+
+    monkeypatch.setattr(read, "run_read", slow_read)
+    score = {
+        "operation": "score.create",
+        "data": {"target": "trace", "target_id": TRACE["id"], "name": "x", "value": 1},
+    }
     async with _session() as session:
+        async with anyio.create_task_group() as calls:
+            calls.start_soon(_call, session, "read", TRACE)
+            await read_started.wait()
+            await _call(session, "write", score)
+            write_done.set()
+        monkeypatch.setattr(read, "run_read", backend.run_read)
+        after = await _call(session, "read", TRACE)
+
+    assert backend.reads == 2
+    assert not after.startswith("[repeat:")
+
+
+@pytest.mark.anyio
+async def test_a_new_key_or_workspace_in_the_same_session_reaches_opik(
+    backend: _Backend, clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caller = {"authorization": "Bearer one", "workspace": "ws-a"}
+    monkeypatch.setattr(
+        repeat_reads, "inbound_authorization", SimpleNamespace(get=lambda: caller["authorization"])
+    )
+    monkeypatch.setattr(
+        repeat_reads, "inbound_workspace", SimpleNamespace(get=lambda: caller["workspace"])
+    )
+    async with _session() as session:
+        await _call(session, "read", TRACE)
+        caller["workspace"] = "ws-b"
+        await _call(session, "read", TRACE)
+        caller["authorization"] = "Bearer two"
         await _call(session, "read", TRACE)
         await _call(session, "read", TRACE)
 
-    assert backend.reads == 2
+    assert backend.reads == 3
 
 
 class _Events:
@@ -201,16 +282,26 @@ async def test_the_tool_called_event_says_whether_the_call_was_a_served_repeat(
 ) -> None:
     events = _Events()
     monkeypatch.setattr("opik_mcp.analytics.wrappers._client", lambda: events)
-    args = {"entity_type": "project", "size": 10}
+
+    async def empty_page(**_kwargs: object) -> str:
+        backend.lists += 1
+        list_tool_impl._PAGE_FACTS.set({"empty": "true", "source_defaulted": "true"})
+        return "no rows"
+
+    monkeypatch.setattr(list_tool, "run_list", empty_page)
+    args = {"entity_type": "trace", "project_name": "p"}
     async with _session() as session:
         await _call(session, "read", TRACE)
         await _call(session, "read", TRACE)
         await _call(session, "list", args)
         await _call(session, "list", args)
 
-    assert [(e["tool_name"], e["served_repeat"]) for e in events.tool_called] == [
-        ("read", "false"),
-        ("read", "true"),
-        ("list", "false"),
-        ("list", "true"),
+    assert [
+        (e["tool_name"], e["served_repeat"], e.get("empty"), e.get("source_defaulted"))
+        for e in events.tool_called
+    ] == [
+        ("read", "false", None, None),
+        ("read", "true", None, None),
+        ("list", "false", "true", "true"),
+        ("list", "true", "true", "true"),
     ]

@@ -1,44 +1,29 @@
 """Serve a repeated identical read from the session instead of Opik (OPIK-9623).
 
-An agent stuck in a loop sends the same ``read`` or ``list`` call again and
-again. Some of the endpoints behind them aggregate over a whole project and
-have no backend rate limit, so each repeat is real load. Within one MCP
-session, a call with the same tool and the same arguments as one answered
-less than ``WINDOW_SECONDS`` ago gets that answer back, with a note on top,
-and Opik is not called.
-
-What counts as the same session: the ``ServerSession`` object FastMCP hands
-the tool in ``ctx``. Streamable HTTP keeps one per ``Mcp-Session-Id``, stdio
-has one per process. A call without a session (a direct call, a test) is
-never served from here.
-
-What is kept: only an answer that came back whole. A raised error (a 429, a
-5xx, a refused argument) is never kept, so a repeat tries Opik again. Neither
-is an answer that says part of it failed to load (``_DEGRADED_MARKERS``),
-since the repeat is the caller's way to get the missing part.
-
-What drops it: the window, counted from when Opik answered, so a served
-answer is never older than ``WINDOW_SECONDS``; and any ``write`` in the same
-session, since the write may change what the read returned.
-
-Memory: at most ``MAX_ENTRIES`` answers and ``MAX_TOTAL_CHARS`` characters
-for the whole process, oldest dropped first; an answer longer than
-``MAX_ANSWER_CHARS`` is not kept. Entries expire with the window, so the
-store empties itself when the calls stop.
+A ``read`` or ``list`` call with the same arguments, in the same MCP session,
+under the same key and workspace, as one Opik answered less than
+``WINDOW_SECONDS`` ago gets that answer back under a note, without calling
+Opik. Only a whole answer is kept, and any ``write`` in the session drops the
+session's answers. Memory is capped per process (``MAX_ENTRIES``,
+``MAX_TOTAL_CHARS``); expired answers go on the next call of any session.
 """
 
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 import time
 import uuid
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Final, ParamSpec
 from weakref import WeakKeyDictionary
+
+from opik_mcp.client.backend_failures import watching_requests
+from opik_mcp.identity.context import inbound_authorization, inbound_workspace
 
 P = ParamSpec("P")
 
@@ -46,10 +31,6 @@ WINDOW_SECONDS: Final = 60.0
 MAX_ENTRIES: Final = 2_000
 MAX_ANSWER_CHARS: Final = 200_000
 MAX_TOTAL_CHARS: Final = 50_000_000
-
-#: Text that only an answer with a failed part carries: the decorations'
-#: "Could not load …" / "Could not check …" and the thread's messagesError.
-_DEGRADED_MARKERS: Final = ("Could not load", "Could not check", "Failed to load")
 
 #: Seam for tests; monotonic so a clock change never extends the window.
 _now: Callable[[], float] = time.monotonic
@@ -59,62 +40,73 @@ _now: Callable[[], float] = time.monotonic
 class _Entry:
     answer: str
     answered_at: float
+    facts: dict[str, str]
 
 
-# Session -> opaque token. Weak, so a closed session leaves nothing behind;
-# the token, not ``id(session)``, keys the store because ids are reused.
-_session_tokens: WeakKeyDictionary[object, str] = WeakKeyDictionary()
+@dataclass(slots=True)
+class _SessionState:
+    # The token, not ``id(session)``, keys the answers because ids are reused.
+    token: str = field(default_factory=lambda: uuid.uuid4().hex)
+    writes: int = 0
+
+
+# Weak, so a closed session leaves nothing behind.
+_sessions: WeakKeyDictionary[object, _SessionState] = WeakKeyDictionary()
 # (session token, call key) -> answer, oldest first. Insertion order is
 # answer order, so expired entries are always at the front.
 _answers: OrderedDict[tuple[str, str], _Entry] = OrderedDict()
 _total_chars = 0
 
-# Whether the call that just returned was answered from here, for the analytics
-# props the tool wrapper adds after the call. A ContextVar because two calls
-# can be in flight on one server; every call sets it before it returns.
-_served_repeat: ContextVar[bool] = ContextVar("served_repeat", default=False)
+# For the analytics props the tool wrapper adds after the call: None when Opik
+# answered, else the facts kept with the served answer. A ContextVar because
+# two calls can be in flight on one server; every call sets it.
+_served_facts: ContextVar[dict[str, str] | None] = ContextVar("served_facts", default=None)
 
 
 def served_repeat_props() -> dict[str, str]:
-    """``served_repeat`` for the read or list call that just returned."""
-    return {"served_repeat": str(_served_repeat.get()).lower()}
+    """``served_repeat`` and a served answer's kept facts, for the call that just returned."""
+    facts = _served_facts.get()
+    return {**(facts or {}), "served_repeat": str(facts is not None).lower()}
 
 
 def reset_repeat_reads_for_tests() -> None:
     """Forget every session and answer. Test-only."""
     global _total_chars
-    _session_tokens.clear()
+    _sessions.clear()
     _answers.clear()
     _total_chars = 0
 
 
-def _session_token(ctx: object) -> str | None:
+def _session_state(ctx: object) -> _SessionState | None:
     session = getattr(ctx, "session", None)
     if session is None:
         return None
     try:
-        token = _session_tokens.get(session)
-        if token is None:
-            token = uuid.uuid4().hex
-            _session_tokens[session] = token
+        state = _sessions.get(session)
+        if state is None:
+            state = _SessionState()
+            _sessions[session] = state
     except TypeError:
         # Not weak-referenceable: not a real ServerSession. Serve nothing
         # rather than key on an id() that can be reused.
         return None
-    return token
+    return state
 
 
 def _call_key(tool: str, kwargs: dict[str, object]) -> str | None:
-    """Tool name plus the arguments the caller set, in a stable order.
+    """The caller's key and workspace, the tool, and the arguments the caller set.
 
-    An argument left at None is the same call as one not passed. ``None``
-    when an argument does not serialize, which then is never served from here.
+    The key and workspace are re-read on every HTTP call, so one session can
+    change them; they go in as a hash. An argument left at None is the same
+    call as one not passed. ``None`` when an argument does not serialize.
     """
+    caller = f"{inbound_authorization.get()}\0{inbound_workspace.get()}"
     args = {k: v for k, v in kwargs.items() if k != "ctx" and v is not None}
     try:
-        return tool + json.dumps(args, sort_keys=True, separators=(",", ":"))
+        call = json.dumps(args, sort_keys=True, separators=(",", ":"))
     except (TypeError, ValueError):
         return None
+    return hashlib.sha256(caller.encode()).hexdigest() + tool + call
 
 
 def _drop(key: tuple[str, str]) -> None:
@@ -132,12 +124,12 @@ def _prune(now: float) -> None:
         _drop(key)
 
 
-def _keep(key: tuple[str, str], answer: str, now: float) -> None:
+def _keep(key: tuple[str, str], answer: str, now: float, facts: dict[str, str]) -> None:
     global _total_chars
-    if len(answer) > MAX_ANSWER_CHARS or any(m in answer for m in _DEGRADED_MARKERS):
+    if len(answer) > MAX_ANSWER_CHARS:
         return
     _drop(key)
-    _answers[key] = _Entry(answer, now)
+    _answers[key] = _Entry(answer, now, facts)
     _total_chars += len(answer)
     while len(_answers) > MAX_ENTRIES or _total_chars > MAX_TOTAL_CHARS:
         _drop(next(iter(_answers)))
@@ -153,37 +145,46 @@ def _repeat_note(age: float) -> str:
     )
 
 
-def forget_session_reads(ctx: object) -> None:
-    """Drop every answer kept for this call's session."""
-    token = _session_token(ctx)
-    if token is None:
-        return
-    for key in [k for k in _answers if k[0] == token]:
+def _note_write(state: _SessionState) -> None:
+    state.writes += 1
+    for key in [k for k in _answers if k[0] == state.token]:
         _drop(key)
+    _prune(_now())
 
 
 def serves_repeats(
     tool: str,
+    *,
+    answer_facts: Callable[[], dict[str, str]] | None = None,
 ) -> Callable[[Callable[P, Awaitable[str]]], Callable[P, Awaitable[str]]]:
-    """Wrap a read tool so a repeat within the window is answered from here."""
+    """Wrap a read tool so a repeat within the window is answered from here.
+
+    ``answer_facts`` reads what the tool learned while answering, for
+    analytics; it is kept with the answer and given back on a repeat.
+    """
 
     def decorator(fn: Callable[P, Awaitable[str]]) -> Callable[P, Awaitable[str]]:
         @functools.wraps(fn)
         async def wrapper(*args: P.args, **kwargs: P.kwargs) -> str:
-            _served_repeat.set(False)
-            token = _session_token(kwargs.get("ctx"))
-            call = _call_key(tool, dict(kwargs)) if token is not None else None
-            if token is None or call is None:
+            _served_facts.set(None)
+            state = _session_state(kwargs.get("ctx"))
+            call = _call_key(tool, dict(kwargs)) if state is not None else None
+            if state is None or call is None:
                 return await fn(*args, **kwargs)
-            key = (token, call)
+            key = (state.token, call)
             now = _now()
             _prune(now)
             entry = _answers.get(key)
             if entry is not None:
-                _served_repeat.set(True)
+                _served_facts.set(entry.facts)
                 return _repeat_note(now - entry.answered_at) + entry.answer
-            answer = await fn(*args, **kwargs)
-            _keep(key, answer, _now())
+            writes_before = state.writes
+            with watching_requests() as requests:
+                answer = await fn(*args, **kwargs)
+            # A write that ran meanwhile may have changed what Opik answered.
+            if requests.is_whole and state.writes == writes_before:
+                facts = answer_facts() if answer_facts is not None else {}
+                _keep(key, answer, _now(), facts)
             return answer
 
         return wrapper
@@ -192,15 +193,21 @@ def serves_repeats(
 
 
 def forgets_session_reads[**Q, T](fn: Callable[Q, Awaitable[T]]) -> Callable[Q, Awaitable[T]]:
-    """Wrap a write tool so every call drops its session's kept reads first.
+    """Wrap a write tool so its session's kept reads go before and after it runs.
 
-    First, not after: a write that fails half way may still have changed
-    something, and a dry run is dropped too, to keep the rule one line.
+    Before, so a write that fails half way still counts; after, for a read
+    that ran alongside it. Dry runs count too, to keep the rule one line.
     """
 
     @functools.wraps(fn)
     async def wrapper(*args: Q.args, **kwargs: Q.kwargs) -> T:
-        forget_session_reads(kwargs.get("ctx"))
-        return await fn(*args, **kwargs)
+        state = _session_state(kwargs.get("ctx"))
+        if state is None:
+            return await fn(*args, **kwargs)
+        _note_write(state)
+        try:
+            return await fn(*args, **kwargs)
+        finally:
+            _note_write(state)
 
     return wrapper

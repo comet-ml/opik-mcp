@@ -57,7 +57,8 @@ process serves one connection, so there it means once per process.
   appears. A syntax error has no clause, so it sends none.
   `read` and `list` add `served_repeat`: `true` when the answer came from
   the session's earlier identical call and Opik was not called
-  ([runtime](../runtime/design-doc.md), repeated reads).
+  ([runtime](../runtime/design-doc.md), repeated reads); a served `list`
+  keeps the `empty` and `source_defaulted` of the page it repeats.
   `test_a_refused_filter_records_its_field_and_operator_and_no_value` in
   `tests/analytics/test_privacy.py`.
 - Every property is a boolean string, an allowlisted value, a bucket, an
