@@ -35,6 +35,7 @@ import time
 import uuid
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Final, ParamSpec
 from weakref import WeakKeyDictionary
@@ -67,6 +68,16 @@ _session_tokens: WeakKeyDictionary[object, str] = WeakKeyDictionary()
 # answer order, so expired entries are always at the front.
 _answers: OrderedDict[tuple[str, str], _Entry] = OrderedDict()
 _total_chars = 0
+
+# Whether the call that just returned was answered from here, for the analytics
+# props the tool wrapper adds after the call. A ContextVar because two calls
+# can be in flight on one server; every call sets it before it returns.
+_served_repeat: ContextVar[bool] = ContextVar("served_repeat", default=False)
+
+
+def served_repeat_props() -> dict[str, str]:
+    """``served_repeat`` for the read or list call that just returned."""
+    return {"served_repeat": str(_served_repeat.get()).lower()}
 
 
 def reset_repeat_reads_for_tests() -> None:
@@ -159,6 +170,7 @@ def serves_repeats(
     def decorator(fn: Callable[P, Awaitable[str]]) -> Callable[P, Awaitable[str]]:
         @functools.wraps(fn)
         async def wrapper(*args: P.args, **kwargs: P.kwargs) -> str:
+            _served_repeat.set(False)
             token = _session_token(kwargs.get("ctx"))
             call = _call_key(tool, dict(kwargs)) if token is not None else None
             if token is None or call is None:
@@ -168,6 +180,7 @@ def serves_repeats(
             _prune(now)
             entry = _answers.get(key)
             if entry is not None:
+                _served_repeat.set(True)
                 return _repeat_note(now - entry.answered_at) + entry.answer
             answer = await fn(*args, **kwargs)
             _keep(key, answer, _now())

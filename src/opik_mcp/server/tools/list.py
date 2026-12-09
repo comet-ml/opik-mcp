@@ -14,7 +14,7 @@ from opik_mcp.read_list.oql import OQLError, filter_field_names
 from opik_mcp.read_list.registry import VOCABULARIES
 from opik_mcp.read_list.sorting import sort_field_label
 from opik_mcp.read_list.visibility import DEFAULT_LISTABLE_TYPES
-from opik_mcp.server.repeat_reads import serves_repeats
+from opik_mcp.server.repeat_reads import served_repeat_props, serves_repeats
 from opik_mcp.server.tools.description import described
 from opik_mcp.server.tools.fields import FIELDS_LIST_DESCRIPTION
 from opik_mcp.server.tools.hints import reads
@@ -55,6 +55,7 @@ def _list_props(_result: Any, kwargs: dict[str, Any]) -> dict[str, str]:
         # Count only — a column name here is a dataset's data key or a score
         # name, which is user vocabulary. See ``_read_props``.
         "field_count": str(len(kwargs.get("fields") or [])),
+        **served_repeat_props(),
     }
 
 

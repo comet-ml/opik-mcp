@@ -142,6 +142,8 @@ session:
 - Any `write` call, dry runs included, drops every answer kept for its
   session before it runs. A write always reaches Opik.
 - `read_skill` and `schema` serve local text and are not kept.
+- The `tool_called` event of a served repeat carries `served_repeat=true`,
+  so the share of calls the store answers can be counted.
 - Memory: at most 2,000 answers and 50 M characters for the process, oldest
   first out; an answer over 200 K characters is not kept. Answers expire with
   the window.

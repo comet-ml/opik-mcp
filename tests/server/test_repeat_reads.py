@@ -10,6 +10,7 @@ from mcp import ClientSession
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
 
+from opik_mcp.analytics import EVENT_TOOL_CALLED
 from opik_mcp.server import mcp, repeat_reads
 from opik_mcp.server.tools import list as list_tool
 from opik_mcp.server.tools import read, write
@@ -183,3 +184,33 @@ async def test_an_answer_with_a_part_that_failed_to_load_is_not_kept(
         await _call(session, "read", TRACE)
 
     assert backend.reads == 2
+
+
+class _Events:
+    def __init__(self) -> None:
+        self.tool_called: list[dict[str, str]] = []
+
+    def track_event(self, event_type: str, props: dict[str, str]) -> None:
+        if event_type == EVENT_TOOL_CALLED:
+            self.tool_called.append(props)
+
+
+@pytest.mark.anyio
+async def test_the_tool_called_event_says_whether_the_call_was_a_served_repeat(
+    backend: _Backend, clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events = _Events()
+    monkeypatch.setattr("opik_mcp.analytics.wrappers._client", lambda: events)
+    args = {"entity_type": "project", "size": 10}
+    async with _session() as session:
+        await _call(session, "read", TRACE)
+        await _call(session, "read", TRACE)
+        await _call(session, "list", args)
+        await _call(session, "list", args)
+
+    assert [(e["tool_name"], e["served_repeat"]) for e in events.tool_called] == [
+        ("read", "false"),
+        ("read", "true"),
+        ("list", "false"),
+        ("list", "true"),
+    ]
