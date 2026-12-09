@@ -1,0 +1,5 @@
+# RepoGuard waivers — see https://github.com/comet-ml/repo-guard#waiving-a-check
+waivers:
+  - check: published-artifacts-clean
+    reason: "Example project UUID in the legacy TypeScript test client of published releases, not a credential"
+    findings: [sha256:662a951cecc1]

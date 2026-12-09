@@ -170,6 +170,8 @@ class OpikListClient(Protocol):
 
     async def get_service_toggles(self) -> dict[str, Any]: ...
 
+    async def get_project(self, project_id: str, /) -> dict[str, Any]: ...
+
 
 class OpikReadClient(OpikListClient, Protocol):
     """Adds singleton ``get_*`` endpoints to ``OpikListClient`` for the read tool.
@@ -178,8 +180,6 @@ class OpikReadClient(OpikListClient, Protocol):
     composite reads via ``list_*`` (e.g. name-lookup, ``list_spans`` while
     inlining a trace's spans tree).
     """
-
-    async def get_project(self, project_id: str, /) -> dict[str, Any]: ...
 
     async def get_project_kpi_cards(
         self,

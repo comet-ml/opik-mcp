@@ -71,7 +71,7 @@ Several matches are refused with `project_id`/name pairs; none with "Project
 
 | Operation | Backend call | Notes |
 |---|---|---|
-| `agent_insights_job.enable` | `POST /v1/private/agent-insights/jobs/{project_id}` | A 409 becomes `PATCH {"status": "enabled"}`, so repeating is safe. |
+| `agent_insights_job.enable` | `POST /v1/private/agent-insights/jobs/{project_id}` | A 409 becomes `PATCH {"status": "enabled"}`, so repeating is safe. A 404 for a project that reads is refused as `diagnostics_unavailable`. |
 | `agent_insights_job.trigger` | `POST …/jobs/{project_id}/trigger` | Scans the last `TRIGGER_COVERS`. A 404 is refused as `diagnostics_not_enabled`. |
 | `agent_insights_issue.resolve` / `.close` / `.reopen` | `PATCH /v1/private/agent-insights/issues/{issue_id}` | Body `{"project_id": …, "status": …}`. |
 
@@ -115,6 +115,11 @@ write dispatch.py -> hooks in src/opik_mcp/writes/operations/diagnostics.py
   passthrough the workspace may be unknown locally (`_cache_key`).
 - An empty list names its state and fix, and a full one dates its report,
   because otherwise either reads as an all-clear (#186).
+- A backend before Opik 2.0.69 has no issues route and answers the list with
+  404. The list then reads the project: if it reads, the reply is a tool error
+  saying this deployment has no Diagnostics; if not, the original error stands,
+  because a non-UUID id, an unknown OSS workspace or a wrong base URL also 404.
+  The issues route itself answers 200 for an unknown project (OPIK-9600).
 - The deployment toggle (`ollieEnabled`; Ollie is the backend service that
   runs the scans) is read fresh and fails open, so a switch shows at once and
   an older backend keeps working. Without it, a deployment without Ollie

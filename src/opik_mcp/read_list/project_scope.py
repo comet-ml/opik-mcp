@@ -34,6 +34,7 @@ from opik_mcp.client.errors import (
 from opik_mcp.client.protocols import OpikListClient
 from opik_mcp.read_list.errors import EntityArgValidationError
 from opik_mcp.read_list.paging import short_list
+from opik_mcp.read_list.uri import is_uuid
 
 logger = logging.getLogger("opik_mcp.read_list.project_scope")
 
@@ -207,6 +208,27 @@ def remember_resolved_project(project_id: str | None) -> None:
 def resolved_project() -> str | None:
     """The project this call resolved for itself, if it had to resolve one."""
     return _RESOLVED_PROJECT.get()
+
+
+#: A name pasted into project_id can be anything; echo only this much of it.
+_ECHO_LIMIT = 64
+
+
+def refuse_non_uuid_project_id(project_id: str | None) -> None:
+    """Raise ``EntityArgValidationError`` when an explicit project_id is not a UUID."""
+    # The backend converts project_id to a UUID and answers 404 when it cannot,
+    # which reads as "not found" rather than "you passed a name".
+    if project_id is None or is_uuid(project_id):
+        return
+    if len(project_id) <= _ECHO_LIMIT:
+        raise EntityArgValidationError(
+            f"project_id must be a UUID; got {project_id!r}. "
+            f"Pass a name as project_name={project_id!r}."
+        )
+    raise EntityArgValidationError(
+        f"project_id must be a UUID; got {project_id[:_ECHO_LIMIT]!r}… "
+        f"({len(project_id)} characters). Pass a name as project_name='<name>'."
+    )
 
 
 async def require_project_id(

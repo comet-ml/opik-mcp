@@ -9,6 +9,8 @@ Test Suites are the **recommended way** to evaluate agents in Opik. They combine
 
 **Prefer Test Suites over the legacy Dataset + `evaluate()` approach.** Only use `evaluate()` if the user is already on that path or explicitly requests custom metric-based evaluation (see `references/evaluation-datasets.md`).
 
+**Python install:** install `opik[evaluation]`, not `opik`. Assertions call an LLM judge, which needs the `evaluation` extra. With plain `opik` they raise `ImportError`.
+
 ## Core Concepts
 
 A **Test Suite** stores:
@@ -573,6 +575,7 @@ console.log(`All ${results.itemsTotal} items passed`);
 
 | Symptom | Likely Cause | Fix |
 |---------|-------------|-----|
+| `ImportError: LiteLLM is required for LLM-as-a-judge metrics…` | Python `opik` installed without the `evaluation` extra | Install `opik[evaluation]` in place of `opik` |
 | All items pass even with wrong outputs | No assertions defined | Add global assertions or per-item assertions |
 | Flaky results across runs | Non-deterministic agent + strict policy | Increase `runs_per_item` and tune `pass_threshold` |
 | Assertion checking is slow | Too many items or runs | Reduce `runs_per_item`, use a faster `model` for the judge |

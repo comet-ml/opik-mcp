@@ -11,10 +11,15 @@ from mcp.server.fastmcp.exceptions import ToolError
 
 from opik_mcp.client.errors import OpikNotFoundError, OpikServerError, OpikValidationError
 from opik_mcp.config import Settings
+from opik_mcp.read_list.entities.agent_insights_issue.availability import NO_API_SENTENCE
 from opik_mcp.read_list.errors import EntityArgValidationError
 from opik_mcp.read_list.list_tool import run_list
 from opik_mcp.read_list.size import estimate_tokens
 from tests.hermetic.fixtures import record
+
+PROJECT_1 = "00000000-0000-4000-8000-000000000001"
+PROJECT_2 = "00000000-0000-4000-8000-000000000002"
+PROJECT_9 = "00000000-0000-4000-8000-000000000009"
 
 
 @pytest.fixture
@@ -34,6 +39,7 @@ class FakeOpikClient:
     dataset_items: dict[str, Any] = field(default_factory=lambda: record("empty_page"))
     prompt_versions: dict[str, Any] = field(default_factory=lambda: record("empty_page"))
     threads: dict[str, Any] = field(default_factory=lambda: record("empty_page"))
+    spans: dict[str, object] = field(default_factory=lambda: record("empty_page"))
     issues: dict[str, Any] = field(default_factory=lambda: record("empty_page"))
     score_names: dict[str, Any] = field(default_factory=lambda: record("no_score_names"))
     automation_rules: dict[str, Any] = field(default_factory=lambda: record("empty_page"))
@@ -73,6 +79,10 @@ class FakeOpikClient:
     toggles_error: Exception | None = None
     toggles_reads: int = 0
     projects_error: Exception | None = None
+    # ``get_project``: the probe that tells a missing issues route apart from a
+    # bad id, workspace or base URL after the issues call 404s.
+    project_error: Exception | None = None
+    project_reads: int = 0
     # Credential identity the project-name cache keys on; None mimics a fake
     # with no config, as every other test here has.
     _base_url: str | None = None
@@ -107,6 +117,12 @@ class FakeOpikClient:
         if self.projects_error is not None:
             raise self.projects_error
         return self.projects
+
+    async def get_project(self, project_id: str, /) -> dict[str, object]:
+        self.project_reads += 1
+        if self.project_error is not None:
+            raise self.project_error
+        return {"id": project_id, "name": "demo"}
 
     async def list_project_score_names(self, project_id: str, /) -> dict[str, Any]:
         self.last_kwargs = {"project_id": project_id}
@@ -194,9 +210,7 @@ class FakeOpikClient:
         return self.feedback_definitions
 
     async def list_spans(self, **_: Any) -> dict[str, Any]:
-        # Not exercised by the list tool (span has no list_fn) — included to
-        # satisfy the OpikListClient Protocol structurally.
-        return record("empty_page")
+        return self.spans
 
 
 # --- table format --------------------------------------------------------- #
@@ -207,8 +221,8 @@ async def test_list_projects_renders_pipe_delimited_table() -> None:
     fake = FakeOpikClient(
         projects={
             "content": [
-                {"id": "p-1", "name": "demo", "created_at": "2026-01-01"},
-                {"id": "p-2", "name": "other", "created_at": "2026-02-01"},
+                {"id": PROJECT_1, "name": "demo", "created_at": "2026-01-01"},
+                {"id": PROJECT_2, "name": "other", "created_at": "2026-02-01"},
             ],
             "total": 2,
         }
@@ -216,8 +230,8 @@ async def test_list_projects_renders_pipe_delimited_table() -> None:
     out = await run_list("project", client=fake)
     assert "Found 2 projects" in out
     assert "id | name | created_at" in out
-    assert "p-1 | demo | 2026-01-01" in out
-    assert "p-2 | other | 2026-02-01" in out
+    assert "00000000-0000-4000-8000-000000000001 | demo | 2026-01-01" in out
+    assert "00000000-0000-4000-8000-000000000002 | other | 2026-02-01" in out
 
 
 @pytest.mark.anyio
@@ -237,7 +251,7 @@ async def test_list_with_name_filter_in_header_and_empty_message() -> None:
 @pytest.mark.anyio
 async def test_list_appends_pagination_hint_when_more_results() -> None:
     fake = FakeOpikClient(
-        projects={"content": [{"id": "p-1", "name": "a"}], "total": 50},
+        projects={"content": [{"id": PROJECT_1, "name": "a"}], "total": 50},
     )
     out = await run_list("project", page=1, size=10, client=fake)
     assert "Use page=2 for next 10 results" in out
@@ -246,7 +260,7 @@ async def test_list_appends_pagination_hint_when_more_results() -> None:
 @pytest.mark.anyio
 async def test_list_truncates_long_values_at_sixty_chars() -> None:
     fake = FakeOpikClient(
-        projects={"content": [{"id": "p-1", "name": "x" * 100}], "total": 1},
+        projects={"content": [{"id": PROJECT_1, "name": "x" * 100}], "total": 1},
     )
     out = await run_list("project", client=fake)
     assert "..." in out
@@ -258,7 +272,7 @@ async def test_list_truncates_long_values_at_sixty_chars() -> None:
 
 @pytest.mark.anyio
 async def test_list_says_nothing_about_cuts_when_nothing_was_cut() -> None:
-    fake = FakeOpikClient(projects={"content": [{"id": "p-1", "name": "short"}], "total": 1})
+    fake = FakeOpikClient(projects={"content": [{"id": PROJECT_1, "name": "short"}], "total": 1})
     out = await run_list("project", client=fake)
     assert "cut at" not in out
 
@@ -267,7 +281,7 @@ async def test_list_says_nothing_about_cuts_when_nothing_was_cut() -> None:
 async def test_a_page_states_its_size_on_the_first_line() -> None:
     """A caller deciding whether to fetch the next page sees what this one
     cost, the way a read says it (ADR 0001)."""
-    fake = FakeOpikClient(projects={"content": [{"id": "p-1", "name": "demo"}], "total": 1})
+    fake = FakeOpikClient(projects={"content": [{"id": PROJECT_1, "name": "demo"}], "total": 1})
     out = await run_list("project", client=fake)
     header, _, body = out.partition("\n")
     assert header == f"[list: project | {estimate_tokens(body):,} tok]"
@@ -282,7 +296,7 @@ async def test_an_empty_page_states_its_size_too() -> None:
 @pytest.mark.anyio
 async def test_the_size_comes_before_what_the_call_applied() -> None:
     fake = FakeOpikClient(traces={"content": [{"id": "t-1", "name": "a"}], "total": 1})
-    out = await run_list("trace", project_id="p-1", client=fake)
+    out = await run_list("trace", project_id=PROJECT_1, client=fake)
     assert re.fullmatch(
         r'\[list: trace \| \d+ tok \| filters: source = "sdk"\]', out.splitlines()[0]
     )
@@ -300,8 +314,8 @@ async def test_list_traces_requires_project_id() -> None:
 @pytest.mark.anyio
 async def test_list_traces_with_project_id_forwards_kwarg() -> None:
     fake = FakeOpikClient(traces={"content": [], "total": 0})
-    await run_list("trace", project_id="p-1", client=fake)
-    assert fake.last_kwargs.get("project_id") == "p-1"
+    await run_list("trace", project_id=PROJECT_1, client=fake)
+    assert fake.last_kwargs.get("project_id") == PROJECT_1
 
 
 @pytest.mark.anyio
@@ -368,8 +382,8 @@ async def test_list_threads_renders_thread_columns() -> None:
             "total": 1,
         }
     )
-    out = await run_list("thread", project_id="p-1", client=fake)
-    assert fake.last_kwargs.get("project_id") == "p-1"
+    out = await run_list("thread", project_id=PROJECT_1, client=fake)
+    assert fake.last_kwargs.get("project_id") == PROJECT_1
     # id column carries the thread identifier; extras render status + counts.
     assert "conv-1" in out
     assert "status" in out
@@ -388,7 +402,7 @@ async def test_a_thread_page_does_not_echo_the_first_message_body() -> None:
             "total": 1,
         }
     )
-    out = await run_list("thread", project_id="p-1", client=fake)
+    out = await run_list("thread", project_id=PROJECT_1, client=fake)
     assert body[:20] not in out
     assert "conv-1 | active" in out
 
@@ -399,7 +413,7 @@ async def test_a_caller_who_names_first_message_still_gets_it() -> None:
     fake = FakeOpikClient(
         threads={"content": [{"id": "conv-1", "first_message": body}], "total": 1}
     )
-    out = await run_list("thread", project_id="p-1", fields=["first_message"], client=fake)
+    out = await run_list("thread", project_id=PROJECT_1, fields=["first_message"], client=fake)
     assert f"conv-1 | {body}" in out
 
 
@@ -453,11 +467,11 @@ async def test_list_forwards_only_kwargs_the_entity_declares() -> None:
     ``list('project', project_id=…, dataset_id=…, prompt_id=…)`` is a
     confused call, but it must degrade to a plain project list rather than
     blow up the client with unexpected kwargs."""
-    fake = FakeOpikClient(projects={"content": [{"id": "p-1", "name": "a"}], "total": 1})
+    fake = FakeOpikClient(projects={"content": [{"id": PROJECT_1, "name": "a"}], "total": 1})
     out = await run_list(
-        "project", project_id="p-1", dataset_id="ts-1", prompt_id="pr-1", client=fake
+        "project", project_id=PROJECT_1, dataset_id="ts-1", prompt_id="pr-1", client=fake
     )
-    assert "p-1" in out
+    assert PROJECT_1 in out
     assert set(fake.last_kwargs) == {"page", "size"}
 
 
@@ -480,7 +494,7 @@ ISSUE_ROW = {
 async def test_list_issues_renders_diagnostics_columns_in_backend_order() -> None:
     second = {**ISSUE_ROW, "id": "is-2", "name": "Empty answer", "severity": "low"}
     fake = FakeOpikClient(issues={"content": [ISSUE_ROW, second], "total": 2})
-    out = await run_list("agent_insights_issue", project_id="p-1", client=fake)
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake)
     lines = out.splitlines()
     first = "is-1 | Tool call loop on weather lookup | high | open | 300 | 12 | 2026-09-07"
     second_row = "is-2 | Empty answer | low | open | 300 | 12 | 2026-09-07"
@@ -489,28 +503,28 @@ async def test_list_issues_renders_diagnostics_columns_in_backend_order() -> Non
     assert lines.index(first) < lines.index(second_row)
     # Long prose stays out of the table — that is what read() is for.
     assert "Cap retries" not in out
-    assert fake.last_kwargs.get("project_id") == "p-1"
+    assert fake.last_kwargs.get("project_id") == PROJECT_1
     assert "sorting" not in fake.last_kwargs
 
 
 @pytest.mark.anyio
 async def test_list_issues_defaults_to_open_status() -> None:
     fake = FakeOpikClient()
-    await run_list("agent_insights_issue", project_id="p-1", client=fake)
+    await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake)
     assert fake.last_kwargs.get("status") == "open"
 
 
 @pytest.mark.anyio
 async def test_list_issues_forwards_explicit_status() -> None:
     fake = FakeOpikClient()
-    await run_list("agent_insights_issue", project_id="p-1", status="resolved", client=fake)
+    await run_list("agent_insights_issue", project_id=PROJECT_1, status="resolved", client=fake)
     assert fake.last_kwargs.get("status") == "resolved"
 
 
 @pytest.mark.anyio
 async def test_list_issues_forwards_window_only_when_given() -> None:
     fake = FakeOpikClient()
-    await run_list("agent_insights_issue", project_id="p-1", client=fake)
+    await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake)
     assert "from_date" not in fake.last_kwargs
     assert "to_date" not in fake.last_kwargs
 
@@ -518,7 +532,7 @@ async def test_list_issues_forwards_window_only_when_given() -> None:
     # because the Diagnostics backend aggregates per day.
     out = await run_list(
         "agent_insights_issue",
-        project_id="p-1",
+        project_id=PROJECT_1,
         since="2026-09-01T15:30:00Z",
         until="2026-09-08T02:00:00+02:00",
         client=fake,
@@ -533,7 +547,7 @@ async def test_list_issues_forwards_window_only_when_given() -> None:
 @pytest.mark.anyio
 async def test_list_issues_accept_relative_window() -> None:
     fake = FakeOpikClient()
-    await run_list("agent_insights_issue", project_id="p-1", since="7d", client=fake)
+    await run_list("agent_insights_issue", project_id=PROJECT_1, since="7d", client=fake)
     from_date = fake.last_kwargs.get("from_date")
     assert isinstance(from_date, str)
     assert len(from_date) == 10
@@ -546,7 +560,7 @@ async def test_list_issues_inverted_window_rejected_before_backend() -> None:
     with pytest.raises(ToolError, match="before since"):
         await run_list(
             "agent_insights_issue",
-            project_id="p-1",
+            project_id=PROJECT_1,
             since="2026-09-09T00:00:00Z",
             until="2026-09-01T00:00:00Z",
             client=fake,
@@ -563,13 +577,13 @@ async def test_list_issues_requires_project_scope() -> None:
 @pytest.mark.anyio
 async def test_list_issues_ignores_name_filter() -> None:
     fake = FakeOpikClient()
-    await run_list("agent_insights_issue", project_id="p-1", name="loop", client=fake)
+    await run_list("agent_insights_issue", project_id=PROJECT_1, name="loop", client=fake)
     assert "name" not in fake.last_kwargs
 
 
 @pytest.mark.anyio
 async def test_list_issue_filters_not_forwarded_to_other_entities() -> None:
-    fake = FakeOpikClient(projects={"content": [{"id": "p-1", "name": "a"}], "total": 1})
+    fake = FakeOpikClient(projects={"content": [{"id": PROJECT_1, "name": "a"}], "total": 1})
     await run_list("project", status="resolved", client=fake)
     assert set(fake.last_kwargs) == {"page", "size"}
 
@@ -585,7 +599,7 @@ async def test_list_issues_bad_window_surfaces_backend_validation_message() -> N
     with pytest.raises(ToolError) as exc:
         await run_list(
             "agent_insights_issue",
-            project_id="p-1",
+            project_id=PROJECT_1,
             since="2026-09-01T00:00:00Z",
             until="2026-09-08T00:00:00Z",
             client=fake,
@@ -598,19 +612,106 @@ async def test_list_issues_bad_window_surfaces_backend_validation_message() -> N
 async def test_list_issues_ambiguous_project_name_lists_candidate_names() -> None:
     fake = FakeOpikClient(
         projects={
-            "content": [{"id": "p-1", "name": "demo"}, {"id": "p-2", "name": "demo"}],
+            "content": [{"id": PROJECT_1, "name": "demo"}, {"id": PROJECT_2, "name": "demo"}],
             "total": 2,
         }
     )
     with pytest.raises(ToolError) as exc:
         await run_list("agent_insights_issue", project_name="demo", client=fake)
-    assert "project_id=p-1, name='demo'" in str(exc.value)
+    assert "project_id=00000000-0000-4000-8000-000000000001, name='demo'" in str(exc.value)
 
 
 @pytest.mark.anyio
 async def test_list_issues_empty_state() -> None:
-    out = await run_list("agent_insights_issue", project_id="p-1", client=FakeOpikClient())
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=FakeOpikClient())
     assert "No agent_insights_issues found" in out
+
+
+# --- project_id must be a UUID ------------------------------------------- #
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("entity_type", ["trace", "agent_insights_issue"])
+async def test_a_project_name_passed_as_project_id_is_refused_before_any_call(
+    entity_type: str,
+) -> None:
+    """The backend answers 404 to a non-UUID project_id, which reads as "not
+    found" instead of "you passed a name"."""
+    fake = FakeOpikClient()
+    with pytest.raises(ToolError) as exc:
+        await run_list(entity_type, project_id="my-agent", client=fake)
+    assert "project_name='my-agent'" in str(exc.value)
+    assert fake.last_kwargs == {}
+    assert fake.project_lookups == 0
+
+
+@pytest.mark.anyio
+async def test_a_long_non_uuid_project_id_is_not_echoed_whole() -> None:
+    with pytest.raises(ToolError) as exc:
+        await run_list("trace", project_id="x" * 500, client=FakeOpikClient())
+    assert "x" * 100 not in str(exc.value)
+    assert "500 characters" in str(exc.value)
+
+
+# --- a backend without the issues route --------------------------------- #
+
+
+def _route_missing() -> OpikNotFoundError:
+    return OpikNotFoundError("agent insights issues not found (404).")
+
+
+@pytest.mark.anyio
+async def test_issues_route_missing_says_the_backend_predates_diagnostics() -> None:
+    fake = FakeOpikClient(fail_issues_with=_route_missing())
+    with pytest.raises(ToolError) as exc:
+        await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake)
+    assert str(exc.value) == NO_API_SENTENCE
+    assert fake.project_reads == 1
+
+
+@pytest.mark.anyio
+async def test_issues_route_missing_by_project_name_is_not_a_did_you_mean() -> None:
+    fake = FakeOpikClient(
+        projects={"content": [{"id": PROJECT_1, "name": "demo"}], "total": 1},
+        fail_issues_with=_route_missing(),
+    )
+    with pytest.raises(ToolError) as exc:
+        await run_list("agent_insights_issue", project_name="demo", client=fake)
+    assert str(exc.value) == NO_API_SENTENCE
+
+
+@pytest.mark.anyio
+async def test_issues_404_with_an_unreadable_project_keeps_the_original_error() -> None:
+    """A bad id, an unknown OSS workspace or a wrong base URL also 404 the
+    issues call; then the project does not read either, and the sentence would
+    send the agent after the wrong fix."""
+    fake = FakeOpikClient(
+        fail_issues_with=_route_missing(),
+        project_error=OpikNotFoundError("project PROJECT_1 not found (404)."),
+    )
+    with pytest.raises(ToolError) as exc:
+        await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake)
+    assert str(exc.value) != NO_API_SENTENCE
+    assert isinstance(exc.value.__cause__, OpikNotFoundError)
+
+
+@pytest.mark.anyio
+async def test_unknown_project_name_for_issues_never_reaches_the_issues_route() -> None:
+    fake = FakeOpikClient(fail_issues_with=_route_missing())
+    with pytest.raises(ToolError) as exc:
+        await run_list("agent_insights_issue", project_name="nope", client=fake)
+    assert str(exc.value) != NO_API_SENTENCE
+    assert fake.last_kwargs.get("project_id") is None
+    assert fake.project_reads == 0
+
+
+@pytest.mark.anyio
+async def test_other_issues_failures_are_not_probed() -> None:
+    fake = FakeOpikClient(fail_issues_with=OpikServerError("boom"))
+    with pytest.raises(ToolError) as exc:
+        await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake)
+    assert str(exc.value) != NO_API_SENTENCE
+    assert fake.project_reads == 0
 
 
 # --- the empty issue list explains the project's Diagnostics state -------- #
@@ -626,7 +727,7 @@ def _ago(hours: float) -> str:
 
 
 def _job(status: str = "enabled", **fields: Any) -> dict[str, Any]:
-    return {"id": "job-1", "project_id": "p-1", "status": status, **fields}
+    return {"id": "job-1", "project_id": PROJECT_1, "status": status, **fields}
 
 
 @pytest.mark.anyio
@@ -634,12 +735,14 @@ async def test_empty_issues_say_diagnostics_never_enabled_and_how_to_enable() ->
     """A 404 on the job means nobody ever turned Diagnostics on for the project.
     The reply says so, names both write operations, and links the page."""
     fake = FakeOpikClient()
-    out = await run_list("agent_insights_issue", project_id="p-1", client=fake, settings=_UI)
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake, settings=_UI)
     assert "No agent_insights_issues found." in out
     assert "Diagnostics is not enabled for this project" in out
     assert "agent_insights_job.enable" in out
     assert "agent_insights_job.trigger" in out
-    assert "https://opik.test/demo-ws/projects/p-1/diagnostics" in out
+    assert (
+        "https://opik.test/demo-ws/projects/00000000-0000-4000-8000-000000000001/diagnostics" in out
+    )
     assert fake.job_reads == 1
 
 
@@ -648,15 +751,15 @@ async def test_empty_issues_hint_shows_a_payload_the_write_tool_accepts() -> Non
     """The snippet is meant to be copied into write(), whose data is JSON —
     so it must be JSON, not Python kwargs."""
     fake = FakeOpikClient()
-    out = await run_list("agent_insights_issue", project_id="p-1", client=fake, settings=_UI)
-    assert '{"project_id": "p-1"}' in out
-    assert "project_id='p-1'" not in out
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake, settings=_UI)
+    assert '{"project_id": "00000000-0000-4000-8000-000000000001"}' in out
+    assert "project_id=PROJECT_1" not in out
 
 
 @pytest.mark.anyio
 async def test_empty_issues_say_diagnostics_is_turned_off() -> None:
     fake = FakeOpikClient(job=_job("disabled", last_scan_at=_ago(96)))
-    out = await run_list("agent_insights_issue", project_id="p-1", client=fake, settings=_UI)
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake, settings=_UI)
     assert "Diagnostics is turned off for this project" in out
     assert "agent_insights_job.enable" in out
 
@@ -664,7 +767,7 @@ async def test_empty_issues_say_diagnostics_is_turned_off() -> None:
 @pytest.mark.anyio
 async def test_empty_issues_disabled_state_tolerates_backend_casing() -> None:
     fake = FakeOpikClient(job=_job("DISABLED"))
-    out = await run_list("agent_insights_issue", project_id="p-1", client=fake, settings=_UI)
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake, settings=_UI)
     assert "Diagnostics is turned off for this project" in out
 
 
@@ -674,7 +777,7 @@ async def test_empty_issues_ignore_an_unknown_status_in_the_all_clear() -> None:
     string must not be interpolated into the reply."""
     fake = FakeOpikClient(job=_job("enabled", last_scan_at=_ago(2)))
     out = await run_list(
-        "agent_insights_issue", project_id="p-1", status="bogus", client=fake, settings=_UI
+        "agent_insights_issue", project_id=PROJECT_1, status="bogus", client=fake, settings=_UI
     )
     assert "No open issues" in out
     assert "bogus" not in out
@@ -686,7 +789,7 @@ async def test_empty_issues_say_enabled_but_never_scanned() -> None:
     its own state), so a scan started a minute ago looks the same as none at
     all. Say both rather than telling the agent to trigger a duplicate."""
     fake = FakeOpikClient(job=_job("enabled"))
-    out = await run_list("agent_insights_issue", project_id="p-1", client=fake, settings=_UI)
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake, settings=_UI)
     assert "Diagnostics is enabled but has no completed scan yet" in out
     assert "may still be running" in out
     assert "agent_insights_job.trigger" in out
@@ -700,7 +803,7 @@ async def test_empty_issues_all_clear_says_it_only_covers_the_window() -> None:
     fake = FakeOpikClient(job=_job("enabled", last_scan_at=_ago(2)))
     out = await run_list(
         "agent_insights_issue",
-        project_id="p-1",
+        project_id=PROJECT_1,
         since="7d",
         client=fake,
         settings=_UI,
@@ -711,10 +814,10 @@ async def test_empty_issues_all_clear_says_it_only_covers_the_window() -> None:
 @pytest.mark.anyio
 async def test_empty_issues_stale_boundary_is_24_hours() -> None:
     fresh = FakeOpikClient(job=_job("enabled", last_scan_at=_ago(23)))
-    out = await run_list("agent_insights_issue", project_id="p-1", client=fresh, settings=_UI)
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=fresh, settings=_UI)
     assert "No open issues" in out
     stale = FakeOpikClient(job=_job("enabled", last_scan_at=_ago(25)))
-    out = await run_list("agent_insights_issue", project_id="p-1", client=stale, settings=_UI)
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=stale, settings=_UI)
     assert "older than a day" in out
 
 
@@ -725,7 +828,7 @@ async def test_empty_issues_disabled_state_does_not_invent_a_turn_off_date() -> 
     fake = FakeOpikClient(
         job=_job("disabled", last_updated_at="2026-09-05T10:00:00.000Z", last_scan_at=_ago(96))
     )
-    out = await run_list("agent_insights_issue", project_id="p-1", client=fake, settings=_UI)
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake, settings=_UI)
     assert "Diagnostics is turned off for this project" in out
     assert "2026-09-05" not in out
 
@@ -742,7 +845,7 @@ async def test_issue_list_project_failure_is_a_tool_error_not_a_crash() -> None:
 @pytest.mark.anyio
 async def test_empty_issues_say_last_scan_is_stale() -> None:
     fake = FakeOpikClient(job=_job("enabled", last_scan_at=_ago(72)))
-    out = await run_list("agent_insights_issue", project_id="p-1", client=fake, settings=_UI)
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake, settings=_UI)
     assert "older than a day" in out
     assert "agent_insights_job.trigger" in out
 
@@ -752,18 +855,20 @@ async def test_empty_issues_with_fresh_scan_is_an_all_clear() -> None:
     """Only this state means nothing is wrong, so it says so and proposes nothing."""
     scanned = _ago(2)
     fake = FakeOpikClient(job=_job("enabled", last_scan_at=scanned))
-    out = await run_list("agent_insights_issue", project_id="p-1", client=fake, settings=_UI)
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake, settings=_UI)
     assert "No open issues. Last scan:" in out
     assert scanned[:16] in out  # to the minute, UTC
     assert "agent_insights_job" not in out
-    assert "https://opik.test/demo-ws/projects/p-1/diagnostics" in out
+    assert (
+        "https://opik.test/demo-ws/projects/00000000-0000-4000-8000-000000000001/diagnostics" in out
+    )
 
 
 @pytest.mark.anyio
 async def test_empty_resolved_issues_name_the_status_in_the_all_clear() -> None:
     fake = FakeOpikClient(job=_job("enabled", last_scan_at=_ago(2)))
     out = await run_list(
-        "agent_insights_issue", project_id="p-1", status="resolved", client=fake, settings=_UI
+        "agent_insights_issue", project_id=PROJECT_1, status="resolved", client=fake, settings=_UI
     )
     assert "No resolved issues. Last scan:" in out
 
@@ -779,14 +884,14 @@ async def test_empty_issues_quote_the_last_failure_reason() -> None:
             last_failure_detail="Connection refused: react-svc:8080",
         )
     )
-    out = await run_list("agent_insights_issue", project_id="p-1", client=fake, settings=_UI)
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake, settings=_UI)
     assert "The last run failed: did_not_start (Connection refused: react-svc:8080)." in out
 
 
 @pytest.mark.anyio
 async def test_empty_issues_hint_omits_link_when_ui_unknown() -> None:
     fake = FakeOpikClient()
-    out = await run_list("agent_insights_issue", project_id="p-1", client=fake, settings=_NO_UI)
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake, settings=_NO_UI)
     assert "Diagnostics is not enabled for this project" in out
     assert "https://" not in out
 
@@ -795,7 +900,7 @@ async def test_empty_issues_hint_omits_link_when_ui_unknown() -> None:
 async def test_empty_issues_hint_degrades_when_job_lookup_fails() -> None:
     """The hint decorates the answer; it must never replace it with an error."""
     fake = FakeOpikClient(job_error=OpikServerError("boom"))
-    out = await run_list("agent_insights_issue", project_id="p-1", client=fake, settings=_UI)
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake, settings=_UI)
     assert out.splitlines()[1:] == ["No agent_insights_issues found."]
 
 
@@ -812,7 +917,7 @@ async def test_empty_issues_say_diagnostics_unavailable_on_this_deployment() -> 
     """With Ollie off nothing will ever scan, so proposing enable would be a
     lie: the reply says the deployment has no Diagnostics and stops there."""
     fake = FakeOpikClient(toggles={"ollieEnabled": False})
-    out = await run_list("agent_insights_issue", project_id="p-1", client=fake, settings=_UI)
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake, settings=_UI)
     assert "Diagnostics is not available on this deployment" in out
     assert "agent_insights_job" not in out
     assert fake.job_reads == 0
@@ -821,7 +926,7 @@ async def test_empty_issues_say_diagnostics_unavailable_on_this_deployment() -> 
 @pytest.mark.anyio
 async def test_deployment_gate_accepts_the_ui_field_spelling() -> None:
     fake = FakeOpikClient(toggles={"ollie_enabled": False})
-    out = await run_list("agent_insights_issue", project_id="p-1", client=fake, settings=_UI)
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake, settings=_UI)
     assert "not available on this deployment" in out
 
 
@@ -829,14 +934,14 @@ async def test_deployment_gate_accepts_the_ui_field_spelling() -> None:
 async def test_deployment_gate_treats_a_missing_field_as_available() -> None:
     """An older backend without the toggle must keep today's behaviour."""
     fake = FakeOpikClient(toggles={"guardrailsEnabled": True})
-    out = await run_list("agent_insights_issue", project_id="p-1", client=fake, settings=_UI)
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake, settings=_UI)
     assert "Diagnostics is not enabled for this project" in out
 
 
 @pytest.mark.anyio
 async def test_deployment_gate_fails_open_when_toggles_cannot_be_read() -> None:
     fake = FakeOpikClient(toggles_error=OpikServerError("boom"))
-    out = await run_list("agent_insights_issue", project_id="p-1", client=fake, settings=_UI)
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake, settings=_UI)
     assert "Diagnostics is not enabled for this project" in out
 
 
@@ -845,8 +950,8 @@ async def test_deployment_gate_reads_the_toggle_per_call() -> None:
     """Not cached: the gate is consulted only for Diagnostics work, so a live
     answer is worth more than the saved request."""
     fake = FakeOpikClient(toggles={"ollieEnabled": True})
-    await run_list("agent_insights_issue", project_id="p-1", client=fake, settings=_UI)
-    await run_list("agent_insights_issue", project_id="p-2", client=fake, settings=_UI)
+    await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake, settings=_UI)
+    await run_list("agent_insights_issue", project_id=PROJECT_2, client=fake, settings=_UI)
     assert fake.toggles_reads == 2
 
 
@@ -855,10 +960,10 @@ async def test_deployment_gate_sees_ollie_switched_on_mid_session() -> None:
     """The reason the answer is not remembered: refusing for minutes after an
     operator switches Ollie on would read as permanent."""
     fake = FakeOpikClient(toggles={"ollieEnabled": False})
-    out = await run_list("agent_insights_issue", project_id="p-1", client=fake, settings=_UI)
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake, settings=_UI)
     assert "not available on this deployment" in out
     fake.toggles = {"ollieEnabled": True}
-    out = await run_list("agent_insights_issue", project_id="p-1", client=fake, settings=_UI)
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake, settings=_UI)
     assert "Diagnostics is not enabled for this project" in out
     assert fake.toggles_reads == 2
 
@@ -866,10 +971,10 @@ async def test_deployment_gate_sees_ollie_switched_on_mid_session() -> None:
 @pytest.mark.anyio
 async def test_deployment_gate_failure_does_not_stick() -> None:
     fake = FakeOpikClient(toggles_error=OpikServerError("boom"))
-    await run_list("agent_insights_issue", project_id="p-1", client=fake, settings=_UI)
+    await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake, settings=_UI)
     fake.toggles_error = None
     fake.toggles = {"ollieEnabled": False}
-    out = await run_list("agent_insights_issue", project_id="p-1", client=fake, settings=_UI)
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake, settings=_UI)
     assert "not available on this deployment" in out
     assert fake.toggles_reads == 2
 
@@ -881,7 +986,7 @@ async def test_non_empty_issues_read_the_job_once_for_coverage() -> None:
     fake = FakeOpikClient(
         issues={"content": [ISSUE_ROW], "total": 1}, job=_job(last_scan_at=_ago(1))
     )
-    await run_list("agent_insights_issue", project_id="p-1", client=fake, settings=_UI)
+    await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake, settings=_UI)
     assert fake.job_reads == 1
 
 
@@ -890,7 +995,7 @@ async def test_issue_list_names_what_the_report_covers() -> None:
     fake = FakeOpikClient(
         issues={"content": [ISSUE_ROW], "total": 1}, job=_job(last_scan_at=_ago(0.2))
     )
-    out = await run_list("agent_insights_issue", project_id="p-1", client=fake, settings=_UI)
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake, settings=_UI)
     assert "is-1" in out
     assert "Report covers data through" in out
     # Inside the grace window there is nothing to route: no gap, no fallback.
@@ -906,7 +1011,7 @@ async def test_issue_list_routes_to_traces_when_the_window_outruns_the_last_scan
         issues={"content": [ISSUE_ROW], "total": 1}, job=_job(last_scan_at=_ago(20))
     )
     out = await run_list(
-        "agent_insights_issue", project_id="p-1", since="7d", client=fake, settings=_UI
+        "agent_insights_issue", project_id=PROJECT_1, since="7d", client=fake, settings=_UI
     )
     assert "Report covers data through" in out
     assert "20h" in out
@@ -922,7 +1027,7 @@ async def test_issue_list_does_not_offer_a_trigger_that_cannot_close_the_gap() -
     fake = FakeOpikClient(
         issues={"content": [ISSUE_ROW], "total": 1}, job=_job(last_scan_at=_ago(96))
     )
-    out = await run_list("agent_insights_issue", project_id="p-1", client=fake, settings=_UI)
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake, settings=_UI)
     assert "4d" in out
     assert "not in it" in out
     assert "list('trace'" in out
@@ -938,7 +1043,7 @@ async def test_issue_list_reports_no_gap_when_the_window_ends_before_the_scan() 
     )
     out = await run_list(
         "agent_insights_issue",
-        project_id="p-1",
+        project_id=PROJECT_1,
         since="7d",
         until="24h",
         client=fake,
@@ -955,7 +1060,7 @@ async def test_issue_list_coverage_note_is_dropped_when_the_job_cannot_be_read()
     fake = FakeOpikClient(
         issues={"content": [ISSUE_ROW], "total": 1}, job_error=OpikServerError("boom")
     )
-    out = await run_list("agent_insights_issue", project_id="p-1", client=fake, settings=_UI)
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake, settings=_UI)
     assert "is-1" in out
     assert "Report covers" not in out
 
@@ -963,7 +1068,7 @@ async def test_issue_list_coverage_note_is_dropped_when_the_job_cannot_be_read()
 @pytest.mark.anyio
 async def test_issue_list_coverage_note_survives_a_job_without_a_scan_time() -> None:
     fake = FakeOpikClient(issues={"content": [ISSUE_ROW], "total": 1}, job=_job())
-    out = await run_list("agent_insights_issue", project_id="p-1", client=fake, settings=_UI)
+    out = await run_list("agent_insights_issue", project_id=PROJECT_1, client=fake, settings=_UI)
     assert "is-1" in out
     assert "Report covers" not in out
 
@@ -1036,15 +1141,15 @@ async def test_list_issues_ambiguous_case_insensitive_match_lists_candidates() -
 async def test_list_issues_ambiguous_project_name_lists_candidates() -> None:
     fake = FakeOpikClient(
         projects={
-            "content": [{"id": "p-1", "name": "demo"}, {"id": "p-2", "name": "demo"}],
+            "content": [{"id": PROJECT_1, "name": "demo"}, {"id": PROJECT_2, "name": "demo"}],
             "total": 2,
         }
     )
     with pytest.raises(ToolError) as exc:
         await run_list("agent_insights_issue", project_name="demo", client=fake)
     msg = str(exc.value)
-    assert "p-1" in msg
-    assert "p-2" in msg
+    assert PROJECT_1 in msg
+    assert PROJECT_2 in msg
     assert "project_id" in msg
     assert isinstance(exc.value.__cause__, EntityArgValidationError)
 
@@ -1056,8 +1161,8 @@ async def test_list_issues_unknown_project_name_suggests_the_closest_one() -> No
     fake = FakeOpikClient(
         projects={
             "content": [
-                {"id": "p-1", "name": "support-agent-demo"},
-                {"id": "p-2", "name": "probe"},
+                {"id": PROJECT_1, "name": "support-agent-demo"},
+                {"id": PROJECT_2, "name": "probe"},
             ],
             "total": 2,
         }
@@ -1073,7 +1178,7 @@ async def test_list_issues_unknown_project_name_suggests_the_closest_one() -> No
 
 @pytest.mark.anyio
 async def test_list_issues_unknown_project_name_without_a_close_match() -> None:
-    fake = FakeOpikClient(projects={"content": [{"id": "p-1", "name": "probe"}], "total": 1})
+    fake = FakeOpikClient(projects={"content": [{"id": PROJECT_1, "name": "probe"}], "total": 1})
     with pytest.raises(ToolError) as exc:
         await run_list("agent_insights_issue", project_name="demo", client=fake)
     msg = str(exc.value)
@@ -1152,8 +1257,8 @@ async def test_list_issues_unresolved_project_name_is_not_cached() -> None:
 @pytest.mark.anyio
 async def test_list_issues_project_id_wins_over_name_without_lookup() -> None:
     fake = FakeOpikClient()
-    await run_list("agent_insights_issue", project_id="p-9", project_name="demo", client=fake)
-    assert fake.last_kwargs.get("project_id") == "p-9"
+    await run_list("agent_insights_issue", project_id=PROJECT_9, project_name="demo", client=fake)
+    assert fake.last_kwargs.get("project_id") == PROJECT_9
     assert "project_name" not in fake.last_kwargs
     assert fake.project_lookups == 0
 
@@ -1175,7 +1280,7 @@ async def test_list_forwards_declared_parent_id_to_sub_collection() -> None:
 @pytest.mark.anyio
 async def test_list_score_names_returns_a_project_s_score_names() -> None:
     fake = FakeOpikClient(score_names={"scores": [{"name": "Hallucination"}, {"name": "tone"}]})
-    out = await run_list("score_name", project_id="p-1", client=fake)
+    out = await run_list("score_name", project_id=PROJECT_1, client=fake)
     assert "Hallucination" in out
     assert "tone" in out
     assert "Found 2 score_names" in out
@@ -1186,7 +1291,7 @@ async def test_list_score_names_has_no_id_column() -> None:
     """A score name has no id — the name is the identity. An always-empty id
     column would be a column of nothing on every row."""
     fake = FakeOpikClient(score_names={"scores": [{"name": "Hallucination"}]})
-    out = await run_list("score_name", project_id="p-1", client=fake)
+    out = await run_list("score_name", project_id=PROJECT_1, client=fake)
     columns = out.splitlines()[3]
     assert columns.strip() == "name"
 
@@ -1197,7 +1302,7 @@ async def test_list_score_names_says_the_names_span_every_entity_kind() -> None:
     names arrive together and a caller cannot tell which is which from a name.
     Saying so beats letting the agent assume they are all trace scores."""
     fake = FakeOpikClient(score_names={"scores": [{"name": "Hallucination"}]})
-    out = await run_list("score_name", project_id="p-1", client=fake)
+    out = await run_list("score_name", project_id=PROJECT_1, client=fake)
     assert "trace" in out
     assert "span" in out
     assert "thread" in out
@@ -1208,7 +1313,7 @@ async def test_list_score_names_does_not_invent_a_type() -> None:
     """The combined endpoint returns names only. A `type` column would be
     empty on every row, and filling it would be a guess."""
     fake = FakeOpikClient(score_names={"scores": [{"name": "Hallucination"}]})
-    out = await run_list("score_name", project_id="p-1", client=fake)
+    out = await run_list("score_name", project_id=PROJECT_1, client=fake)
     assert "type" not in out.splitlines()[3]
 
 
@@ -1218,13 +1323,13 @@ async def test_list_score_names_pages_even_though_the_backend_cannot() -> None:
     set, so the table's own footer promised a page 2 that returned the same
     rows. The endpoint has no LIMIT, so the slice has to be ours."""
     fake = FakeOpikClient(score_names={"scores": [{"name": f"s-{i:02d}"} for i in range(30)]})
-    first = await run_list("score_name", project_id="p-1", size=25, client=fake)
+    first = await run_list("score_name", project_id=PROJECT_1, size=25, client=fake)
     assert "showing 25 of 30" in first
     assert "Use page=2" in first
     assert "s-24" in first
     assert "s-25" not in first
 
-    second = await run_list("score_name", project_id="p-1", page=2, size=25, client=fake)
+    second = await run_list("score_name", project_id=PROJECT_1, page=2, size=25, client=fake)
     assert "showing 5 of 30" in second
     assert "s-25" in second
     assert "s-24" not in second
@@ -1234,7 +1339,7 @@ async def test_list_score_names_pages_even_though_the_backend_cannot() -> None:
 @pytest.mark.anyio
 async def test_list_score_names_offers_no_next_page_when_they_all_fit() -> None:
     fake = FakeOpikClient(score_names={"scores": [{"name": "only"}]})
-    out = await run_list("score_name", project_id="p-1", client=fake)
+    out = await run_list("score_name", project_id=PROJECT_1, client=fake)
     assert "page=" not in out
 
 
@@ -1246,7 +1351,7 @@ async def test_list_score_names_requires_project_scope() -> None:
 
 @pytest.mark.anyio
 async def test_list_score_names_empty_project_is_not_an_error() -> None:
-    out = await run_list("score_name", project_id="p-1", client=FakeOpikClient())
+    out = await run_list("score_name", project_id=PROJECT_1, client=FakeOpikClient())
     assert "No score_names found." in out
 
 
@@ -1258,10 +1363,10 @@ async def test_list_online_rules_shows_name_and_kind() -> None:
             "total": 1,
         }
     )
-    out = await run_list("online_rule", project_id="p-1", client=fake)
+    out = await run_list("online_rule", project_id=PROJECT_1, client=fake)
     assert "judge" in out
     assert "llm_as_judge" in out
-    assert fake.last_kwargs.get("project_id") == "p-1"
+    assert fake.last_kwargs.get("project_id") == PROJECT_1
 
 
 @pytest.mark.anyio
@@ -1272,7 +1377,7 @@ async def test_list_online_rules_paginates_like_every_other_list() -> None:
             "total": 7,
         }
     )
-    out = await run_list("online_rule", project_id="p-1", size=2, client=fake)
+    out = await run_list("online_rule", project_id=PROJECT_1, size=2, client=fake)
     assert "Use page=2" in out
     assert fake.last_kwargs.get("size") == 2
 
@@ -1291,7 +1396,7 @@ async def test_issue_is_accepted_as_a_short_name_for_the_entity() -> None:
     """ "agent_insights_issue" is what the registry calls it; "issue" is what
     the UI calls it and what an agent reaches for first."""
     fake = FakeOpikClient(issues={"content": [ISSUE_ROW], "total": 1})
-    out = await run_list("issue", project_id="p-1", client=fake)
+    out = await run_list("issue", project_id=PROJECT_1, client=fake)
     assert "is-1" in out
     assert "Tool call loop" in out
 
@@ -1320,7 +1425,7 @@ async def test_coverage_gap_in_a_past_window_is_named_absolutely() -> None:
     )
     out = await run_list(
         "agent_insights_issue",
-        project_id="p-1",
+        project_id=PROJECT_1,
         since="30d",
         until="9d",
         client=fake,
@@ -1342,7 +1447,7 @@ async def test_no_trigger_is_offered_for_a_window_that_already_ended() -> None:
     )
     out = await run_list(
         "agent_insights_issue",
-        project_id="p-1",
+        project_id=PROJECT_1,
         since="30d",
         until="9d",
         client=fake,
@@ -1359,7 +1464,7 @@ async def test_empty_list_does_not_prescribe_a_trigger_for_a_past_window() -> No
     fake = FakeOpikClient(job=_job("enabled", last_scan_at=_ago(240)))
     out = await run_list(
         "agent_insights_issue",
-        project_id="p-1",
+        project_id=PROJECT_1,
         since="30d",
         until="9d",
         client=fake,

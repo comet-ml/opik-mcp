@@ -3,7 +3,7 @@ name: opik-test
 description: Turn a failing Opik trace (or a described failure) into a repeatable regression check — a test-suite item with the trace's input and one or two binary assertions — so a fix can be verified by the compare skill. Works over the SDK; uses the MCP write tool when connected. Returns the suite, the item, and the assertion. Use for "turn this into a test", "add a regression case for this trace", "make sure this doesn't happen again", "capture this failure", "add this to the test suite". Not for running the suite (use compare), building an evaluation from scratch (use evaluate), or explaining why the trace failed (use explain).
 compatibility: Tested with Claude Code; works with any Agent Skills-compatible host (Cursor, VS Code Copilot, Codex). Requires a Python or TypeScript project with Opik configured and at least one trace, or a described input/expected pair. Install the `opik` skill alongside this one — it holds the shared test-suite and dataset references; without it, this skill falls back to the public docs.
 metadata:
-  last_updated: "2026-09-15"
+  last_updated: "2026-12-03"
   source_commit: "2.0.0"
   argument-hint: "[trace id, or a description of the failure to capture]"
 ---
@@ -86,7 +86,7 @@ if not existing:
 
 The `description` carries the **entrypoint** (root span name) because `/opik-compare` needs to know which function to call to run the item; the `source_trace_id` key is what keeps a second `/opik-test` on the same trace from duplicating it.
 
-When the hosted MCP is connected, the `write` tool's `test_suite.create` and `test_suite_item.upsert` operations do the same thing — call `schema("test_suite_item.upsert")` for the exact envelope. Either transport ends in the same suite; the SDK path needs no MCP.
+When the hosted MCP is connected, the `write` tool's `dataset.create` (with `type="test_suite"`) can create the suite. Add the item with the SDK call above: `dataset_item.upsert` has no field for assertions. The SDK path needs no MCP.
 
 ### 5. Verify
 Read the item back — `suite.get_items(filter_string=…)` returns it with an `id` — and note the suite's current version (`suite.get_current_version_name()`). Don't report success from the insert call alone.
@@ -98,6 +98,7 @@ Return the suite, the item, the assertions, and one next step (see **Output**). 
 
 Stop at the **earliest** blocker and return **exactly one** next step:
 - "Run `opik configure`, then rerun `/opik-test <trace-id>`."
+- "`ImportError: LiteLLM is required for LLM-as-a-judge metrics…`: assertions need the `evaluation` extra. Install `opik[evaluation]` in place of `opik`, then rerun `/opik-test <trace-id>`."
 - "No trace found for `<id>` in project `<name>` — confirm the id and project, or describe the failure and I'll capture it from that."
 - "The trace has no recorded input — pass the input and expected behavior and I'll capture it from those."
 - "Which behavior is wrong here? Tell me what the output should have done and I'll write the assertion."

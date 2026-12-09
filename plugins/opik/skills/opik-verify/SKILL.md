@@ -3,7 +3,7 @@ name: opik-verify
 description: Decide ship or hold for a candidate from the compare skill's numbers, against an explicit release policy — regressions, pass rate, safety-tagged cases, subgroup consistency, latency and cost budgets, flakiness, evidence size, and whether the judge is validated. Reads two experiments on an Opik test suite via the SDK (or the MCP when connected) and returns a verdict with every criterion shown pass/fail. Use for "is this safe to ship", "can I merge this", "go/no-go on this change", "gate this release", "should I roll this out". Not for producing the numbers (use compare), building an evaluation (use evaluate), or deploying anything.
 compatibility: Tested with Claude Code; works with any Agent Skills-compatible host (Cursor, VS Code Copilot, Codex). Requires Opik configured and a test suite with a baseline and a candidate experiment (from the compare skill). Install the `opik` skill alongside this one — it holds the shared test-suite and experiment references; without it, this skill falls back to the public docs.
 metadata:
-  last_updated: "2026-09-17"
+  last_updated: "2026-12-03"
   source_commit: "2.0.0"
   argument-hint: "[suite, or baseline and candidate experiment ids; optional --policy path]"
 ---
@@ -35,11 +35,11 @@ Look for `opik-release-policy.yaml` at the repo root, then `.opik/`. Parse it; u
 
 ### 2. Resolve the two runs
 Take them from `/opik-compare`'s output when it just ran. Otherwise, the SDK read in `references/sdk-reads.md` (**Resolve the two runs**).
-Skip a **failed-judge run** (a run whose judge had no credential is not a candidate — `/opik-compare` explains how it happens). `scoring_failed` does not survive the read path; the read-back signal is: **every item failed and every assertion `reason` mentions a missing credential or an LLM infrastructure error**. Say which run you skipped and why. When the hosted MCP is connected, `list('experiment', name=…)` shows each run's averages and pass rate to pick from; the item-level read below stays on the SDK.
+Skip a **failed-judge run** (a run whose judge had no credential is not a candidate — `/opik-compare` explains how it happens). `scoring_failed` does not survive the read path; the read-back signal is: **every item failed and every assertion `reason` mentions a missing credential or an LLM infrastructure error**. Say which run you skipped and why. When the hosted MCP is connected, `list('experiment', name=…)` shows each run's averages and pass rate to pick from.
 
 ### 3. Read both runs, item by item
 An experiment holds **one item per run**: with `runs_per_item: 3` a dataset item appears three times, same `dataset_item_id`, different `trace_id`. Group — a dict keyed on `dataset_item_id` silently keeps one run and loses the counts.
-The SDK read, grouped per item, with the pass thresholds taken from the suite: `references/sdk-reads.md` (**Read both runs**).
+When the MCP is connected, `list('dataset_item', experiment_ids=['<baseline_id>', '<candidate_id>'])` returns the cases side by side, up to 100 per page: each experiment's `passed/total` runs per case, the score deltas, and a warning when the run counts or dataset versions differ. Read every page. It does not show the pass thresholds; take them from the suite as `references/sdk-reads.md` (**Read both runs**) does. Without the MCP, use that SDK read, grouped per item.
 **Comparability first:** same `dataset_version_id`, same item set, same judge model (experiment config). Different → **Blocker** ("rerun the candidate on suite version X with judge Y, then `/opik-verify`") — a verdict on non-comparable runs is not a verdict.
 
 ### 4. Evaluate every criterion, in this order

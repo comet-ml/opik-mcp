@@ -214,7 +214,7 @@ def _backend_sentence(operation: str, status: int) -> str:
     if status in (400, 422):
         return f"Opik rejected the data for {operation!r} ({status}); fix it and retry {retry}."
     if status >= 500:
-        return f"Opik server error ({status}) on {operation!r}; retry the same {retry}."
+        return f"Opik server error ({status}) on {operation!r}; retry the same {retry} once."
     return f"Opik answered {status} to {operation!r}; check the data and retry {retry}."
 
 

@@ -27,6 +27,10 @@ from opik_mcp.read_list.read_tool import run_read
 from opik_mcp.read_list.registry import ENTITY_REGISTRY
 from tests.hermetic.fixtures import record
 
+PROJECT_1 = "00000000-0000-4000-8000-000000000001"
+PROJECT_2 = "00000000-0000-4000-8000-000000000002"
+PROJECT_9 = "00000000-0000-4000-8000-000000000009"
+
 
 @pytest.fixture
 def anyio_backend() -> str:
@@ -340,7 +344,7 @@ async def test_read_project_by_uuid_returns_header_and_json() -> None:
 @pytest.mark.anyio
 async def test_read_trace_inlines_spans() -> None:
     fake = FakeOpikClient(
-        traces_by_id={UUID: {"id": UUID, "name": "t", "project_id": "p-1"}},
+        traces_by_id={UUID: {"id": UUID, "name": "t", "project_id": PROJECT_1}},
         trace_spans={UUID: [{"id": "sp-1", "name": "child"}]},
     )
     out = await run_read("trace", UUID, client=fake)
@@ -422,16 +426,16 @@ async def test_read_project_by_ambiguous_name_lists_candidates() -> None:
     fake = FakeOpikClient(
         projects_by_name={
             "demo": [
-                {"id": "p-1", "name": "demo"},
-                {"id": "p-2", "name": "demo-2"},
+                {"id": PROJECT_1, "name": "demo"},
+                {"id": PROJECT_2, "name": "demo-2"},
             ]
         },
     )
     with pytest.raises(ToolError) as exc:
         await run_read("project", "demo", client=fake)
     assert "Multiple projects match" in str(exc.value)
-    assert "p-1" in str(exc.value)
-    assert "p-2" in str(exc.value)
+    assert PROJECT_1 in str(exc.value)
+    assert PROJECT_2 in str(exc.value)
     assert isinstance(exc.value.__cause__, EntityArgValidationError)
 
 
@@ -463,7 +467,7 @@ async def test_read_rejects_malformed_uri() -> None:
 # --- threads -------------------------------------------------------------- #
 
 THREAD = "conv-1"
-_THREAD_META = {"id": THREAD, "status": "active", "project_id": "p-9"}
+_THREAD_META = {"id": THREAD, "status": "active", "project_id": PROJECT_9}
 
 
 def _thread_fake(traces: list[dict[str, Any]] | None = None) -> FakeOpikClient:
@@ -482,7 +486,7 @@ def _thread_fake(traces: list[dict[str, Any]] | None = None) -> FakeOpikClient:
 
 @pytest.mark.anyio
 async def test_read_thread_assembles_sorted_messages() -> None:
-    out = await run_read("thread", THREAD, project_id="p-9", client=_thread_fake())
+    out = await run_read("thread", THREAD, project_id=PROJECT_9, client=_thread_fake())
     assert f"[read: thread {THREAD}" in out
     assert '"messages"' in out
     assert '"messagesTruncated": false' in out
@@ -508,13 +512,17 @@ async def test_read_thread_requires_project() -> None:
 @pytest.mark.anyio
 async def test_read_thread_via_canonical_uri_carries_project() -> None:
     # URI supplies the project, so no explicit project arg is needed.
-    out = await run_read("thread", "opik://projects/p-9/threads/conv-1", client=_thread_fake())
+    out = await run_read(
+        "thread",
+        "opik://projects/00000000-0000-4000-8000-000000000009/threads/conv-1",
+        client=_thread_fake(),
+    )
     assert f"[read: thread {THREAD}" in out
 
 
 @pytest.mark.anyio
 async def test_read_thread_via_web_url() -> None:
-    url = "https://app.opik.test/ws/projects/p-9/traces?thread=conv-1"
+    url = "https://app.opik.test/ws/projects/00000000-0000-4000-8000-000000000009/traces?thread=conv-1"
     out = await run_read("thread", url, client=_thread_fake())
     assert f"[read: thread {THREAD}" in out
 
@@ -523,7 +531,7 @@ async def test_read_thread_via_web_url() -> None:
 async def test_read_thread_degrades_on_messages_failure() -> None:
     fake = _thread_fake()
     fake.fail_list_traces = True
-    out = await run_read("thread", THREAD, project_id="p-9", client=fake)
+    out = await run_read("thread", THREAD, project_id=PROJECT_9, client=fake)
     assert '"messages": []' in out
     assert '"messagesTruncated": false' in out
     # the load failure is surfaced, not silently reported as "no messages"
@@ -536,7 +544,7 @@ async def test_read_thread_degrades_on_messages_failure() -> None:
 async def test_read_thread_not_found() -> None:
     fake = FakeOpikClient()
     with pytest.raises(ToolError, match="Not found"):
-        await run_read("thread", THREAD, project_id="p-9", client=fake)
+        await run_read("thread", THREAD, project_id=PROJECT_9, client=fake)
 
 
 # --- validation / errors -------------------------------------------------- #
@@ -660,7 +668,7 @@ def _payload(out: str) -> dict[str, Any]:
 
 @pytest.mark.anyio
 async def test_read_issue_returns_issue_example_trace_ids_and_details() -> None:
-    out = await run_read("agent_insights_issue", ISSUE, project_id="p-9", client=_issue_fake())
+    out = await run_read("agent_insights_issue", ISSUE, project_id=PROJECT_9, client=_issue_fake())
     assert f"[read: agent_insights_issue {ISSUE}" in out
     body = _payload(out)
     assert {"issue", "example_trace_ids", "details"} <= set(body)
@@ -682,13 +690,13 @@ async def test_read_issue_passes_project_and_window_to_client() -> None:
     await run_read(
         "agent_insights_issue",
         ISSUE,
-        project_id="p-9",
+        project_id=PROJECT_9,
         since="2026-09-01T15:30:00Z",
         until="2026-09-08T02:00:00+02:00",
         client=fake,
     )
     assert fake.last_issue_kwargs == {
-        "project_id": "p-9",
+        "project_id": PROJECT_9,
         "from_date": "2026-09-01",
         "to_date": "2026-09-08",
     }
@@ -697,7 +705,7 @@ async def test_read_issue_passes_project_and_window_to_client() -> None:
 @pytest.mark.anyio
 async def test_read_issue_accepts_relative_window() -> None:
     fake = _issue_fake()
-    await run_read("agent_insights_issue", ISSUE, project_id="p-9", since="7d", client=fake)
+    await run_read("agent_insights_issue", ISSUE, project_id=PROJECT_9, since="7d", client=fake)
     from_date = fake.last_issue_kwargs["from_date"]
     assert isinstance(from_date, str)
     assert len(from_date) == 10
@@ -711,7 +719,7 @@ async def test_read_issue_inverted_window_rejected_before_backend() -> None:
         await run_read(
             "agent_insights_issue",
             ISSUE,
-            project_id="p-9",
+            project_id=PROJECT_9,
             since="2026-09-09T00:00:00Z",
             until="2026-09-01T00:00:00Z",
             client=fake,
@@ -722,7 +730,7 @@ async def test_read_issue_inverted_window_rejected_before_backend() -> None:
 @pytest.mark.anyio
 async def test_read_issue_window_omitted_by_default() -> None:
     fake = _issue_fake()
-    await run_read("agent_insights_issue", ISSUE, project_id="p-9", client=fake)
+    await run_read("agent_insights_issue", ISSUE, project_id=PROJECT_9, client=fake)
     assert fake.last_issue_kwargs["from_date"] is None
     assert fake.last_issue_kwargs["to_date"] is None
 
@@ -739,7 +747,7 @@ async def test_read_issue_tolerates_rows_without_example_ids() -> None:
         ],
     }
     out = await run_read(
-        "agent_insights_issue", ISSUE, project_id="p-9", client=_issue_fake(detail)
+        "agent_insights_issue", ISSUE, project_id=PROJECT_9, client=_issue_fake(detail)
     )
     assert _payload(out)["example_trace_ids"] == ["tr-z"]
 
@@ -748,7 +756,7 @@ async def test_read_issue_tolerates_rows_without_example_ids() -> None:
 async def test_read_issue_with_no_details_has_empty_example_ids() -> None:
     detail = {**_ISSUE_DETAIL, "details": []}
     out = await run_read(
-        "agent_insights_issue", ISSUE, project_id="p-9", client=_issue_fake(detail)
+        "agent_insights_issue", ISSUE, project_id=PROJECT_9, client=_issue_fake(detail)
     )
     body = _payload(out)
     assert body["example_trace_ids"] == []
@@ -768,7 +776,9 @@ async def test_read_issue_requires_project_scope() -> None:
 @pytest.mark.anyio
 async def test_read_issue_not_found_names_entity_and_id() -> None:
     with pytest.raises(ToolError) as exc:
-        await run_read("agent_insights_issue", "is-missing", project_id="p-9", client=_issue_fake())
+        await run_read(
+            "agent_insights_issue", "is-missing", project_id=PROJECT_9, client=_issue_fake()
+        )
     msg = str(exc.value)
     assert "agent_insights_issue" in msg
     assert "is-missing" in msg
@@ -800,12 +810,14 @@ async def test_read_issue_resolves_project_name_case_insensitively() -> None:
 @pytest.mark.anyio
 async def test_read_issue_ambiguous_project_name_lists_candidates() -> None:
     fake = _issue_fake()
-    fake.projects_by_name = {"demo": [{"id": "p-1", "name": "demo"}, {"id": "p-2", "name": "demo"}]}
+    fake.projects_by_name = {
+        "demo": [{"id": PROJECT_1, "name": "demo"}, {"id": PROJECT_2, "name": "demo"}]
+    }
     with pytest.raises(ToolError) as exc:
         await run_read("agent_insights_issue", ISSUE, project_name="demo", client=fake)
     msg = str(exc.value)
-    assert "p-1" in msg
-    assert "p-2" in msg
+    assert PROJECT_1 in msg
+    assert PROJECT_2 in msg
     assert isinstance(exc.value.__cause__, EntityArgValidationError)
 
 
@@ -813,7 +825,7 @@ async def test_read_issue_ambiguous_project_name_lists_candidates() -> None:
 async def test_read_issue_unknown_project_name_suggests_the_closest_one() -> None:
     fake = _issue_fake()
     # The unfiltered lookup (key "") is what the suggestion is built from.
-    fake.projects_by_name = {"": [{"id": "p-1", "name": "ghost-demo"}]}
+    fake.projects_by_name = {"": [{"id": PROJECT_1, "name": "ghost-demo"}]}
     with pytest.raises(ToolError) as exc:
         await run_read("agent_insights_issue", ISSUE, project_name="gost-demo", client=fake)
     msg = str(exc.value)
@@ -838,9 +850,9 @@ async def test_read_issue_reuses_project_id_resolved_by_an_earlier_call() -> Non
 async def test_read_issue_project_id_wins_over_name_without_lookup() -> None:
     fake = _issue_fake()
     await run_read(
-        "agent_insights_issue", ISSUE, project_id="p-9", project_name="demo", client=fake
+        "agent_insights_issue", ISSUE, project_id=PROJECT_9, project_name="demo", client=fake
     )
-    assert fake.last_issue_kwargs["project_id"] == "p-9"
+    assert fake.last_issue_kwargs["project_id"] == PROJECT_9
     assert fake.project_lookups == 0
 
 
@@ -857,7 +869,7 @@ async def test_read_issue_bad_window_surfaces_backend_validation_message() -> No
         await run_read(
             "agent_insights_issue",
             ISSUE,
-            project_id="p-9",
+            project_id=PROJECT_9,
             since="2026-09-01T00:00:00Z",
             until="2026-09-08T00:00:00Z",
             client=fake,
@@ -871,19 +883,19 @@ async def test_read_issue_via_pasted_diagnostics_link() -> None:
     """The link carries the project, so no scope argument is needed, and it
     overrides whatever entity_type the agent guessed."""
     fake = _issue_fake()
-    url = f"https://www.comet.com/opik/ws/projects/p-link/diagnostics?issue={ISSUE}"
+    url = f"https://www.comet.com/opik/ws/projects/00000000-0000-4000-8000-0000000000aa/diagnostics?issue={ISSUE}"
     out = await run_read("trace", url, client=fake)
     assert f"[read: agent_insights_issue {ISSUE}" in out
-    assert fake.last_issue_kwargs["project_id"] == "p-link"
+    assert fake.last_issue_kwargs["project_id"] == "00000000-0000-4000-8000-0000000000aa"
     assert fake.project_lookups == 0
 
 
 @pytest.mark.anyio
 async def test_read_issue_link_project_overrides_explicit_name() -> None:
     fake = _issue_fake()
-    url = f"https://www.comet.com/opik/ws/projects/p-link/diagnostics?issue={ISSUE}"
+    url = f"https://www.comet.com/opik/ws/projects/00000000-0000-4000-8000-0000000000aa/diagnostics?issue={ISSUE}"
     await run_read("agent_insights_issue", url, project_name="ignored", client=fake)
-    assert fake.last_issue_kwargs["project_id"] == "p-link"
+    assert fake.last_issue_kwargs["project_id"] == "00000000-0000-4000-8000-0000000000aa"
     assert fake.project_lookups == 0
 
 
@@ -891,10 +903,12 @@ async def test_read_issue_link_project_overrides_explicit_name() -> None:
 async def test_read_issue_via_canonical_uri() -> None:
     fake = _issue_fake()
     out = await run_read(
-        "agent_insights_issue", f"opik://projects/p-uri/agent-insights-issues/{ISSUE}", client=fake
+        "agent_insights_issue",
+        f"opik://projects/00000000-0000-4000-8000-0000000000bb/agent-insights-issues/{ISSUE}",
+        client=fake,
     )
     assert f"[read: agent_insights_issue {ISSUE}" in out
-    assert fake.last_issue_kwargs["project_id"] == "p-uri"
+    assert fake.last_issue_kwargs["project_id"] == "00000000-0000-4000-8000-0000000000bb"
 
 
 # --- UI links on the issue read ------------------------------------------ #
@@ -910,13 +924,20 @@ async def test_read_issue_carries_diagnostics_page_url_and_trace_url_template() 
     the UI base and workspace, so the read supplies them instead of making
     the agent guess the URL shape."""
     out = await run_read(
-        "agent_insights_issue", ISSUE, project_id="p-9", client=_issue_fake(), settings=_UI_SETTINGS
+        "agent_insights_issue",
+        ISSUE,
+        project_id=PROJECT_9,
+        client=_issue_fake(),
+        settings=_UI_SETTINGS,
     )
     body = _payload(out)
-    assert body["url"] == f"https://opik.test/demo-ws/projects/p-9/diagnostics?issue={ISSUE}"
+    assert (
+        body["url"]
+        == f"https://opik.test/demo-ws/projects/00000000-0000-4000-8000-000000000009/diagnostics?issue={ISSUE}"
+    )
     assert (
         body["trace_url_template"]
-        == "https://opik.test/demo-ws/projects/p-9/logs?logsType=traces&trace={trace_id}"
+        == "https://opik.test/demo-ws/projects/00000000-0000-4000-8000-000000000009/logs?logsType=traces&trace={trace_id}"
     )
 
 
@@ -926,12 +947,12 @@ async def test_read_issue_resolved_status_links_to_resolved_view() -> None:
     out = await run_read(
         "agent_insights_issue",
         ISSUE,
-        project_id="p-9",
+        project_id=PROJECT_9,
         client=_issue_fake(detail),
         settings=_UI_SETTINGS,
     )
     assert _payload(out)["url"] == (
-        f"https://opik.test/demo-ws/projects/p-9/diagnostics/resolved?issue={ISSUE}"
+        f"https://opik.test/demo-ws/projects/00000000-0000-4000-8000-000000000009/diagnostics/resolved?issue={ISSUE}"
     )
 
 
@@ -947,7 +968,7 @@ async def test_read_issue_omits_links_under_oauth_bearer_with_unknown_workspace(
         out = await run_read(
             "agent_insights_issue",
             ISSUE,
-            project_id="p-9",
+            project_id=PROJECT_9,
             client=_issue_fake(),
             settings=_UI_SETTINGS,
         )
@@ -966,7 +987,7 @@ async def test_read_issue_omits_links_when_opik_url_unconfigured() -> None:
         opik_api_key="k", comet_workspace="demo-ws", opik_url=None, comet_url_override=""
     )
     out = await run_read(
-        "agent_insights_issue", ISSUE, project_id="p-9", client=_issue_fake(), settings=bare
+        "agent_insights_issue", ISSUE, project_id=PROJECT_9, client=_issue_fake(), settings=bare
     )
     body = _payload(out)
     assert "url" not in body
@@ -982,7 +1003,7 @@ async def test_read_window_rejected_for_entities_that_do_not_declare_it() -> Non
         await run_read(
             "thread",
             THREAD,
-            project_id="p-9",
+            project_id=PROJECT_9,
             since="7d",
             client=_thread_fake(),
         )
@@ -991,7 +1012,7 @@ async def test_read_window_rejected_for_entities_that_do_not_declare_it() -> Non
 @pytest.mark.anyio
 async def test_read_window_refusal_names_every_entity_that_takes_one() -> None:
     with pytest.raises(ToolError) as exc:
-        await run_read("thread", THREAD, project_id="p-9", since="7d", client=_thread_fake())
+        await run_read("thread", THREAD, project_id=PROJECT_9, since="7d", client=_thread_fake())
     message = str(exc.value)
     assert "agent_insights_issue" in message
     assert "project" in message
@@ -1001,7 +1022,7 @@ async def test_read_window_refusal_names_every_entity_that_takes_one() -> None:
 async def test_read_undeclared_entity_kwargs_dropped() -> None:
     """Any other kwarg an entity does not declare is dropped, not forwarded."""
     out = await run_read(
-        "thread", THREAD, project_id="p-9", client=_thread_fake(), not_a_real_kwarg="x"
+        "thread", THREAD, project_id=PROJECT_9, client=_thread_fake(), not_a_real_kwarg="x"
     )
     assert f"[read: thread {THREAD}" in out
 
@@ -1011,10 +1032,10 @@ async def test_read_thread_links_to_the_threads_view() -> None:
     """A thread read is project-scoped by construction — the tool refuses
     without it — so the link can always be built."""
     out = await run_read(
-        "thread", THREAD, project_id="p-9", client=_thread_fake(), settings=_UI_SETTINGS
+        "thread", THREAD, project_id=PROJECT_9, client=_thread_fake(), settings=_UI_SETTINGS
     )
     assert _payload(out)["url"] == (
-        f"https://opik.test/demo-ws/projects/p-9/logs?logsType=threads&thread={THREAD}"
+        f"https://opik.test/demo-ws/projects/00000000-0000-4000-8000-000000000009/logs?logsType=threads&thread={THREAD}"
     )
 
 
@@ -1478,7 +1499,7 @@ async def test_read_project_names_the_freshest_thing_of_each_kind() -> None:
             "total": 4,
             "content": [
                 _activity("experiment", "baseline-v4", "2026-09-07", "e-4"),
-                _activity("prompt_version", "router", "2026-09-05", "p-1"),
+                _activity("prompt_version", "router", "2026-09-05", PROJECT_1),
                 _activity("experiment", "baseline-v3", "2026-09-01", "e-3"),
                 _activity("test_suite_version", "qa-set", "2026-08-28", "t-1"),
             ],
@@ -1629,7 +1650,7 @@ async def test_read_issue_window_stays_open_ended_by_default() -> None:
     caller. The Diagnostics page counts all-time, so filling in "until now"
     would quietly bound what the agent asked to be unbounded."""
     fake = _issue_fake()
-    await run_read("agent_insights_issue", ISSUE, project_id="p-9", since="7d", client=fake)
+    await run_read("agent_insights_issue", ISSUE, project_id=PROJECT_9, since="7d", client=fake)
     assert fake.last_issue_kwargs["from_date"] is not None
     assert fake.last_issue_kwargs["to_date"] is None
 
@@ -1843,7 +1864,7 @@ async def test_a_huge_record_comes_back_whole() -> None:
     the caller cannot see — a large one is a cost they can."""
     payload = "x" * 400_000
     fake = FakeOpikClient(
-        traces_by_id={UUID: {"id": UUID, "project_id": "p-1", "input": payload}},
+        traces_by_id={UUID: {"id": UUID, "project_id": PROJECT_1, "input": payload}},
         trace_spans={UUID: [{"id": "sp-1", "output": payload}]},
     )
 
@@ -1873,7 +1894,7 @@ async def test_a_traces_spans_are_asked_for_slim() -> None:
     than the whole rest of the read. ClickHouse can cut it before it comes off
     disk, which is cheaper than anything we can do once it has arrived."""
     fake = FakeOpikClient(
-        traces_by_id={UUID: {"id": UUID, "project_id": "p-1"}},
+        traces_by_id={UUID: {"id": UUID, "project_id": PROJECT_1}},
         trace_spans={UUID: [{"id": "sp-1"}]},
     )
 
@@ -1889,7 +1910,7 @@ async def test_a_traces_own_body_survives_a_payload_that_would_be_cut() -> None:
     field cut in the list can be fetched back from. The trace body here is
     over the threshold, so a cut applied to the wrong half would show."""
     fake = FakeOpikClient(
-        traces_by_id={UUID: {"id": UUID, "project_id": "p-1", "input": CUT_BODY}},
+        traces_by_id={UUID: {"id": UUID, "project_id": PROJECT_1, "input": CUT_BODY}},
         trace_spans={UUID: [{"id": "sp-1"}]},
     )
 
@@ -1903,7 +1924,7 @@ async def test_a_trace_counts_the_spans_that_lost_bytes() -> None:
     """The notice is a claim about the payload beside it, so it has to be
     derived from that payload rather than stamped on every read."""
     fake = FakeOpikClient(
-        traces_by_id={UUID: {"id": UUID, "project_id": "p-1"}},
+        traces_by_id={UUID: {"id": UUID, "project_id": PROJECT_1}},
         trace_spans={
             UUID: [
                 {"id": "sp-1", "input": CUT_BODY},
@@ -1924,7 +1945,7 @@ async def test_a_trace_whose_spans_were_all_small_says_so() -> None:
     """Saying "nothing was cut" is worth the line: the alternative is a caller
     who cannot tell a complete answer from one they should not trust."""
     fake = FakeOpikClient(
-        traces_by_id={UUID: {"id": UUID, "project_id": "p-1"}},
+        traces_by_id={UUID: {"id": UUID, "project_id": PROJECT_1}},
         trace_spans={UUID: [{"id": "sp-1", "input": UNCUT_BODY}]},
     )
 
@@ -1937,7 +1958,7 @@ async def test_a_trace_whose_spans_were_all_small_says_so() -> None:
 @pytest.mark.anyio
 async def test_a_trace_with_no_spans_carries_no_notice() -> None:
     fake = FakeOpikClient(
-        traces_by_id={UUID: {"id": UUID, "project_id": "p-1"}},
+        traces_by_id={UUID: {"id": UUID, "project_id": PROJECT_1}},
         trace_spans={UUID: []},
     )
 
@@ -1948,7 +1969,7 @@ async def test_a_trace_with_no_spans_carries_no_notice() -> None:
 async def test_a_trace_whose_spans_failed_to_load_carries_no_notice() -> None:
     """Nothing arrived, so there is nothing to describe — and a notice about a
     payload the caller never received reads as if one had."""
-    fake = FakeOpikClient(traces_by_id={UUID: {"id": UUID, "project_id": "p-1"}})
+    fake = FakeOpikClient(traces_by_id={UUID: {"id": UUID, "project_id": PROJECT_1}})
     fake.fail_list_spans = True
 
     assert "spanBodies" not in _payload(await run_read("trace", UUID, client=fake))
@@ -1962,7 +1983,7 @@ async def test_a_threads_turns_are_asked_for_slim_and_counted() -> None:
         {"id": "tr-2", "start_time": "2026-01-02", "output": UNCUT_BODY},
     ]
 
-    out = _payload(await run_read("thread", THREAD, project_id="p-9", client=fake))
+    out = _payload(await run_read("thread", THREAD, project_id=PROJECT_9, client=fake))
 
     assert fake.last_list_traces_kwargs["should_truncate"] is True
     assert "1 of 2 turns had a field cut" in out["messageBodies"]
@@ -1977,7 +1998,7 @@ async def test_a_threads_own_record_is_slim_too() -> None:
     other would ship the payload twice at two lengths."""
     fake = _thread_fake()
 
-    await run_read("thread", THREAD, project_id="p-9", client=fake)
+    await run_read("thread", THREAD, project_id=PROJECT_9, client=fake)
 
     assert fake.last_get_thread_truncate is True
 
@@ -1987,7 +2008,7 @@ async def test_a_thread_with_no_turns_carries_no_notice() -> None:
     fake = _thread_fake()
     fake.thread_messages["conv-1"] = []
 
-    out = _payload(await run_read("thread", THREAD, project_id="p-9", client=fake))
+    out = _payload(await run_read("thread", THREAD, project_id=PROJECT_9, client=fake))
 
     assert "messageBodies" not in out
 
@@ -2002,7 +2023,7 @@ async def test_a_thread_with_no_turns_carries_no_notice() -> None:
 @pytest.mark.anyio
 async def test_a_long_span_tree_says_how_many_and_how_to_get_the_rest() -> None:
     fake = FakeOpikClient(
-        traces_by_id={UUID: {"id": UUID, "project_id": "p-1"}},
+        traces_by_id={UUID: {"id": UUID, "project_id": PROJECT_1}},
         trace_spans={UUID: [{"id": f"sp-{i}"} for i in range(250)]},
     )
 
@@ -2011,7 +2032,7 @@ async def test_a_long_span_tree_says_how_many_and_how_to_get_the_rest() -> None:
     assert body["spansTruncated"] is True
     assert body["moreSpans"].startswith("200 of 250 spans inlined; the rest: ")
     assert (
-        f"list('span', project_id='p-1', filters='trace_id = \"{UUID}\"', page=3, size=100)"
+        f"list('span', project_id='{PROJECT_1}', filters='trace_id = \"{UUID}\"', page=3, size=100)"
         in body["moreSpans"]
     ), "pasteable as written, and it starts where the inlined 200 stop"
 
@@ -2019,7 +2040,7 @@ async def test_a_long_span_tree_says_how_many_and_how_to_get_the_rest() -> None:
 @pytest.mark.anyio
 async def test_a_short_span_tree_carries_no_pointer() -> None:
     fake = FakeOpikClient(
-        traces_by_id={UUID: {"id": UUID, "project_id": "p-1"}},
+        traces_by_id={UUID: {"id": UUID, "project_id": PROJECT_1}},
         trace_spans={UUID: [{"id": "sp-1"}]},
     )
 
@@ -2036,13 +2057,13 @@ async def test_a_long_thread_points_at_the_turns_past_200() -> None:
         {"id": f"tr-{i}", "start_time": f"2026-01-{1 + i // 100:02d}"} for i in range(250)
     ]
 
-    body = _payload(await run_read("thread", THREAD, project_id="p-9", client=fake))
+    body = _payload(await run_read("thread", THREAD, project_id=PROJECT_9, client=fake))
 
     assert body["messagesTruncated"] is True
     assert body["moreMessages"].startswith("200 of 250 turns inlined; the rest: ")
     assert (
-        f"list('trace', project_id='p-9', filters='thread_id = \"{THREAD}\"', page=3, size=100)"
-        in (body["moreMessages"])
+        f"list('trace', project_id='{PROJECT_9}', "
+        f"filters='thread_id = \"{THREAD}\"', page=3, size=100)" in (body["moreMessages"])
     )
 
 
@@ -2126,7 +2147,7 @@ async def test_the_continuation_a_trace_hands_out_returns_the_same_set() -> None
     from opik_mcp.read_list.list_tool import run_list
 
     fake = FakeOpikClient(
-        traces_by_id={UUID: {"id": UUID, "project_id": "p-1"}},
+        traces_by_id={UUID: {"id": UUID, "project_id": PROJECT_1}},
         trace_spans={UUID: [{"id": f"sp-{i}", "name": "step"} for i in range(250)]},
     )
     body = _payload(await run_read("trace", UUID, client=fake))
@@ -2203,31 +2224,37 @@ async def test_an_experiment_with_no_suite_gets_no_comparison_hint() -> None:
 @pytest.mark.anyio
 async def test_read_trace_carries_a_clickable_url() -> None:
     fake = FakeOpikClient(
-        traces_by_id={UUID: {"id": UUID, "name": "t", "project_id": "p-1"}},
+        traces_by_id={UUID: {"id": UUID, "name": "t", "project_id": PROJECT_1}},
         trace_spans={UUID: []},
     )
     out = await run_read("trace", UUID, client=fake, settings=_UI_SETTINGS)
     # The record names its project, so the link addresses the Logs page the
     # backend redirect would only have forwarded us to.
-    assert f"https://opik.test/demo-ws/projects/p-1/logs?logsType=traces&trace={UUID}" in out
+    assert (
+        f"https://opik.test/demo-ws/projects/00000000-0000-4000-8000-000000000001/logs?logsType=traces&trace={UUID}"
+        in out
+    )
 
 
 @pytest.mark.anyio
 async def test_read_experiment_links_to_its_compare_view() -> None:
     fake = FakeOpikClient(
         experiments_by_id={
-            UUID: {"id": UUID, "name": "nightly", "dataset_id": "ds-7", "project_id": "p-1"}
+            UUID: {"id": UUID, "name": "nightly", "dataset_id": "ds-7", "project_id": PROJECT_1}
         }
     )
     out = await run_read("experiment", UUID, client=fake, settings=_UI_SETTINGS)
-    assert "https://opik.test/demo-ws/projects/p-1/experiments/ds-7/compare?experiments=" in out
+    assert (
+        "https://opik.test/demo-ws/projects/00000000-0000-4000-8000-000000000001/experiments/ds-7/compare?experiments="
+        in out
+    )
     assert UUID in out
 
 
 @pytest.mark.anyio
 async def test_an_experiment_without_a_dataset_gets_no_link() -> None:
     fake = FakeOpikClient(
-        experiments_by_id={UUID: {"id": UUID, "name": "orphan", "project_id": "p-1"}}
+        experiments_by_id={UUID: {"id": UUID, "name": "orphan", "project_id": PROJECT_1}}
     )
     out = await run_read("experiment", UUID, client=fake, settings=_UI_SETTINGS)
     assert "compare?experiments=" not in out
@@ -2238,7 +2265,7 @@ async def test_links_are_absent_when_the_ui_is_unknown() -> None:
     bare = Settings(opik_api_key="k", comet_workspace="demo-ws", comet_url_override="")
     fake = FakeOpikClient(
         experiments_by_id={
-            UUID: {"id": UUID, "name": "nightly", "dataset_id": "ds-7", "project_id": "p-1"}
+            UUID: {"id": UUID, "name": "nightly", "dataset_id": "ds-7", "project_id": PROJECT_1}
         }
     )
     out = await run_read("experiment", UUID, client=fake, settings=bare)
@@ -2267,7 +2294,7 @@ def _fat_span(span_id: str, chars: int) -> dict[str, Any]:
 @pytest.mark.anyio
 async def test_bodies_stop_at_the_size_budget_and_the_tree_does_not() -> None:
     fake = FakeOpikClient(
-        traces_by_id={UUID: {"id": UUID, "name": "t", "project_id": "p-1"}},
+        traces_by_id={UUID: {"id": UUID, "name": "t", "project_id": PROJECT_1}},
         trace_spans={UUID: [_fat_span(f"sp-{n}", 9_000) for n in range(6)]},
     )
     out = _payload(await run_read("trace", UUID, client=fake, settings=_UI_SETTINGS))
@@ -2281,7 +2308,7 @@ async def test_bodies_stop_at_the_size_budget_and_the_tree_does_not() -> None:
 @pytest.mark.anyio
 async def test_the_dropped_bodies_are_counted_and_one_call_away() -> None:
     fake = FakeOpikClient(
-        traces_by_id={UUID: {"id": UUID, "name": "t", "project_id": "p-1"}},
+        traces_by_id={UUID: {"id": UUID, "name": "t", "project_id": PROJECT_1}},
         trace_spans={UUID: [_fat_span(f"sp-{n}", 9_000) for n in range(6)]},
     )
     out = _payload(await run_read("trace", UUID, client=fake, settings=_UI_SETTINGS))
@@ -2294,7 +2321,7 @@ async def test_the_dropped_bodies_are_counted_and_one_call_away() -> None:
 @pytest.mark.anyio
 async def test_the_budget_does_not_claim_the_collection_was_cut_short() -> None:
     fake = FakeOpikClient(
-        traces_by_id={UUID: {"id": UUID, "name": "t", "project_id": "p-1"}},
+        traces_by_id={UUID: {"id": UUID, "name": "t", "project_id": PROJECT_1}},
         trace_spans={UUID: [_fat_span(f"sp-{n}", 9_000) for n in range(6)]},
     )
     out = _payload(await run_read("trace", UUID, client=fake, settings=_UI_SETTINGS))
@@ -2305,7 +2332,7 @@ async def test_the_budget_does_not_claim_the_collection_was_cut_short() -> None:
 @pytest.mark.anyio
 async def test_one_oversized_span_keeps_its_body() -> None:
     fake = FakeOpikClient(
-        traces_by_id={UUID: {"id": UUID, "name": "t", "project_id": "p-1"}},
+        traces_by_id={UUID: {"id": UUID, "name": "t", "project_id": PROJECT_1}},
         trace_spans={UUID: [_fat_span("sp-huge", 60_000)]},
     )
     out = _payload(await run_read("trace", UUID, client=fake, settings=_UI_SETTINGS))
@@ -2315,7 +2342,7 @@ async def test_one_oversized_span_keeps_its_body() -> None:
 @pytest.mark.anyio
 async def test_a_small_trace_is_untouched() -> None:
     fake = FakeOpikClient(
-        traces_by_id={UUID: {"id": UUID, "name": "t", "project_id": "p-1"}},
+        traces_by_id={UUID: {"id": UUID, "name": "t", "project_id": PROJECT_1}},
         trace_spans={UUID: [{"id": "sp-1", "name": "child"}, {"id": "sp-2", "name": "other"}]},
     )
     out = _payload(await run_read("trace", UUID, client=fake, settings=_UI_SETTINGS))
@@ -2336,6 +2363,24 @@ async def test_a_long_thread_keeps_every_turn_and_spends_its_budget_on_bodies() 
         for n in range(8)
     ]
     fake = _thread_fake(traces=fat)
-    out = _payload(await run_read("thread", THREAD, project_id="p-9", client=fake))
+    out = _payload(await run_read("thread", THREAD, project_id=PROJECT_9, client=fake))
     assert len(out["messages"]) == 8, "every turn kept its place"
     assert "inline budget" in out["messageBodies"]
+
+
+@pytest.mark.anyio
+async def test_a_read_with_a_project_name_as_project_id_is_refused_before_any_call() -> None:
+    fake = _issue_fake()
+    with pytest.raises(ToolError) as exc:
+        await run_read("agent_insights_issue", ISSUE, project_id="my-agent", client=fake)
+    assert "project_name='my-agent'" in str(exc.value)
+    assert fake.last_issue_kwargs == {}
+
+
+@pytest.mark.anyio
+async def test_a_read_that_ignores_project_id_still_ignores_a_name_in_it() -> None:
+    """read('trace', …) documents project_id as ignored, so a name there is
+    not refused."""
+    fake = FakeOpikClient(traces_by_id={UUID: {"id": UUID, "name": "t", "project_id": PROJECT_1}})
+    out = await run_read("trace", UUID, project_id="my-agent", client=fake)
+    assert "project_id must be a UUID" not in out

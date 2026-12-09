@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pytest
 
+from opik_mcp.read_list.entities.agent_insights_issue.availability import NO_API_SENTENCE
 from tests.hermetic.servers import issues, result_json
 from tests.hermetic.stub_backend import StubBackend
 from tests.hermetic.stub_records import ISSUE_ID, PROJECT_ID, PROJECT_NAME
@@ -136,3 +137,35 @@ async def test_a_scan_of_a_project_without_diagnostics_says_to_enable_it(wire: W
     # The fix is the envelope's lead sentence, said once, not a copy in the issue.
     assert "message" not in issue
     assert "write('agent_insights_job.enable', …)" in str(envelope["message"])
+
+
+async def test_enable_on_a_backend_without_the_diagnostics_api_says_so(wire: Wire) -> None:
+    wire.backend.has_agent_insights_api = False
+    async with wire.connect() as session:
+        result = await session.call_tool(
+            "write",
+            {"operation": "agent_insights_job.enable", "data": {"project_name": PROJECT_NAME}},
+        )
+    assert result.isError
+    envelope = result_json(result)
+    (issue,) = issues(envelope)
+    assert issue["code"] == "diagnostics_unavailable"
+    assert envelope["message"] == NO_API_SENTENCE
+
+
+async def test_enable_404_for_a_project_that_does_not_read_is_not_blamed_on_the_backend(
+    wire: Wire,
+) -> None:
+    """The job POST also 404s for an unknown project; then the project does
+    not read either, and the generic not-found stands."""
+    wire.backend.has_agent_insights_api = False
+    unknown = "0199c6a4-3a4c-7f1e-9d2b-0000000000ff"
+    async with wire.connect() as session:
+        result = await session.call_tool(
+            "write",
+            {"operation": "agent_insights_job.enable", "data": {"project_id": unknown}},
+        )
+    assert result.isError
+    envelope = result_json(result)
+    assert envelope["error"] == "backend_error"
+    assert envelope["backend_error"] == {"status": 404}

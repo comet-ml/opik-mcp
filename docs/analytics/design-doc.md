@@ -49,7 +49,14 @@ process serves one connection, so there it means once per process.
 - `tool_called` adds `tool_name`, `success`, `duration_ms` and the per-call
   host and environment context. A failure adds `error_kind`,
   `exception_type`, `cause_type` and `http_status`. The tool's own props
-  are added on success only.
+  are added on success only. The one failure prop is `list`'s `oql_reject`
+  (`_list_failure_props` in `src/opik_mcp/server/tools/list.py`): the
+  refused filter's first issue as `<field>:<operator>`, for example
+  `output:is_not_empty`. Both halves come from the entity's field names and
+  the operator table; anything else is `other`, and a key or value never
+  appears. A syntax error has no clause, so it sends none.
+  `test_a_refused_filter_records_its_field_and_operator_and_no_value` in
+  `tests/analytics/test_privacy.py`.
 - Every property is a boolean string, an allowlisted value, a bucket, an
   integer as a string (`duration_ms`, `http_status`, list `page` and `size`),
   an exception class name or a SHA-256 digest. The exceptions are the

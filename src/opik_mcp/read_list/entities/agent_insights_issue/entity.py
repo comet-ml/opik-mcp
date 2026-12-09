@@ -10,8 +10,15 @@ from __future__ import annotations
 
 from typing import Any
 
+from mcp.server.fastmcp.exceptions import ToolError
+
+from opik_mcp.client.errors import OpikNotFoundError
 from opik_mcp.client.protocols import OpikListClient, OpikReadClient
 from opik_mcp.config import Settings
+from opik_mcp.read_list.entities.agent_insights_issue.availability import (
+    NO_API_SENTENCE,
+    is_diagnostics_api_missing,
+)
 from opik_mcp.read_list.entities.agent_insights_issue.state import issue_page_note
 from opik_mcp.read_list.handler import EntityHandler, ReadWindow
 from opik_mcp.read_list.project_scope import require_project_id
@@ -133,11 +140,20 @@ async def list_page(client: OpikListClient, **kw: Any) -> dict[str, Any]:
         project_name=kw.pop("project_name", None),
         caller="list('agent_insights_issue')",
     )
-    return await client.list_agent_insights_issues(**kw)
+    try:
+        return await client.list_agent_insights_issues(**kw)
+    except OpikNotFoundError as err:
+        # Backends before Opik 2.0.69 have no issues route. The endpoint itself
+        # answers 200 for an unknown project, so a 404 here is the route or the
+        # connection, and the probe tells which.
+        if await is_diagnostics_api_missing(client, kw["project_id"]):
+            raise ToolError(NO_API_SENTENCE) from err
+        raise
 
 
 HANDLER = EntityHandler(
     entity_type="agent_insights_issue",
+    list_record_schema="AgentInsightsIssue",
     uri_patterns=(
         opik_uri("projects/{project}/agent-insights-issues/{id}"),
         # The Diagnostics page, open or resolved view.

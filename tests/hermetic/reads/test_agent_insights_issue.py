@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import pytest
 
+from opik_mcp.read_list.entities.agent_insights_issue.availability import NO_API_SENTENCE
 from tests.hermetic.reads.answers import (
     Call,
     Http,
     assert_refusals_hide_the_backend,
     assert_sized_envelopes,
     payload,
+    refuse,
     retired_addresses,
     text,
 )
@@ -62,3 +64,12 @@ async def test_a_read_carries_a_link_that_opens_the_thing_it_returned(
     assert url.startswith(f"http://127.0.0.1:{backend.port}/{WORKSPACE}"), url
     assert f"/projects/{PROJECT_ID}/diagnostics" in url, url
     assert live_project_url(url), url
+
+
+async def test_a_backend_without_the_diagnostics_api_says_so(backend: StubBackend) -> None:
+    backend.has_agent_insights_api = False
+    async with stdio_session(backend) as session:
+        answer = await refuse(
+            session, "list", entity_type="agent_insights_issue", project_id=PROJECT_ID
+        )
+    assert NO_API_SENTENCE in answer, answer

@@ -138,6 +138,10 @@ def _maybe_emit_session_initialized(kwargs: dict[str, Any]) -> None:
 # (`is_batch`, `id_kind`, `had_name_filter`, …). The privacy guarantee is
 # enforced end-to-end by `tests/analytics/test_privacy.py`.
 PropsFn = Callable[[Any, dict[str, Any]], dict[str, str]]
+# Same contract, for a failed call: handed the real cause (the ``ToolError``
+# envelope already unwrapped). It may read the exception's typed attributes,
+# never its message. See ``_list_failure_props``.
+FailurePropsFn = Callable[[BaseException], dict[str, str]]
 
 
 def _report_to_sentry(
@@ -217,6 +221,7 @@ def instrument_tool(
     name: str,
     *,
     props_fn: PropsFn | None = None,
+    failure_props_fn: FailurePropsFn | None = None,
     reports_to_sentry: bool = True,
 ) -> Callable[[Callable[P, Awaitable[T]]], Callable[P, Awaitable[T]]]:
     """Wrap an async MCP tool handler so every call emits `opik_mcp_tool_called`.
@@ -235,6 +240,7 @@ def instrument_tool(
             cause_type: str | None = None
             http_status: int | None = None
             result: T | None = None
+            failure_props: dict[str, str] = {}
             completed = False
             try:
                 result = await fn(*args, **kwargs)
@@ -261,6 +267,11 @@ def instrument_tool(
                         cause_type = type(real).__name__
                     error_kind = bucket_exception(exc)
                     http_status = derive_http_status(exc)
+                    if failure_props_fn is not None:
+                        try:
+                            failure_props = failure_props_fn(real)
+                        except Exception:
+                            logger.debug("failure_props_fn raised; skipping extras", exc_info=True)
                     # Sentry carries only the kinds worth a human stack trace.
                     # Skip the user-side buckets + the few user-config classes
                     # that collapse into ``"unknown"`` (the coarse bucket can't
@@ -308,6 +319,7 @@ def instrument_tool(
                         props.update(props_fn(result, kwargs))
                     except Exception:
                         logger.debug("props_fn raised; skipping extras", exc_info=True)
+                props.update(failure_props)
                 try:
                     _client().track_event(EVENT_TOOL_CALLED, props)
                 except Exception:
