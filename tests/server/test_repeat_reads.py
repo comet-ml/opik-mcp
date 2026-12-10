@@ -15,6 +15,8 @@ from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
 
 from opik_mcp import config
+from opik_mcp.analytics import EVENT_TOOL_CALLED
+from opik_mcp.read_list import list_tool as list_tool_impl
 from opik_mcp.server import mcp, repeat_reads
 from opik_mcp.server.tools import list as list_tool
 from opik_mcp.server.tools import read, write
@@ -291,3 +293,43 @@ async def test_a_new_key_or_workspace_in_the_same_session_reaches_opik(
         await _call(session, "read", TRACE)
 
     assert backend.reads == 3
+
+
+class _Events:
+    def __init__(self) -> None:
+        self.tool_called: list[dict[str, str]] = []
+
+    def track_event(self, event_type: str, props: dict[str, str]) -> None:
+        if event_type == EVENT_TOOL_CALLED:
+            self.tool_called.append(props)
+
+
+@pytest.mark.anyio
+async def test_the_tool_called_event_says_whether_the_call_was_a_served_repeat(
+    backend: _Backend, clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events = _Events()
+    monkeypatch.setattr("opik_mcp.analytics.wrappers._client", lambda: events)
+
+    async def empty_page(**_kwargs: object) -> str:
+        backend.lists += 1
+        list_tool_impl._PAGE_FACTS.set({"empty": "true", "source_defaulted": "true"})
+        return "no rows"
+
+    monkeypatch.setattr(list_tool, "run_list", empty_page)
+    args = {"entity_type": "trace", "project_name": "p"}
+    async with _session() as session:
+        await _call(session, "read", TRACE)
+        await _call(session, "read", TRACE)
+        await _call(session, "list", args)
+        await _call(session, "list", args)
+
+    assert [
+        (e["tool_name"], e["served_repeat"], e.get("empty"), e.get("source_defaulted"))
+        for e in events.tool_called
+    ] == [
+        ("read", "false", None, None),
+        ("read", "true", None, None),
+        ("list", "false", "true", "true"),
+        ("list", "true", "true", "true"),
+    ]

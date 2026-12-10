@@ -12,7 +12,7 @@ from opik_mcp.read_list.read_tool import run_read
 from opik_mcp.read_list.registry import URI_PATTERNS
 from opik_mcp.read_list.uri import looks_like_opik_link
 from opik_mcp.read_list.visibility import DEFAULT_READABLE_TYPES
-from opik_mcp.server.repeat_reads import serves_repeats
+from opik_mcp.server.repeat_reads import served_repeat_props, serves_repeats
 from opik_mcp.server.tools.description import described
 from opik_mcp.server.tools.fields import FIELDS_READ_DESCRIPTION
 from opik_mcp.server.tools.hints import reads
@@ -44,6 +44,7 @@ def _read_props(_result: Any, kwargs: dict[str, Any]) -> dict[str, str]:
         # put on an event. The count answers the question the feature will be
         # judged on — whether agents ask for one field or for most of them.
         "field_count": str(len(kwargs.get("fields") or [])),
+        **served_repeat_props(),
     }
 
 

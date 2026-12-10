@@ -17,6 +17,7 @@ import time
 import uuid
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Final, ParamSpec
 from weakref import WeakKeyDictionary
@@ -39,6 +40,7 @@ _now: Callable[[], float] = time.monotonic
 class _Entry:
     answer: str
     answered_at: float
+    facts: dict[str, str]
 
 
 @dataclass(slots=True)
@@ -54,6 +56,17 @@ _sessions: WeakKeyDictionary[object, _SessionState] = WeakKeyDictionary()
 # answer order, so expired entries are always at the front.
 _answers: OrderedDict[tuple[str, str], _Entry] = OrderedDict()
 _total_chars = 0
+
+# For the analytics props the tool wrapper adds after the call: None when Opik
+# answered, else the facts kept with the served answer. A ContextVar because
+# two calls can be in flight on one server; every call sets it.
+_served_facts: ContextVar[dict[str, str] | None] = ContextVar("served_facts", default=None)
+
+
+def served_repeat_props() -> dict[str, str]:
+    """``served_repeat`` and a served answer's kept facts, for the call that just returned."""
+    facts = _served_facts.get()
+    return {**(facts or {}), "served_repeat": str(facts is not None).lower()}
 
 
 def reset_repeat_reads_for_tests() -> None:
@@ -111,12 +124,12 @@ def _prune(now: float) -> None:
         _drop(key)
 
 
-def _keep(key: tuple[str, str], answer: str, now: float) -> None:
+def _keep(key: tuple[str, str], answer: str, now: float, facts: dict[str, str]) -> None:
     global _total_chars
     if len(answer) > MAX_ANSWER_CHARS:
         return
     _drop(key)
-    _answers[key] = _Entry(answer, now)
+    _answers[key] = _Entry(answer, now, facts)
     _total_chars += len(answer)
     while len(_answers) > MAX_ENTRIES or _total_chars > MAX_TOTAL_CHARS:
         _drop(next(iter(_answers)))
@@ -141,12 +154,19 @@ def _note_write(state: _SessionState) -> None:
 
 def serves_repeats(
     tool: str,
+    *,
+    answer_facts: Callable[[], dict[str, str]] | None = None,
 ) -> Callable[[Callable[P, Awaitable[str]]], Callable[P, Awaitable[str]]]:
-    """Wrap a read tool so a repeat within the window is answered from here."""
+    """Wrap a read tool so a repeat within the window is answered from here.
+
+    ``answer_facts`` reads what the tool learned while answering, for
+    analytics; it is kept with the answer and given back on a repeat.
+    """
 
     def decorator(fn: Callable[P, Awaitable[str]]) -> Callable[P, Awaitable[str]]:
         @functools.wraps(fn)
         async def wrapper(*args: P.args, **kwargs: P.kwargs) -> str:
+            _served_facts.set(None)
             state = _session_state(kwargs.get("ctx"))
             call = _call_key(tool, dict(kwargs)) if state is not None else None
             if state is None or call is None:
@@ -156,13 +176,15 @@ def serves_repeats(
             _prune(now)
             entry = _answers.get(key)
             if entry is not None:
+                _served_facts.set(entry.facts)
                 return _repeat_note(now - entry.answered_at) + entry.answer
             writes_before = state.writes
             with watching_requests() as requests:
                 answer = await fn(*args, **kwargs)
             # A write that ran meanwhile may have changed what Opik answered.
             if requests.is_whole and state.writes == writes_before:
-                _keep(key, answer, _now())
+                facts = answer_facts() if answer_facts is not None else {}
+                _keep(key, answer, _now(), facts)
             return answer
 
         return wrapper

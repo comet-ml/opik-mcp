@@ -188,6 +188,8 @@ session:
   session before and after it runs, and a read that ran alongside a write is
   not kept. A write always reaches Opik.
 - `read_skill` and `schema` serve local text and are not kept.
+- The `tool_called` event of a served repeat carries `served_repeat=true`,
+  and a served `list` repeats its page's `empty` and `source_defaulted`.
 - Memory: capped in answers and characters for the process, oldest first
   out; a very long answer is not kept. Expired answers go on the next read,
   list or write of any session.
