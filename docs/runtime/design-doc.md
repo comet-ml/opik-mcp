@@ -88,6 +88,7 @@ with an entity hint and an excerpt of the backend's message.
 | 403 | `OpikPermissionError` (subclass of `OpikAuthError`) | `permission` |
 | 404 | `OpikNotFoundError` | `not_found` |
 | 400, 422 | `OpikValidationError` | `validation` |
+| 429 | `OpikRateLimitError` (subclass of `OpikServerError`) | `rate_limited` |
 | 5xx, other | `OpikServerError` | `upstream_5xx` |
 
 A 401 that no OAuth bearer explains says "Check OPIK_API_KEY and
@@ -108,6 +109,48 @@ server names the base URL without any user:password and, on this machine, asks
 whether Opik is running (`hints.unreachable`). The optional blocks of a
 composite read also catch `httpx.HTTPError` and give up after
 `DEADLINE_SECONDS` (`src/opik_mcp/read_list/decorations.py`).
+
+### Rate limits
+
+Opik limits some endpoints per workspace, for example 30 trace or span list
+calls a minute, shared with the Opik UI and SDKs, and every request per API
+key. Every request goes through `send_within_budget`
+(`src/opik_mcp/client/rate_limit.py`):
+
+- Each response's `Opik-<Bucket>-Remaining-Limit` and
+  `-Remaining-Limit-TTL-Millis` are kept per bucket: by workspace, and the
+  per-key `user` bucket by a digest of the credential. Opik charges every
+  bucket one event per row a write carries, and one for any other request.
+  When the last response said a bucket the endpoint spends holds fewer events
+  than the request needs, the request first sleeps for its TTL. When that TTL
+  is longer than the budget left, the request is not sent: the caller gets
+  the 429 Opik would have answered, with the TTL as its wait.
+- A 429 is sent again after its `RateLimit-Reset`.
+- Both sleeps come out of `WAIT_BUDGET_SECONDS` per tool call, taken before
+  the sleep so parallel requests of one call share it; a cancelled sleep gives
+  back what it did not use. The budget covers sleeping, not the requests
+  themselves. A sleep that does not fit is not taken.
+- A 429 that remains is `OpikRateLimitError` for reads and lists, and a
+  `BackendError` for writes. Both say which budget ran out (the workspace's or
+  the API key's), the wait in seconds, and the call to repeat.
+
+No read hides a failed backend call:
+
+- A composite read whose child collection fails keeps the record, drops the
+  collection and says why in `spansError`, `messagesError` or
+  `versionsError`, with the one call that loads it
+  (`describe_child_failure` in `src/opik_mcp/read_list/decorations.py`).
+- A name lookup (`read('project', '<name>')` and the other nameable types)
+  falls through to the read only when the search refuses the name (400, 404).
+  Any other failure is the answer, so a rate limit never reads as "not found".
+- A note that decorates an answer (counts, links, Diagnostics state) is left
+  out when its call fails, as [the answer rules](../../.claude/rules/tool-surface.md) ask,
+  except on a rate limit: then the note says what it could not check, and the
+  wait (`rate_limit_note` in `src/opik_mcp/read_list/decorations.py`).
+
+Tests: `tests/client/test_rate_limits.py`, and the `spansError`,
+`messagesError` and `versionsError` probes in
+`tests/hermetic/test_description_claims.py`.
 
 ### Timeouts and connections
 
@@ -137,10 +180,10 @@ session:
   session; this is that answer, Opik was not called again. A fresh answer
   comes in Ms or after a write.]` Opik is not called.
 - Only a whole answer is kept. An error raises and is never kept. Neither is
-  an answer during which any request to Opik got a 429, a 5xx or no answer,
-  even when the read hid it (a trace read with no spans because the spans
-  call failed): `src/opik_mcp/client/backend_failures.py` watches the
-  requests of the call.
+  an answer during which any request to Opik got a 429 (sent, or refused
+  here before sending), a 5xx or no answer, even when the read answered
+  anyway: `src/opik_mcp/client/backend_failures.py` counts the requests of
+  the call as they go through the client.
 - Any `write` call, dry runs included, drops every answer kept for its
   session before and after it runs, and a read that ran alongside a write is
   not kept. A write always reaches Opik.

@@ -10,7 +10,6 @@ import httpx
 from opik_mcp.client.ai_spend import AiSpendEndpoints
 from opik_mcp.client.annotation_queue import AnnotationQueueEndpoints
 from opik_mcp.client.annotations import AnnotationEndpoints
-from opik_mcp.client.backend_failures import note_request, note_response
 from opik_mcp.client.base import _DEFAULT_TIMEOUT, resolve_opik_config
 from opik_mcp.client.dataset import DatasetEndpoints
 from opik_mcp.client.diagnostics import DiagnosticsEndpoints
@@ -101,8 +100,5 @@ async def client_for_call[C](
         yield supplied
         return
     limit = _DEFAULT_TIMEOUT if timeout is None else timeout
-    async with httpx.AsyncClient(
-        timeout=limit,
-        event_hooks={"request": [note_request], "response": [note_response]},
-    ) as http:
+    async with httpx.AsyncClient(timeout=limit) as http:
         yield make_opik_client(settings or get_settings(), timeout=timeout, http_client=http)

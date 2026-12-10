@@ -13,7 +13,11 @@ import json
 from dataclasses import dataclass
 from typing import Any, ClassVar, Final, Literal
 
+import httpx
+
+from opik_mcp.client.errors import backend_reason
 from opik_mcp.client.errors.hints import credential_hint
+from opik_mcp.client.rate_limit import RateLimitRefusal
 from opik_mcp.config import DOCS_WORKSPACE
 from opik_mcp.error_kinds import ErrorKind
 from opik_mcp.identity.context import oauth_token_expired_hint
@@ -175,8 +179,23 @@ class BackendError(WriteError):
     error: ClassVar[ErrorCode] = CODE_BACKEND_ERROR
 
     @classmethod
+    def of_response(cls, operation: str, resp: httpx.Response) -> BackendError:
+        refusal = RateLimitRefusal.of(resp) if resp.status_code == 429 else None
+        return cls.build(
+            operation,
+            resp.status_code,
+            backend_message=backend_reason(resp),
+            refusal=refusal,
+        )
+
+    @classmethod
     def build(
-        cls, operation: str, status: int, *, backend_message: str | None = None
+        cls,
+        operation: str,
+        status: int,
+        *,
+        backend_message: str | None = None,
+        refusal: RateLimitRefusal | None = None,
     ) -> BackendError:
         # The backend's body is untrusted text and the REST path is not a name
         # the caller can use, so neither is carried; the status is, for the
@@ -188,14 +207,22 @@ class BackendError(WriteError):
             extra["backend_message"] = backend_message
         return cls(
             operation=operation,
-            message=_backend_sentence(operation, status),
+            message=_backend_sentence(operation, status, refusal=refusal),
             extra=extra,
         )
 
 
-def _backend_sentence(operation: str, status: int) -> str:
+def _backend_sentence(
+    operation: str, status: int, *, refusal: RateLimitRefusal | None = None
+) -> str:
     """What the status means for this write, and the call to retry."""
     retry = f"write({operation!r}, data=…)"
+    if refusal is not None:
+        # A rate-limited write never reached the handler, so the same call is safe to repeat.
+        return (
+            f"Opik rate limit reached for {operation!r} (429): {refusal.cause}. "
+            f"Retry the same {retry} {refusal.wait}."
+        )
     if status == 401:
         hint = oauth_token_expired_hint() or credential_hint()
         return f"Opik rejected the credential for {operation!r} (401). {hint}"

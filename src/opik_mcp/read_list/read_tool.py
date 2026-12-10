@@ -313,9 +313,20 @@ async def _fetch_with_name_lookup(
     if not handler.id_only and handler.search_by_name_fn is not None and not is_uuid(entity_id):
         try:
             candidates = await handler.search_by_name_fn(client, entity_id)
-        except Exception as e:
-            logger.debug("name search failed for %s: %s", handler.entity_type, e)
+        except (OpikNotFoundError, OpikValidationError) as e:
+            # A name the search endpoint refuses may still be an id the read
+            # takes. Any other failure is the answer: falling through would
+            # turn a rate limit or an outage into "not found".
+            logger.debug("name search refused for %s: %s", handler.entity_type, e)
             candidates = []
+        except (OpikAuthError, OpikServerError) as e:
+            raise ToolError(
+                _format_client_error(handler.entity_type, entity_id, e, features)
+            ) from e
+        except httpx.HTTPError as e:
+            raise ToolError(
+                f"Could not reach Opik to read the {handler.entity_type}: {unreachable(e)}"
+            ) from e
         if len(candidates) == 1:
             entity_id = candidates[0]["id"]
         elif len(candidates) > 1:

@@ -12,6 +12,8 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+from scripts import live_alert
 from scripts.live_alert import Job, Report, Run, build_message, read_report
 
 RUN = Run(
@@ -121,10 +123,10 @@ def test_a_failure_on_both_backends_points_at_opik_mcp(tmp_path: Path) -> None:
 def test_a_failure_links_the_commits_since_the_last_green_run(tmp_path: Path) -> None:
     text = _text(build_message(RUN, [_job("live-local", "failure", _report(tmp_path))]))
     compare = f"https://github.com/comet-ml/opik-mcp/compare/{RUN.last_green_sha}...{RUN.sha}"
-    assert (compare in text, "3 commits since the last green run" in text) == (True, True)
+    assert (compare in text, "3 commits since the last green nightly" in text) == (True, True)
 
 
-def test_a_failure_with_no_change_since_the_last_green_run_points_outside_opik_mcp(
+def test_a_failure_with_no_change_since_the_last_green_nightly_points_outside_opik_mcp(
     tmp_path: Path,
 ) -> None:
     report = _report(tmp_path)
@@ -201,3 +203,99 @@ def test_the_summary_and_the_buttons_come_before_the_detail(tmp_path: Path) -> N
         True,
     )
     assert "attachments" not in message, "an attachment is folded behind Show more"
+
+
+RATE_LIMITED = (
+    '<?xml version="1.0" encoding="utf-8"?>\n'
+    '<testsuites><testsuite name="pytest" tests="2" failures="2">\n'
+    '<testcase classname="tests.live.test_traces" name="test_a_traces_spans_are_listed">\n'
+    "<failure message=\"AssertionError: list(entity_type='span', project_name='mcp-live-run-1', "
+    "filters='trace_id = &quot;01a2590a-5bf9-7bf3-8568-94427ac0c1ef&quot;', size=50) was refused: "
+    "Error executing tool list: Failed to list spans: Unexpected status 429 for spans."
+    '&#10;assert not True">tb</failure>\n'
+    "</testcase>\n"
+    '<testcase classname="tests.live.test_sizes" name="test_the_typical_trace_is_uncut">\n'
+    '<failure message="AssertionError: the typical trace\'s spans must be declared uncut">'
+    "    def seed():\n"
+    '        raise SeedError(f"POST {path} did not reach {url}")\n'
+    "E       AssertionError: the typical trace's spans must be declared uncut</failure>\n"
+    "</testcase>\n"
+    "</testsuite></testsuites>"
+)
+
+UNREACHABLE = (
+    '<?xml version="1.0" encoding="utf-8"?>\n'
+    '<testsuites><testsuite name="pytest" tests="1" errors="1">\n'
+    '<testcase classname="tests.live.test_evaluation" name="test_a_dataset_reads_by_name">\n'
+    '<error message="failed on setup with &quot;Failed: could not seed the fixture: '
+    "POST /prompts/versions did not reach https://www.comet.com/opik/api: "
+    'The read operation timed out&quot;">tb</error>\n'
+    "</testcase>\n"
+    "</testsuite></testsuites>"
+)
+
+
+def _parsed(tmp_path: Path, junit: str) -> Report:
+    path = tmp_path / "live.xml"
+    path.write_text(junit)
+    report = read_report(path)
+    assert report is not None
+    return report
+
+
+def _headline(message: dict[str, object]) -> str:
+    return str(json.loads(json.dumps(message))["blocks"][0]["text"]["text"])
+
+
+def test_a_429_past_the_kept_message_still_marks_the_failure_rate_limited(
+    tmp_path: Path,
+) -> None:
+    # The source lines of a traceback quote error text the code handles; only
+    # its E lines and the message say what happened.
+    report = _parsed(tmp_path, RATE_LIMITED)
+    assert [f.kind for f in report.failures] == ["rate_limit", "assertion"]
+
+
+def test_a_cloud_429_with_open_source_green_under_the_same_limit_says_rerun(
+    tmp_path: Path,
+) -> None:
+    jobs = [
+        _job("live-local", "success", Report(passed=79, failed=0, skipped=0, failures=())),
+        _job("live-prod", "failure", _parsed(tmp_path, RATE_LIMITED)),
+    ]
+    message = build_message(RUN, jobs)
+    text = _text(message)
+    assert _headline(message).startswith("🟡 Infra or flaky, rerun")
+    assert ("something else used the workspace" in text, "Re-run the failed jobs" in text) == (
+        True,
+        True,
+    )
+    assert "side effect" in text, "a wrong answer next to a 429 is named as its likely effect"
+
+
+def test_a_429_under_the_open_source_limit_is_ours_to_fix(tmp_path: Path) -> None:
+    message = build_message(RUN, [_job("live-local", "failure", _parsed(tmp_path, RATE_LIMITED))])
+    assert _headline(message).startswith("🔴 Fix now")
+    assert "a test or a tool makes more reads than that" in _text(message)
+
+
+def test_a_run_that_could_not_reach_opik_says_rerun(tmp_path: Path) -> None:
+    report = _parsed(tmp_path, UNREACHABLE)
+    message = build_message(RUN, [_job("live-prod", "failure", report)])
+    assert [f.kind for f in report.failures] == ["network"]
+    assert _headline(message).startswith("🟡 Infra or flaky, rerun")
+    assert "Cloud: 1 could not reach Opik." in _text(message)
+
+
+def test_a_wrong_answer_says_fix_now(tmp_path: Path) -> None:
+    message = build_message(RUN, [_job("live-local", "failure", _report(tmp_path))])
+    assert _headline(message).startswith("🔴 Fix now")
+
+
+def test_the_last_green_run_counts_only_nightlies(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A push run is green with the cloud job skipped; counting it once made a
+    # broken cloud read as green on the same commit.
+    asked: list[str] = []
+    monkeypatch.setattr(live_alert, "_github", lambda path: asked.append(path))
+    live_alert._last_green("comet-ml/opik-mcp", "main", RUN.sha)
+    assert "event=schedule" in asked[0], asked

@@ -98,6 +98,15 @@ jobs:
             /deployment/docker-compose/
           sparse-checkout-cone-mode: false
 
+      # Cloud throttles reads per workspace (30 trace lists and 30 span lists a
+      # minute, the config.yml defaults); open source ships with it off. Turn it
+      # on, so a suite that would trip cloud's limit fails here, on the PR.
+      # --port-mapping loads docker-compose.override.yaml, which the compose
+      # file's backend environment does not pass RATE_LIMIT_ENABLED through.
+      - name: Throttle reads as Opik cloud does
+        working-directory: opik/deployment/docker-compose
+        run: yq -i '.services.backend.environment.RATE_LIMIT_ENABLED = "true"' docker-compose.override.yaml
+
       # opik.sh waits for each container to turn healthy, 90 polls of about 1s
       # by default, and exits 1 naming the container that did not. A cold
       # backend on a runner has needed longer. OPIK_MAX_STARTUP_RETRIES is read
@@ -121,6 +130,16 @@ jobs:
           done
           echo "::error::the Opik backend did not become ready in 120s"
           exit 1
+
+      # A throttled endpoint states its budget on every answer, a 404 included.
+      # Without the header the limit is off and this job no longer tests it.
+      - name: Check reads are throttled
+        run: |
+          if ! curl -s -D - -o /dev/null "http://localhost:8080/v1/private/traces?project_name=rate-limit-check" \
+              | grep -qi '^Opik-Get-Traces-Remaining-Limit:'; then
+            echo "::error::the backend sent no rate limit header; RATE_LIMIT_ENABLED did not reach it"
+            exit 1
+          fi
 
       - name: Generate _version.py (required before any uv build)
         run: make version

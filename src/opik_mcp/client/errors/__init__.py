@@ -11,6 +11,7 @@ from typing import ClassVar
 import httpx
 
 from opik_mcp.client.errors.hints import credential_hint
+from opik_mcp.client.rate_limit import RateLimitRefusal
 from opik_mcp.config import DOCS_WORKSPACE
 from opik_mcp.error_kinds import ErrorKind
 from opik_mcp.identity.context import (
@@ -74,6 +75,23 @@ class OpikServerError(RuntimeError):
 
     error_kind: ClassVar[ErrorKind] = "upstream_5xx"
     http_status: ClassVar[int | None] = 500
+
+
+class OpikRateLimitError(OpikServerError):
+    """Opik refused the call for a request budget (429).
+
+    ``refusal`` carries the wait and whose budget it was, for a caller that
+    names them next to a call of its own. A subclass of ``OpikServerError`` so
+    every handler of a failed backend call keeps catching it; the ClassVars
+    shadow the parent's for analytics.
+    """
+
+    error_kind: ClassVar[ErrorKind] = "rate_limited"
+    http_status: ClassVar[int | None] = 429
+
+    def __init__(self, message: str, *, refusal: RateLimitRefusal) -> None:
+        super().__init__(message)
+        self.refusal = refusal
 
 
 def note_backend_401() -> str | None:
@@ -156,6 +174,14 @@ def raise_for_status(resp: httpx.Response, entity_hint: str) -> None:
             f"Opik rejected the request for {entity_hint} ({status}). Check the "
             f"arguments passed.{said}",
             backend_reason=reason,
+        )
+    if status == 429:
+        refusal = RateLimitRefusal.of(resp)
+        raise OpikRateLimitError(
+            f"Opik rate limit reached for {entity_hint} (429): {refusal.cause}. Repeat "
+            f"the same call {refusal.wait}; one list(...) with fields=[...] spends less "
+            "of it than many reads.",
+            refusal=refusal,
         )
     if status >= 500:
         raise OpikServerError(

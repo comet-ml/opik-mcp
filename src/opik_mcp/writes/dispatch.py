@@ -28,7 +28,7 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, ValidationError
 
-from opik_mcp.client.errors import backend_reason, note_backend_401
+from opik_mcp.client.errors import note_backend_401
 from opik_mcp.client.opik import OpikClient, make_opik_client
 from opik_mcp.config import Settings, get_settings
 from opik_mcp.writes.errors import (
@@ -112,7 +112,11 @@ async def run_write(
 
     assert http_client is not None  # set above whenever not dry_run
     resp = await http_client.write_json(
-        method, request.path, request.body, idempotency_key=effective_idem
+        method,
+        request.path,
+        request.body,
+        idempotency_key=effective_idem,
+        events=max(_rows_sent(op=op, items=items, body=request.body), 1),
     )
     if op.retry_fn is not None:
         request, resp = await op.retry_fn(op, http_client, request, resp)
@@ -287,7 +291,7 @@ def _stage4_finalize(
             # Drop the cached OAuth validation so the next request re-validates
             # and meets the 401 that triggers the host's refresh (OPIK-8252).
             note_backend_401()
-        raise BackendError.build(op.name, status, backend_message=backend_reason(resp))
+        raise BackendError.of_response(op.name, resp)
     body = safe_body(resp)
     return {
         "ok": True,
