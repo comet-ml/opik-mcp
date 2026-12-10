@@ -213,6 +213,34 @@ async def test_an_answer_missing_a_part_opik_failed_to_send_is_not_kept(
 
 
 @pytest.mark.anyio
+async def test_an_answer_whose_part_the_rate_limit_refused_unsent_is_not_kept(
+    clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Once Opik says the spans budget is spent, the spans call is refused here
+    without a request, and the trace read answers without its spans."""
+    monkeypatch.setenv("OPIK_URL", "https://opik.test/api")
+    monkeypatch.setenv("OPIK_API_KEY", "key-abc")
+    monkeypatch.setenv("COMET_WORKSPACE", "ws")
+    config.get_settings.cache_clear()
+    project_id = "0198f0aa-0000-7000-8000-0000000000ff"
+    spent = {"Opik-Spans-Remaining-Limit": "0", "Opik-Spans-Remaining-Limit-TTL-Millis": "3600000"}
+    with respx.mock(base_url="https://opik.test/api") as opik:
+        trace = opik.get(f"/v1/private/traces/{TRACE['id']}").mock(
+            return_value=httpx.Response(200, json={"id": TRACE["id"], "project_id": project_id})
+        )
+        spans = opik.get("/v1/private/spans").mock(
+            return_value=httpx.Response(200, json={"content": [], "total": 0}, headers=spent)
+        )
+        async with _session() as session:
+            await _call(session, "list", {"entity_type": "span", "project_id": project_id})
+            await _call(session, "read", TRACE)
+            await _call(session, "read", TRACE)
+
+    assert spans.call_count == 1
+    assert trace.call_count == 2
+
+
+@pytest.mark.anyio
 async def test_a_read_that_ran_alongside_a_write_is_not_kept(
     backend: _Backend, clock: list[float], monkeypatch: pytest.MonkeyPatch
 ) -> None:

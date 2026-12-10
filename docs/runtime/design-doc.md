@@ -180,10 +180,10 @@ session:
   session; this is that answer, Opik was not called again. A fresh answer
   comes in Ms or after a write.]` Opik is not called.
 - Only a whole answer is kept. An error raises and is never kept. Neither is
-  an answer during which any request to Opik got a 429, a 5xx or no answer,
-  even when the read hid it (a trace read with no spans because the spans
-  call failed): `src/opik_mcp/client/backend_failures.py` watches the
-  requests of the call.
+  an answer during which any request to Opik got a 429 (sent, or refused
+  here before sending), a 5xx or no answer, even when the read answered
+  anyway: `src/opik_mcp/client/backend_failures.py` counts the requests of
+  the call as they go through the client.
 - Any `write` call, dry runs included, drops every answer kept for its
   session before and after it runs, and a read that ran alongside a write is
   not kept. A write always reaches Opik.

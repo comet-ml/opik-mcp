@@ -11,8 +11,6 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 
-import httpx
-
 
 @dataclass(slots=True)
 class RequestLedger:
@@ -40,19 +38,20 @@ def watching_requests() -> Iterator[RequestLedger]:
         _ledger.reset(token)
 
 
-async def note_request(_request: httpx.Request) -> None:
+def request_started() -> None:
     ledger = _ledger.get()
     if ledger is not None:
         ledger.unanswered += 1
 
 
-async def note_response(response: httpx.Response) -> None:
-    # A request that raises (a timeout, a refused connection) never gets
-    # here, so it stays unanswered.
+def request_answered(status_code: int) -> None:
+    """A request that raises (a timeout, a refused connection) never gets here,
+    so it stays unanswered."""
     ledger = _ledger.get()
     if ledger is None:
         return
     ledger.unanswered -= 1
-    # A 404 or a 400 is Opik's answer; a 429 or a 5xx is a part not loaded.
-    if response.status_code == 429 or response.status_code >= 500:
+    # A 404 or a 400 is Opik's answer; a 429, sent or refused here before
+    # sending, or a 5xx is a part not loaded.
+    if status_code == 429 or status_code >= 500:
         ledger.has_failed = True
