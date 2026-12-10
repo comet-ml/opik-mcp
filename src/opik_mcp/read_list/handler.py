@@ -534,6 +534,14 @@ class EntityHandler:
     a thread, and filtering traces by a thread's score returns nothing that
     looks like good news. The entity description is the wrong home for it:
     nothing surfaces those to the agent."""
+    on_demand_keys: tuple[str, ...] = ()
+    """Top-level keys of the read record that cost a backend call of their own:
+    the collection first, then the notices about it.
+
+    ``fetch_fn`` then takes ``with_on_demand``, False when the caller's
+    ``fields`` name none of them, so a projection does not spend a rate-limited
+    call on a part it would drop. The keys stay declared, so the answer still
+    offers them."""
     id_only: bool = False
     """True if the entity is addressed only by UUID (no name lookup).
 

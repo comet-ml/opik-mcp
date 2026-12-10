@@ -12,7 +12,7 @@ See ``read_list/slim.py``.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Final
 
 from opik_mcp.client.protocols import OpikListClient, OpikReadClient
 from opik_mcp.config import Settings
@@ -44,7 +44,12 @@ SPANS_INLINE_CHARS = 14_000
 SLIM_SPAN_FIELDS = ("input", "output", "metadata")
 
 
-async def fetch(client: OpikReadClient, entity_id: str) -> dict[str, Any]:
+SPANS_KEYS: Final = ("spans", "spansTruncated", "moreSpans", "spanBodies", "spansError")
+
+
+async def fetch(
+    client: OpikReadClient, entity_id: str, *, with_on_demand: bool = True
+) -> dict[str, Any]:
     """Trace + inlined spans (up to ``SPANS_INLINE_LIMIT``).
 
     The spans index in opik-backend is sharded by project, so the second
@@ -58,6 +63,10 @@ async def fetch(client: OpikReadClient, entity_id: str) -> dict[str, Any]:
     ``spansError``: an empty list there would read as a trace with no spans.
     """
     trace = await client.get_trace(entity_id)
+    if not with_on_demand:
+        # The spans call shares a per-workspace rate limit with the UI; a
+        # projection that names no span field would throw its answer away.
+        return {"trace": trace}
     project_id = trace.get("project_id")
     if not isinstance(project_id, str) or not project_id:
         return {"trace": trace, "spans": [], "spansTruncated": False}
@@ -258,6 +267,7 @@ HANDLER = EntityHandler(
     vocabularies=(VOCABULARY,),
     row_link_template=row_link_template,
     fetch_fn=fetch,
+    on_demand_keys=SPANS_KEYS,
     link_fn=trace_links,
     list_fn=list_page,
     list_row_fn=derive_columns,

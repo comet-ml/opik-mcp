@@ -84,7 +84,7 @@ Skip traces already covered by an issue's `example_trace_ids`; they are on the s
 ### 5. Rank the remaining traces by signal
 Score each remaining candidate and keep the top few. Priority order:
 1. **Errored** — the trace or a span captured an exception.
-2. **Tool-call failures** — a `tool` span errored, returned an error-shaped result, or repeated the same call (a retry loop). Agents fail here often, so surface it as its own signal: use `has_tool_spans` to find candidates, then scan their `tool` spans for a non-empty error, an output that reads like an error/refusal, or duplicate consecutive calls.
+2. **Tool-call failures** — a `tool` span errored, returned an error-shaped result, or repeated the same call (a retry loop). Agents fail here often, so surface it as its own signal: with the MCP, one `list('span', project_name=…, filters='type = "tool"', fields=['trace_id','name','error_info','output'])` returns the tool spans of every candidate at once; scan that page for a non-empty error, an output that reads like an error/refusal, or duplicate consecutive calls. Do not `read` each candidate trace for this: a read per trace spends the rate limit the user's own UI shares.
 3. **Latency outliers** — duration well above the project's typical (use the p90/p99 as the bar).
 4. **Low online-eval score** — a feedback score below its threshold (Answer Relevance, Hallucination, etc.).
 5. **Regressions** — a signal that worsened versus the prior window.
