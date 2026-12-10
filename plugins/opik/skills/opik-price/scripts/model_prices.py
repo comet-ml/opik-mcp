@@ -200,7 +200,13 @@ def call(
         raise OpikError(error.code, parsed) from None
     except urllib.error.URLError as error:
         raise Stop(f"Can't reach Opik at {connection.shown_url}: {error.reason}") from None
-    return json.loads(raw) if raw else None
+    try:
+        return json.loads(raw) if raw else None
+    except ValueError:
+        raise Stop(
+            f"Opik at {connection.shown_url} answered with something that isn't JSON: check "
+            "that the URL points at Opik's API."
+        ) from None
 
 
 def error_text(body: object) -> str:
@@ -359,6 +365,12 @@ def parse_row(raw: object, position: int, default_unit: str) -> SheetRow:
     if not data:
         row.errors.append("each row must be a JSON object")
         return row
+    row.model = as_str(data.get("model")).strip()
+    row.provider = as_str(data.get("provider")).strip()
+    skip = data.get("skip")
+    if skip:
+        row.skip = as_str(skip) or "skipped"
+        return row
     # A field of another type must not read as empty: an empty provider would price every
     # provider, and an empty unit would fall back to the file's.
     row.errors.extend(
@@ -366,12 +378,6 @@ def parse_row(raw: object, position: int, default_unit: str) -> SheetRow:
         for name in TEXT_FIELDS
         if not isinstance(data.get(name), (str, type(None)))
     )
-    row.model = as_str(data.get("model")).strip()
-    row.provider = as_str(data.get("provider")).strip()
-    skip = data.get("skip")
-    if skip:
-        row.skip = as_str(skip) or "skipped"
-        return row
     if not row.model:
         row.errors.append("no model name")
     unit = as_str(data.get("unit")) or default_unit

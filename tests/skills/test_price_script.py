@@ -75,7 +75,7 @@ def _handler(stub: StubOpik) -> type[BaseHTTPRequestHandler]:
             body: object = json.loads(raw) if raw else None
             stub.calls.append(Call(self.command, self.path, dict(self.headers.items()), body))
             status, answer = stub.take(method=self.command, path=self.path)
-            payload = json.dumps(answer).encode()
+            payload = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(payload)))
@@ -853,3 +853,50 @@ def test_a_save_whose_read_back_fails_says_the_prices_are_saved(
     assert "Saved price list version 7" in out
     assert "The prices are saved as version 7, but reading them back failed" in out
     assert "Don't save again" in out
+
+
+def test_a_skipped_row_is_not_checked(opik: StubOpik, run: RunScript, tmp_path: Path) -> None:
+    opik.answer(method="GET", path=PRICES, status=200, body=SAVED)
+    opik.answer(method="PUT", path=f"{PRICES}?dry_run=true", status=200, body=NOTHING_CHANGED)
+    sheet = _sheet(
+        tmp_path,
+        {
+            "rows": [
+                {"ref": "r1", "skip": "batch price", "model": 123, "unit": 1000},
+                {"ref": "r2", "model": "gpt-4o", "provider": "openai", "output": 8},
+            ]
+        },
+    )
+
+    code, out = run("preview", sheet)
+
+    assert code == 0, out
+    assert "must be text" not in out
+    assert opik.sent(method="PUT", path=f"{PRICES}?dry_run=true"), out
+
+
+def test_a_read_back_that_is_not_json_still_says_the_prices_are_saved(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    after = {**GPT_4O, "output_price": "6"}
+    opik.answer(method="GET", path=PRICES, status=200, body=SAVED)
+    opik.answer(method="GET", path=PRICES, status=200, body=b"<html>gateway page</html>")
+    opik.answer(
+        method="PUT",
+        path=PRICES,
+        status=200,
+        body={
+            **NOTHING_CHANGED,
+            "version": 7,
+            "saved": True,
+            "updated": [{"before": GPT_4O, "after": after}],
+            "unchanged": 1,
+        },
+    )
+    sheet = _sheet(tmp_path, {"rows": [{"model": "gpt-4o", "provider": "openai", "output": 6}]})
+
+    code, out = run("save", sheet, "--expected-version", "6", "--rows-sha256", _sha256(sheet))
+
+    assert code == model_prices.EXIT_FAILED, out
+    assert "The prices are saved as version 7, but reading them back failed" in out
+    assert "isn't JSON" in out
