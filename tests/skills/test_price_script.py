@@ -900,3 +900,25 @@ def test_a_read_back_that_is_not_json_still_says_the_prices_are_saved(
     assert code == model_prices.EXIT_FAILED, out
     assert "The prices are saved as version 7, but reading them back failed" in out
     assert "isn't JSON" in out
+
+
+def test_check_refuses_a_provider_that_is_not_text(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    names = tmp_path / "names.json"
+    names.write_text(json.dumps([{"model": "gpt-4o", "provider": 5}]), encoding="utf-8")
+
+    code, out = run("check", str(names))
+
+    assert code == model_prices.EXIT_INVALID, out
+    assert "model and provider must be text" in out
+    assert not opik.sent(method="POST", path=f"{PRICES}/resolve")
+
+
+def test_line_labels_name_every_rate_like_the_preview() -> None:
+    assert model_prices.LINE_LABELS == {
+        "input": "input",
+        "output": "output",
+        "cache_read": "cache read",
+        "cache_write": "cache write",
+    }
