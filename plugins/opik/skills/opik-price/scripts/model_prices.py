@@ -37,12 +37,7 @@ LABELS = {
     "cache_read_price": "cache read",
     "cache_write_price": "cache write",
 }
-LINE_LABELS = {
-    "input": "input",
-    "output": "output",
-    "cache_read": "cache read",
-    "cache_write": "cache write",
-}
+LINE_LABELS = {field.removesuffix("_price"): label for field, label in LABELS.items()}
 UNITS = {"per_1m": Decimal(1), "per_1k": Decimal(1000), "per_token": Decimal(1_000_000)}
 UNIT_NOTE = "Prices are dollars per 1M tokens."
 WHOSE = {"organization": "yours", "built_in": "built-in"}
@@ -433,16 +428,21 @@ class RowsFile:
     rows: list[SheetRow]
 
 
-def read_rows_file(path: str) -> RowsFile:
+def load_json_file(path: str) -> tuple[bytes, object]:
     try:
         raw = Path(path).read_bytes()
     except OSError as error:
         raise Stop(f"Can't read {path}: {error.strerror}", EXIT_INVALID) from None
     try:
         # Decimal, not float: an unquoted price keeps every digit the sheet wrote.
-        data: object = json.loads(raw.decode("utf-8"), parse_float=Decimal)
-    except ValueError as error:
+        return raw, json.loads(raw.decode("utf-8"), parse_float=Decimal)
+    # Decimal refuses an exponent past its limits with InvalidOperation, which isn't a ValueError.
+    except (ValueError, InvalidOperation) as error:
         raise Stop(f"{path} is not valid JSON: {error}", EXIT_INVALID) from None
+
+
+def read_rows_file(path: str) -> RowsFile:
+    raw, data = load_json_file(path)
     document = as_dict(data)
     rows = as_list(data) if isinstance(data, list) else as_list(document.get("rows"))
     if not isinstance(document.get("unit"), (str, type(None))):
@@ -904,15 +904,18 @@ class SpanName:
 
 
 def read_names_file(path: str) -> list[SpanName]:
-    try:
-        data: object = json.loads(Path(path).read_text(encoding="utf-8"))
-    except OSError as error:
-        raise Stop(f"Can't read {path}: {error.strerror}", EXIT_INVALID) from None
-    except ValueError as error:
-        raise Stop(f"{path} is not valid JSON: {error}", EXIT_INVALID) from None
+    _, data = load_json_file(path)
+    entries = [as_dict(entry) for entry in as_list(data)]
+    # Read as empty, a provider of another type would check the model under every provider.
+    if any(
+        not isinstance(entry.get(name), (str, type(None)))
+        for entry in entries
+        for name in ("model", "provider")
+    ):
+        raise Stop("Each name's model and provider must be text.", EXIT_INVALID)
     names = [
         SpanName(model=as_str(entry.get("model")), provider=as_str(entry.get("provider")).strip())
-        for entry in map(as_dict, as_list(data))
+        for entry in entries
     ]
     if not names:
         raise Stop(f"{path} has no names: write a list of {{model, provider}}", EXIT_INVALID)
