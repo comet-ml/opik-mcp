@@ -94,7 +94,9 @@ async def _read_trace(mcp: Live, trace_id: str) -> dict[str, object]:
 
 
 async def _span_ids(mcp: Live, trace_id: str) -> list[object]:
-    spans = (await mcp.read("trace", trace_id)).record()["spans"]
+    # A rate-limited spans call (open source answers 429 under the suite's
+    # polling) comes back as spansError with no spans; the caller reads again.
+    spans = (await mcp.read("trace", trace_id)).record().get("spans", [])
     assert isinstance(spans, list)
     return [s.get("id") for s in spans if isinstance(s, dict)]
 
