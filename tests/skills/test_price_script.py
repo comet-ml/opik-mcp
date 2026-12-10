@@ -915,10 +915,42 @@ def test_check_refuses_a_provider_that_is_not_text(
     assert not opik.sent(method="POST", path=f"{PRICES}/resolve")
 
 
-def test_line_labels_name_every_rate_like_the_preview() -> None:
-    assert model_prices.LINE_LABELS == {
-        "input": "input",
-        "output": "output",
-        "cache_read": "cache read",
-        "cache_write": "cache write",
-    }
+def test_check_names_every_rate_it_prints(opik: StubOpik, run: RunScript, tmp_path: Path) -> None:
+    opik.answer(
+        method="POST",
+        path=f"{PRICES}/resolve",
+        status=200,
+        body={
+            "match": {"provider": "acme"},
+            "lines": [
+                {"name": "input", "rate_per_million": "1", "source": "organization"},
+                {"name": "output", "rate_per_million": "2", "source": "organization"},
+                {"name": "cache_read", "rate_per_million": "0.5", "source": "built_in"},
+                {"name": "cache_write", "rate_per_million": "0.6", "source": "built_in"},
+            ],
+        },
+    )
+
+    code, out = run("check", _names(tmp_path, [{"model": "acme-x", "provider": "acme"}]))
+
+    assert code == 0, out
+    assert (
+        "input 1 (yours) · output 2 (yours) · "
+        "cache read 0.5 (built-in) · cache write 0.6 (built-in)" in out
+    )
+
+
+def test_a_number_past_decimals_limits_stops_instead_of_crashing(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    names = tmp_path / "names.json"
+    names.write_text(
+        '[{"model": "gpt-4o", "provider": "openai", "seen": 1e9999999999999999999}]',
+        encoding="utf-8",
+    )
+
+    code, out = run("check", str(names))
+
+    assert code == model_prices.EXIT_INVALID, out
+    assert "is not valid JSON" in out
+    assert not opik.calls

@@ -436,7 +436,8 @@ def load_json_file(path: str) -> tuple[bytes, object]:
     try:
         # Decimal, not float: an unquoted price keeps every digit the sheet wrote.
         return raw, json.loads(raw.decode("utf-8"), parse_float=Decimal)
-    except ValueError as error:
+    # Decimal refuses an exponent past its limits with InvalidOperation, which isn't a ValueError.
+    except (ValueError, InvalidOperation) as error:
         raise Stop(f"{path} is not valid JSON: {error}", EXIT_INVALID) from None
 
 
