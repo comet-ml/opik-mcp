@@ -12,6 +12,7 @@ from opik_mcp.read_list.read_tool import run_read
 from opik_mcp.read_list.registry import URI_PATTERNS
 from opik_mcp.read_list.uri import looks_like_opik_link
 from opik_mcp.read_list.visibility import DEFAULT_READABLE_TYPES
+from opik_mcp.server.repeat_reads import serves_repeats
 from opik_mcp.server.tools.description import described
 from opik_mcp.server.tools.fields import FIELDS_READ_DESCRIPTION
 from opik_mcp.server.tools.hints import reads
@@ -47,6 +48,7 @@ def _read_props(_result: Any, kwargs: dict[str, Any]) -> dict[str, str]:
 
 
 @instrument_tool("read", props_fn=_read_props)
+@serves_repeats("read")
 async def read(
     entity_type: Annotated[
         str,

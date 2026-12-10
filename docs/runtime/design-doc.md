@@ -163,6 +163,35 @@ Tests: `tests/client/test_rate_limits.py`, and the `spansError`,
 - A write builds its client with `make_opik_client()` and no shared
   connection, so each request opens its own. A dry run builds no client.
 
+### Repeated reads
+
+An agent in a loop sends the same `read` or `list` again and again, and some
+endpoints behind them aggregate over a whole project with no backend rate
+limit. `src/opik_mcp/server/repeat_reads.py` answers such a repeat from the
+session:
+
+- Same call: the same tool and the same arguments, an argument left at `None`
+  counting as not passed, under the same key and workspace (both re-read on
+  every HTTP call), in the same session: the `ServerSession` FastMCP hands the
+  tool, one per `Mcp-Session-Id` on HTTP and one per process on stdio. A call
+  with no session is never served from here.
+- Within `WINDOW_SECONDS` of Opik's answer, the repeat gets that answer
+  under one line: `[repeat: same call and arguments as Ns ago in this
+  session; this is that answer, Opik was not called again. A fresh answer
+  comes in Ms or after a write.]` Opik is not called.
+- Only a whole answer is kept. An error raises and is never kept. Neither is
+  an answer during which any request to Opik got a 429 (sent, or refused
+  here before sending), a 5xx or no answer, even when the read answered
+  anyway: `src/opik_mcp/client/backend_failures.py` counts the requests of
+  the call as they go through the client.
+- Any `write` call, dry runs included, drops every answer kept for its
+  session before and after it runs, and a read that ran alongside a write is
+  not kept. A write always reaches Opik.
+- `read_skill` and `schema` serve local text and are not kept.
+- Memory: capped in answers and characters for the process, oldest first
+  out; a very long answer is not kept. Expired answers go on the next read,
+  list or write of any session.
+
 ## How it works
 
 ```
@@ -248,6 +277,7 @@ write     -> writes/dispatch.py -> make_opik_client -> OpikClient.write_json
 - Settings and alias precedence: `tests/server/test_config.py`.
 - Read paths, queries and the error mapping: `tests/client/test_read.py`, `tests/client/test_search.py`.
 - One connection per call: `tests/client/test_connection_per_tool_call.py`.
+- Repeated reads, the window, session and caller isolation, partial answers and writes: `tests/server/test_repeat_reads.py`.
 - Timeout and unreachable messages in `list`: `tests/read_list/test_list_filters.py`.
 - The decoration deadline: `test_a_slow_decoration_does_not_hold_up_the_answer`.
 - Startup refusals: `tests/analytics/test_server_startup.py`, `tests/analytics/test_subprocess.py`.
@@ -266,6 +296,7 @@ write     -> writes/dispatch.py -> make_opik_client -> OpikClient.write_json
 
 ## Log
 
+- 2026-12-09: a repeated identical `read` or `list` in one session within 60 s gets the earlier answer with a repeat note, without calling Opik; any write drops the session's kept answers (OPIK-9623).
 - 2026-10-08: `--help` names the installer command, and the two rules agents broke most (printing config files, running the sign-in), before the steps, so `--help | head -30` shows them even after uv's download lines (#251).
 - 2026-10-08: one-off commands (`opik mcp configure`, `opik mcp status`, `--help`, `--check`) carry `@latest`, since uvx otherwise runs the copy it cached first (#250).
 - 2026-10-08: install steps for agents add the skill pack without asking, since it is always installed, and name it when they say what was installed (#249).

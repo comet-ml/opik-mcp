@@ -10,6 +10,7 @@ from typing import Any, Final
 
 import httpx
 
+from opik_mcp.client.backend_failures import request_answered, request_started
 from opik_mcp.client.errors import OpikServerError, raise_for_status
 from opik_mcp.client.rate_limit import WaitBudget, budget_scope, send_within_budget
 from opik_mcp.config import (
@@ -106,9 +107,12 @@ class OpikClientBase:
         self, http: httpx.AsyncClient, request: httpx.Request, *, events: int = 1
     ) -> httpx.Response:
         scope = budget_scope(workspace=self._workspace, credential=self._api_key)
-        return await send_within_budget(
+        request_started()
+        resp = await send_within_budget(
             http, request, scope=scope, budget=self._wait_budget, events=events
         )
+        request_answered(resp.status_code)
+        return resp
 
     def _headers(self) -> dict[str, str]:
         headers = {

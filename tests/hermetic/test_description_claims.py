@@ -93,10 +93,30 @@ class Driver:
     backend: StubBackend
 
     async def call(self, tool: str, **args: object) -> str:
+        if tool in {"read", "list"}:
+            await self._forget_earlier_reads()
         result = await self.session.call_tool(tool, args)
         text = "\n".join(part.text for part in result.content if hasattr(part, "text"))
         assert not result.isError, f"{tool}({args}) was refused: {text}"
         return text
+
+    async def _forget_earlier_reads(self) -> None:
+        """Probes bend the stub between identical reads in one session, which
+        a repeat would answer from the session; a write drops those answers."""
+        result = await self.session.call_tool(
+            "write",
+            {
+                "operation": "score.create",
+                "data": {
+                    "target": "trace",
+                    "target_id": "0193a300-0000-7000-8000-000000000001",
+                    "name": "x",
+                    "value": 1,
+                },
+                "dry_run": True,
+            },
+        )
+        assert not result.isError, result.content
 
     async def refuse(self, tool: str, **args: object) -> str:
         result = await self.session.call_tool(tool, args)
