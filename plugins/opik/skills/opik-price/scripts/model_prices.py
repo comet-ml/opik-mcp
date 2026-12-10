@@ -58,6 +58,7 @@ NAME_FORMS = {
     "version_stripped": "its name without the version",
     "normalized_version_stripped": "its normalized name without the version",
 }
+TEXT_FIELDS = ("ref", "model", "provider", "unit", "note")
 READ_ONLY_FIELDS = ("id", "created_at", "created_by", "last_updated_at", "last_updated_by")
 # Opik saves these provider spellings under another name (ProviderRegistry in the Opik
 # backend), so a sheet row is matched to a saved row under the name Opik saves it as.
@@ -118,15 +119,20 @@ class Connection:
     api_key: str | None
     source: str
 
+    @property
+    def shown_url(self) -> str:
+        parts = urllib.parse.urlsplit(self.url.rstrip("/"))
+        return urllib.parse.urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2]))
+
     def describe(self) -> str:
         key = "API key set" if self.api_key else "no API key"
-        return f"Opik {self.url.rstrip('/')} · workspace {self.workspace} · {key} ({self.source})"
+        return f"Opik {self.shown_url} · workspace {self.workspace} · {key} ({self.source})"
 
     def is_cloud(self) -> bool:
         return urllib.parse.urlparse(self.url).hostname in CLOUD_HOSTS
 
     def cost_center_link(self) -> str | None:
-        base = self.url.rstrip("/")
+        base = self.shown_url
         if not base.endswith("/api"):
             return None
         workspace = urllib.parse.quote(self.workspace)
@@ -193,8 +199,14 @@ def call(
             parsed = raw_error.decode("utf-8", "replace")
         raise OpikError(error.code, parsed) from None
     except urllib.error.URLError as error:
-        raise Stop(f"Can't reach Opik at {connection.url}: {error.reason}") from None
-    return json.loads(raw) if raw else None
+        raise Stop(f"Can't reach Opik at {connection.shown_url}: {error.reason}") from None
+    try:
+        return json.loads(raw) if raw else None
+    except ValueError:
+        raise Stop(
+            f"Opik at {connection.shown_url} answered with something that isn't JSON: check "
+            "that the URL points at Opik's API."
+        ) from None
 
 
 def error_text(body: object) -> str:
@@ -226,7 +238,7 @@ def stop_for(error: OpikError, connection: Connection, *, writing: bool = False)
         )
     if error.status == 404 and connection.is_cloud():
         return Stop(
-            f"Opik Cloud has no model prices API at {connection.url}: check the Opik URL "
+            f"Opik Cloud has no model prices API at {connection.shown_url}: check the Opik URL "
             "(OPIK_URL_OVERRIDE, or url_override in ~/.opik.config). Nothing was changed.",
             EXIT_FAILED,
         )
@@ -359,6 +371,13 @@ def parse_row(raw: object, position: int, default_unit: str) -> SheetRow:
     if skip:
         row.skip = as_str(skip) or "skipped"
         return row
+    # A field of another type must not read as empty: an empty provider would price every
+    # provider, and an empty unit would fall back to the file's.
+    row.errors.extend(
+        f"{name} must be text"
+        for name in TEXT_FIELDS
+        if not isinstance(data.get(name), (str, type(None)))
+    )
     if not row.model:
         row.errors.append("no model name")
     unit = as_str(data.get("unit")) or default_unit
@@ -369,10 +388,17 @@ def parse_row(raw: object, position: int, default_unit: str) -> SheetRow:
     unknown = sorted(name for name in data if name not in known)
     if unknown:
         row.errors.append(f"unknown fields: {', '.join(unknown)}")
+    given_as: dict[str, str] = {}
     for sheet_name, api_field in FIELD_BY_SHEET_NAME.items():
         value = data.get(sheet_name)
         if value is None or value == "":
             continue
+        if api_field in given_as:
+            row.errors.append(
+                f"{LABELS[api_field]} is given twice, as {given_as[api_field]} and {sheet_name}"
+            )
+            continue
+        given_as[api_field] = sheet_name
         try:
             row.prices[api_field] = plain(parse_price(value) * UNITS[unit])
         except ValueError as error:
@@ -383,7 +409,11 @@ def parse_row(raw: object, position: int, default_unit: str) -> SheetRow:
     same_as = data.get("same_as")
     if same_as is not None:
         target = as_dict(same_as)
-        if not as_str(target.get("model")).strip():
+        if not isinstance(same_as, dict) or not all(
+            isinstance(target.get(name), (str, type(None))) for name in ("model", "provider")
+        ):
+            row.errors.append("same_as must be an object whose model and provider are text")
+        elif not as_str(target.get("model")).strip():
             row.errors.append("same_as needs the model it prices like")
         elif row.prices:
             row.errors.append("a row priced like another model can't have its own prices")
@@ -415,6 +445,8 @@ def read_rows_file(path: str) -> RowsFile:
         raise Stop(f"{path} is not valid JSON: {error}", EXIT_INVALID) from None
     document = as_dict(data)
     rows = as_list(data) if isinstance(data, list) else as_list(document.get("rows"))
+    if not isinstance(document.get("unit"), (str, type(None))):
+        raise Stop("unit must be text", EXIT_INVALID)
     unit = as_str(document.get("unit")) or "per_1m"
     if unit not in UNITS:
         raise Stop(f"unit '{unit}' is not one of {', '.join(UNITS)}", EXIT_INVALID)
@@ -808,7 +840,14 @@ def save(connection: Connection, path: str, expected_version: int, rows_sha256: 
         f"Saved price list version {as_int(result.get('version'))}: {outcome.updated} updated, "
         f"{outcome.added} new, {outcome.unchanged} unchanged, {skipped} skipped."
     )
-    mismatches = verify(connection, plan)
+    try:
+        mismatches = verify(connection, plan)
+    except Stop as error:
+        raise Stop(
+            f"The prices are saved as version {as_int(result.get('version'))}, but reading them "
+            f"back failed: {error} Don't save again: run show to see the saved list.",
+            EXIT_FAILED,
+        ) from None
     if mismatches:
         say("Check failed. The saved list differs from what was sent:")
         say("\n".join(f"  {line}" for line in mismatches))
