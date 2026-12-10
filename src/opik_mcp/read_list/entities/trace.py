@@ -16,6 +16,7 @@ from typing import Any
 
 from opik_mcp.client.protocols import OpikListClient, OpikReadClient
 from opik_mcp.config import Settings
+from opik_mcp.read_list.decorations import BLOCK_ERRORS, describe_child_failure
 from opik_mcp.read_list.entities import SOURCE_VALUES
 from opik_mcp.read_list.handler import EntityHandler, Vocabulary
 from opik_mcp.read_list.oql_fields import PAYLOAD_FIELDS, TIMING_FIELDS
@@ -53,12 +54,14 @@ async def fetch(client: OpikReadClient, entity_id: str) -> dict[str, Any]:
     ``spanBodies`` says how many spans lost bytes to the backend's cut. It is
     absent when no spans arrived — from an empty tree or a failed call — since
     a notice about a payload the caller never received is only noise they have
-    to reason about.
+    to reason about. A failed spans call leaves ``spans`` out and says why in
+    ``spansError``: an empty list there would read as a trace with no spans.
     """
     trace = await client.get_trace(entity_id)
     project_id = trace.get("project_id")
     if not isinstance(project_id, str) or not project_id:
         return {"trace": trace, "spans": [], "spansTruncated": False}
+    spans_call = f"list('span', project_id='{project_id}', filters='trace_id = \"{entity_id}\"')"
     try:
         spans_page = await client.list_spans(
             trace_id=entity_id,
@@ -67,8 +70,8 @@ async def fetch(client: OpikReadClient, entity_id: str) -> dict[str, Any]:
             size=SPANS_INLINE_LIMIT,
             should_truncate=True,
         )
-    except Exception:
-        return {"trace": trace, "spans": [], "spansTruncated": False}
+    except BLOCK_ERRORS as exc:
+        return {"trace": trace, "spansError": describe_child_failure("spans", exc, call=spans_call)}
     fetched = page_items(spans_page)
     # Counted before the budget spends anything: a dropped body is not an uncut one.
     cut = count_cut(fetched, SLIM_SPAN_FIELDS)
@@ -267,6 +270,8 @@ HANDLER = EntityHandler(
         "Single trace + child spans tree (up to 200 spans inlined, bodies "
         "slim). Returns {trace, spans, spansTruncated}, plus spanBodies "
         "saying what the cut took when any span was inlined, and moreSpans "
-        "with the call for the rest when the tree is longer than 200."
+        "with the call for the rest when the tree is longer than 200. "
+        "Spans that fail to load come back as spansError: the cause and the "
+        "call that loads them."
     ),
 )

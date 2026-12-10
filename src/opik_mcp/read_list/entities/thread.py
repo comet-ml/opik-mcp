@@ -21,6 +21,7 @@ from typing import Any
 
 from opik_mcp.client.protocols import OpikListClient, OpikReadClient
 from opik_mcp.config import Settings
+from opik_mcp.read_list.decorations import BLOCK_ERRORS, describe_child_failure
 from opik_mcp.read_list.entities import SOURCE_VALUES
 from opik_mcp.read_list.handler import EntityHandler, Vocabulary
 from opik_mcp.read_list.oql_fields import TIMING_FIELDS
@@ -85,14 +86,14 @@ async def fetch(
 
     Two project-scoped calls reproduce the UI's Thread panel: ``get_thread``
     for metadata, then ``list_traces`` filtered by ``thread_id`` for the turns.
-    Mirrors ``_fetch_trace``'s defensive inline: if the messages call fails,
-    return the metadata with an empty messages list rather than failing the
-    whole read.
+    If the messages call fails, the metadata comes back with ``messagesError``
+    in place of the messages rather than failing the whole read.
     """
     thread = await client.get_thread(
         entity_id, project_id=project_id, project_name=project_name, should_truncate=True
     )
     filters = json.dumps([{"field": "thread_id", "operator": "=", "value": entity_id}])
+    scope = f"project_id='{project_id}'" if project_id else f"project_name='{project_name}'"
     try:
         traces_page = await client.list_traces(
             project_id=project_id,
@@ -102,15 +103,13 @@ async def fetch(
             size=MESSAGES_INLINE_LIMIT,
             should_truncate=True,
         )
-    except Exception:
-        # Unlike a trace's spans (secondary), messages ARE a thread's primary
-        # payload — so an empty list here must NOT read as "no messages" when
-        # the metadata says otherwise. Signal the load failure explicitly.
+    except BLOCK_ERRORS as exc:
+        # An empty list here would read as "no messages"; the error says why
+        # there are none and how to load them.
+        call = f"list('trace', {scope}, filters='thread_id = \"{entity_id}\"')"
         return {
             "thread": thread,
-            "messages": [],
-            "messagesTruncated": False,
-            "messagesError": "Failed to load thread messages; retry or read the traces directly.",
+            "messagesError": describe_child_failure("thread messages", exc, call=call),
         }
     traces = page_items(traces_page)
     truncated = collection_truncated(traces_page, inlined=len(traces), limit=MESSAGES_INLINE_LIMIT)
@@ -123,7 +122,6 @@ async def fetch(
         "messagesTruncated": truncated,
     }
     if truncated:
-        scope = f"project_id='{project_id}'" if project_id else f"project_name='{project_name}'"
         result["moreMessages"] = rest_of(
             "turns",
             inlined=len(messages),
@@ -268,7 +266,8 @@ HANDLER = EntityHandler(
         "input/output, up to 200 inlined, bodies slim). Returns {thread, "
         "messages, messagesTruncated}, plus messageBodies saying what the cut "
         "took when any turn was inlined, and moreMessages with the call for "
-        "the rest past 200. Requires project scope — pass a "
+        "the rest past 200. Turns that fail to load come back as messagesError: "
+        "the cause and the call that loads them. Requires project scope — pass a "
         "thread link/URI or project_id. list('thread', project_id=…) "
         "enumerates a project's threads."
     ),

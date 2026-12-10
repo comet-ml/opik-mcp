@@ -189,6 +189,8 @@ def bucket_http_status(status: int) -> ErrorKind:
         return "permission"
     if status == 404:
         return "not_found"
+    if status == 429:
+        return "rate_limited"
     if status in (408, 504):
         return "timeout"
     if 400 <= status < 500:

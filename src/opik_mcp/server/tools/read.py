@@ -139,6 +139,8 @@ async def read(
     - An inlined collection longer than what fits sets its …Truncated flag and
       adds moreSpans / moreMessages / moreVersions: the count, and the exact
       list(...) call that continues from where the inlined part stopped.
+    - An inlined collection that fails to load is replaced by spansError /
+      messagesError / versionsError: the cause and the list(...) call for it.
     - agent_insights_issue: returns {issue, example_trace_ids, details, url,
       trace_url_template} — the Diagnostics issue with cause and suggested fix,
       the deduped ids of traces that exhibit it (open one with read('trace', id)),

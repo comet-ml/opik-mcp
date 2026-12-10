@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from tests.live.conftest import Live
 pytestmark = [pytest.mark.live, pytest.mark.anyio]
 
 SHAPES = Path(__file__).resolve().parents[2] / "src/opik_mcp/read_list/record_shapes.json"
+_UNKNOWN_FIELDS = re.compile(r"Unknown fields? (.+?) in fields=")
 
 
 def _declared(schema: str) -> set[str]:
@@ -67,17 +69,27 @@ async def _falsely_unset_in_list(
         if key in _declared(schema) and value not in (None, "", [], {})
     )
     scope = {"project_name": manifest.project_name, "filters": f'id = "{record["id"]}"'}
-    falsely_unset: list[str] = []
-    for key in filled:
-        answer = await mcp.list(entity_type, **scope, fields=[key], size=1)
-        if answer.is_error:
-            continue
-        rows = answer.rows()
-        assert len(rows) == 1, f"{answer.call} did not list the record once: {answer.text[:300]}"
-        cells = list(rows[0].values())
-        if not cells[0 if key == "id" else 1]:
-            falsely_unset.append(key)
-    return falsely_unset
+    # One call for all fields: cloud allows 30 trace and 30 span lists a minute
+    # per workspace, and a call per field spent that budget for the whole suite.
+    # A refusal names the fields the list does not take; ask again without them.
+    answer = await mcp.list(entity_type, **scope, fields=filled, size=1)
+    if answer.is_error:
+        refused = _refused_fields(answer.text)
+        assert refused, f"{answer.call} was refused: {answer.text[:300]}"
+        filled = [key for key in filled if key not in refused]
+        answer = await mcp.list(entity_type, **scope, fields=filled, size=1)
+    rows = answer.rows()
+    assert len(rows) == 1, f"{answer.call} did not list the record once: {answer.text[:300]}"
+    # By position: the table labels some columns differently (duration_ms).
+    columns = ["id", *(key for key in filled if key != "id")]
+    cells = list(rows[0].values())
+    assert len(cells) == len(columns), f"{answer.call} has columns {list(rows[0])}"
+    return [key for key, cell in zip(columns, cells, strict=True) if not cell]
+
+
+def _refused_fields(refusal: str) -> set[str]:
+    match = _UNKNOWN_FIELDS.search(refusal)
+    return set(re.findall(r"'([^']+)'", match.group(1))) if match else set()
 
 
 async def test_a_list_never_reports_unset_a_field_the_read_fills(

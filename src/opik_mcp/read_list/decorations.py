@@ -26,6 +26,7 @@ import httpx
 from opik_mcp.client.errors import (
     OpikAuthError,
     OpikNotFoundError,
+    OpikRateLimitError,
     OpikServerError,
     OpikValidationError,
 )
@@ -58,6 +59,30 @@ def describe(what: str, exc: BaseException) -> str:
     """
     detail = str(exc).strip() or type(exc).__name__
     return f"Could not load {what}: {detail}"
+
+
+def rate_limit_note(what: str, exc: BaseException) -> str | None:
+    """The one failure a note says out loud: a rate limit, which the caller
+    can wait out. Any other failure leaves the note absent."""
+    if not isinstance(exc, OpikRateLimitError):
+        return None
+    refusal = exc.refusal
+    return (
+        f"Could not check {what}: Opik rate limit (429), {refusal.cause}. "
+        f"Repeat this call {refusal.wait} to get it."
+    )
+
+
+def describe_child_failure(what: str, exc: BaseException, *, call: str) -> str:
+    """The text a composite read carries in place of a child collection it
+    could not load: the cause, and the one call that loads it on its own."""
+    if isinstance(exc, OpikRateLimitError):
+        refusal = exc.refusal
+        return (
+            f"Could not load {what}: Opik rate limit (429), {refusal.cause}. "
+            f"Run {call} {refusal.wait}."
+        )
+    return f"{describe(what, exc)} Load them with {call}."
 
 
 DEADLINE_SECONDS: Final = 2.5
@@ -149,9 +174,9 @@ async def _parent_page_note(
     """
     try:
         parent = await parent_page.fetch(client, parent_id)
-    except Exception:
+    except Exception as exc:
         logger.debug("link note: could not read the %s %r", parent_page.noun, parent_id)
-        return None
+        return rate_limit_note(f"which page the {parent_page.noun} lives on", exc)
     project_id = parent.get("project_id") if isinstance(parent, dict) else None
     if not isinstance(project_id, str) or not project_id:
         return None

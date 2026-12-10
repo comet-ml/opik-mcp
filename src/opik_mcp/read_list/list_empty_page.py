@@ -9,9 +9,10 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from opik_mcp.client.errors import OpikRateLimitError
 from opik_mcp.client.protocols import OpikListClient
 from opik_mcp.config import Settings
-from opik_mcp.read_list.decorations import page_note_of
+from opik_mcp.read_list.decorations import page_note_of, rate_limit_note
 from opik_mcp.read_list.handler import EntityHandler, ListFn, PageContext, Vocabulary
 from opik_mcp.read_list.oql import split_param_clauses
 from opik_mcp.read_list.oql_fields import SDK_SOURCE_CLAUSE
@@ -101,6 +102,8 @@ def probe_count(
             if sent:
                 probe["filters"] = json.dumps(sent, separators=(",", ":"))
             body = await list_fn(opik, **probe)
+        except OpikRateLimitError:
+            raise
         except Exception:
             logger.debug("empty-page probe failed", exc_info=True)
             return None
@@ -173,6 +176,20 @@ async def empty_message(
             else await scoped()
         )
 
+    try:
+        return await _explained(empty, hinted, opik, project_id, project_name, from_time)
+    except OpikRateLimitError as exc:
+        return f"{empty} {rate_limit_note('why the page is empty', exc)}"
+
+
+async def _explained(
+    empty: str,
+    hinted: Callable[[], Awaitable[str]],
+    opik: OpikListClient,
+    project_id: str | None,
+    project_name: str | None,
+    from_time: str | None,
+) -> str:
     if from_time is None:
         return await hinted()
 

@@ -75,7 +75,7 @@ def _handler(stub: StubOpik) -> type[BaseHTTPRequestHandler]:
             body: object = json.loads(raw) if raw else None
             stub.calls.append(Call(self.command, self.path, dict(self.headers.items()), body))
             status, answer = stub.take(method=self.command, path=self.path)
-            payload = json.dumps(answer).encode()
+            payload = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(payload)))
@@ -744,3 +744,213 @@ def test_a_save_says_when_opik_cant_tell_what_new_spans_cost(
     assert code == 0, out
     assert "Checked: all 1 rows read back as sent." in out
     assert "Opik didn't say how new spans of gpt-4o · openai are priced" in out
+
+
+def test_a_password_in_the_opik_url_is_never_printed(
+    opik: StubOpik, run: RunScript, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    connection = model_prices.Connection(
+        url="https://reader:s3cret-pass@opik.example.com/api/",
+        workspace="team",
+        api_key=None,
+        source="environment",
+    )
+    monkeypatch.setenv("OPIK_URL_OVERRIDE", "http://reader:s3cret-pass@127.0.0.1:9/api")
+
+    code, out = run("show")
+
+    assert "Opik https://opik.example.com/api · workspace team" in connection.describe()
+    assert (
+        connection.cost_center_link()
+        == "https://opik.example.com/team/configuration?tab=cost-center"
+    )
+    assert code == model_prices.EXIT_FAILED, out
+    assert "Can't reach Opik at http://127.0.0.1:9/api" in out
+    assert "s3cret-pass" not in out
+
+
+def test_a_field_that_is_not_text_is_an_error_not_an_empty_value(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    opik.answer(method="GET", path=PRICES, status=200, body=SAVED)
+    sheet = _sheet(
+        tmp_path,
+        {
+            "rows": [
+                {"ref": "r1", "model": "acme-y", "provider": 5, "input": "1"},
+                {"ref": "r2", "model": "acme-z", "provider": "acme", "unit": 1000, "input": "1"},
+                {
+                    "ref": "r3",
+                    "model": "acme-w",
+                    "same_as": {"model": "gpt-4o", "provider": ["openai"]},
+                },
+            ]
+        },
+    )
+
+    code, out = run("preview", sheet)
+
+    assert code == model_prices.EXIT_INVALID, out
+    assert "provider must be text" in out
+    assert "unit must be text" in out
+    assert "same_as must be an object whose model and provider are text" in out
+    assert not opik.sent(method="PUT", path=f"{PRICES}?dry_run=true")
+
+
+def test_a_file_unit_that_is_not_text_stops_before_reading_rows(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    sheet = _sheet(
+        tmp_path, {"unit": 1000, "rows": [{"model": "acme-y", "provider": "acme", "input": "1"}]}
+    )
+
+    code, out = run("preview", sheet)
+
+    assert code == model_prices.EXIT_INVALID, out
+    assert "unit must be text" in out
+    assert not opik.calls
+
+
+def test_a_rate_given_twice_in_one_row_is_an_error(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    opik.answer(method="GET", path=PRICES, status=200, body=SAVED)
+    sheet = _sheet(
+        tmp_path,
+        {"rows": [{"model": "acme-y", "provider": "acme", "input": "1", "input_price": "2"}]},
+    )
+
+    code, out = run("preview", sheet)
+
+    assert code == model_prices.EXIT_INVALID, out
+    assert "input is given twice, as input and input_price" in out
+    assert not opik.sent(method="PUT", path=f"{PRICES}?dry_run=true")
+
+
+def test_a_save_whose_read_back_fails_says_the_prices_are_saved(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    after = {**GPT_4O, "output_price": "6"}
+    opik.answer(method="GET", path=PRICES, status=200, body=SAVED)
+    opik.answer(method="GET", path=PRICES, status=500, body={"message": "read failed"})
+    opik.answer(
+        method="PUT",
+        path=PRICES,
+        status=200,
+        body={
+            **NOTHING_CHANGED,
+            "version": 7,
+            "saved": True,
+            "updated": [{"before": GPT_4O, "after": after}],
+            "unchanged": 1,
+        },
+    )
+    sheet = _sheet(tmp_path, {"rows": [{"model": "gpt-4o", "provider": "openai", "output": 6}]})
+
+    code, out = run("save", sheet, "--expected-version", "6", "--rows-sha256", _sha256(sheet))
+
+    assert code == model_prices.EXIT_FAILED, out
+    assert "Saved price list version 7" in out
+    assert "The prices are saved as version 7, but reading them back failed" in out
+    assert "Don't save again" in out
+
+
+def test_a_skipped_row_is_not_checked(opik: StubOpik, run: RunScript, tmp_path: Path) -> None:
+    opik.answer(method="GET", path=PRICES, status=200, body=SAVED)
+    opik.answer(method="PUT", path=f"{PRICES}?dry_run=true", status=200, body=NOTHING_CHANGED)
+    sheet = _sheet(
+        tmp_path,
+        {
+            "rows": [
+                {"ref": "r1", "skip": "batch price", "model": 123, "unit": 1000},
+                {"ref": "r2", "model": "gpt-4o", "provider": "openai", "output": 8},
+            ]
+        },
+    )
+
+    code, out = run("preview", sheet)
+
+    assert code == 0, out
+    assert "must be text" not in out
+    assert opik.sent(method="PUT", path=f"{PRICES}?dry_run=true"), out
+
+
+def test_a_read_back_that_is_not_json_still_says_the_prices_are_saved(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    after = {**GPT_4O, "output_price": "6"}
+    opik.answer(method="GET", path=PRICES, status=200, body=SAVED)
+    opik.answer(method="GET", path=PRICES, status=200, body=b"<html>gateway page</html>")
+    opik.answer(
+        method="PUT",
+        path=PRICES,
+        status=200,
+        body={
+            **NOTHING_CHANGED,
+            "version": 7,
+            "saved": True,
+            "updated": [{"before": GPT_4O, "after": after}],
+            "unchanged": 1,
+        },
+    )
+    sheet = _sheet(tmp_path, {"rows": [{"model": "gpt-4o", "provider": "openai", "output": 6}]})
+
+    code, out = run("save", sheet, "--expected-version", "6", "--rows-sha256", _sha256(sheet))
+
+    assert code == model_prices.EXIT_FAILED, out
+    assert "The prices are saved as version 7, but reading them back failed" in out
+    assert "isn't JSON" in out
+
+
+def test_check_refuses_a_provider_that_is_not_text(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    names = tmp_path / "names.json"
+    names.write_text(json.dumps([{"model": "gpt-4o", "provider": 5}]), encoding="utf-8")
+
+    code, out = run("check", str(names))
+
+    assert code == model_prices.EXIT_INVALID, out
+    assert "model and provider must be text" in out
+    assert not opik.sent(method="POST", path=f"{PRICES}/resolve")
+
+
+def test_check_names_every_rate_it_prints(opik: StubOpik, run: RunScript, tmp_path: Path) -> None:
+    opik.answer(
+        method="POST",
+        path=f"{PRICES}/resolve",
+        status=200,
+        body={
+            "match": {"provider": "acme"},
+            "lines": [
+                {"name": "input", "rate_per_million": "1", "source": "organization"},
+                {"name": "output", "rate_per_million": "2", "source": "organization"},
+                {"name": "cache_read", "rate_per_million": "0.5", "source": "built_in"},
+                {"name": "cache_write", "rate_per_million": "0.6", "source": "built_in"},
+            ],
+        },
+    )
+
+    code, out = run("check", _names(tmp_path, [{"model": "acme-x", "provider": "acme"}]))
+
+    assert code == 0, out
+    assert (
+        "input 1 (yours) · output 2 (yours) · "
+        "cache read 0.5 (built-in) · cache write 0.6 (built-in)" in out
+    )
+
+
+def test_a_number_past_decimals_limits_stops_instead_of_crashing(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    names = tmp_path / "names.json"
+    names.write_text(
+        '[{"model": "gpt-4o", "provider": "openai", "seen": 1e9999999999999999999}]',
+        encoding="utf-8",
+    )
+
+    code, out = run("check", str(names))
+
+    assert code == model_prices.EXIT_INVALID, out
+    assert "is not valid JSON" in out
+    assert not opik.calls

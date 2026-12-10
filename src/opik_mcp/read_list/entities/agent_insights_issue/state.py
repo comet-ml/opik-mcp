@@ -35,6 +35,7 @@ from opik_mcp.client.errors import (
 )
 from opik_mcp.client.protocols import OpikListClient
 from opik_mcp.config import Settings
+from opik_mcp.read_list.decorations import rate_limit_note
 from opik_mcp.read_list.entities.agent_insights_issue.availability import (
     UNAVAILABLE_SENTENCE,
     diagnostics_available,
@@ -278,9 +279,9 @@ async def issue_page_note(
         # kwargs, so the id does not come back — a cache hit in practice.
         try:
             project_id = await resolve_project_id(client, ctx.project_name)
-        except Exception:
+        except Exception as exc:
             logger.debug("project re-resolve for a Diagnostics note failed", exc_info=True)
-            return None
+            return rate_limit_note("the project's Diagnostics state", exc)
     if project_id is None:
         return None
     try:
@@ -296,9 +297,9 @@ async def issue_page_note(
         return await diagnostics_coverage_note(
             client, settings, project_id, window_end=ctx.window_end
         )
-    except Exception:
+    except Exception as exc:
         logger.debug("Diagnostics note for the issue list failed", exc_info=True)
-        return None
+        return rate_limit_note("the project's Diagnostics state", exc)
 
 
 __all__ = [
