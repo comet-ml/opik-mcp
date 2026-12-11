@@ -168,6 +168,7 @@ jobs:
       - name: Package + push chart to GHCR (OCI)
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          helm dependency update helm/opik-mcp
           helm package helm/opik-mcp \
             --version "${{ needs.validate.outputs.version }}" \
             --app-version "${{ needs.validate.outputs.version }}"
