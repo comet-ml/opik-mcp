@@ -112,8 +112,8 @@ jobs:
             exit 1
           fi
 
-          git config --local user.email "github-actions@comet.com"
-          git config --local user.name "github-actions"
+          git config --local user.email "343190037+comet-ci-bot[bot]@users.noreply.github.com"
+          git config --local user.name "comet-ci"
           git tag "$VERSION"
           git push --no-verify origin "refs/tags/$VERSION"
 
@@ -379,8 +379,8 @@ jobs:
             echo "::error title=bump-version::plugins/opik/.claude-plugin/plugin.json was not moved to $NEXT; nothing pushed."
             exit 1
           fi
-          git config --local user.email "github-actions@comet.com"
-          git config --local user.name "github-actions"
+          git config --local user.email "343190037+comet-ci-bot[bot]@users.noreply.github.com"
+          git config --local user.name "comet-ci"
           git add version.txt plugins/opik/.claude-plugin/plugin.json
           git commit -m "Bump version.txt to $NEXT after releasing $RELEASED"
           git push origin main
