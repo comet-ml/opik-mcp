@@ -42,6 +42,7 @@ from tests.hermetic.stub_records import (
     EXPERIMENT_A,
     EXPERIMENT_B,
     ISSUE_ID,
+    ONLINE_RULE_ID,
     OTHER_SUITE_ID,
     PROJECT_ID,
     PROJECT_NAME,
@@ -306,6 +307,7 @@ class StubBackend:
             f"{project}/token-usage/names": lambda: {"names": self.usage_keys},
             f"{project}/activities": lambda: page(fill_list("activities")),
             "/v1/private/automations/evaluators/": lambda: page(fill_list("automation_rules")),
+            f"/v1/private/automations/evaluators/{ONLINE_RULE_ID}": lambda: fill("online_rule"),
             "/v1/private/traces": lambda: traces(query, body or {}, turns=self.thread_turn_count),
             f"/v1/private/traces/{TRACE_ID}": lambda: fill("trace"),
             "/v1/private/traces/threads": lambda: page([thread()]),
@@ -450,6 +452,8 @@ _WRITE_ROUTES: tuple[tuple[str, re.Pattern[str], int], ...] = tuple(
         ("POST", "/v1/private/annotation-queues", 201),
         ("PATCH", f"/v1/private/annotation-queues/{_UUID}", 204),
         ("PATCH", f"/v1/private/agent-insights/issues/{_UUID}", 204),
+        ("POST", "/v1/private/automations/evaluators/", 201),
+        ("PATCH", f"/v1/private/automations/evaluators/{_UUID}", 204),
     )
 )
 _THREAD_COMMENT = re.compile("/v1/private/traces/threads/[^/]+/comments")

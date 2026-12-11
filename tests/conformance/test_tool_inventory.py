@@ -124,6 +124,13 @@ from opik_mcp.server import mcp
 #   25,040  OPIK-9240 — the sentence asking the agent to get the user's yes
 #           first leaves the `send_feedback` description: reports go without
 #           asking. -72 bytes.
+#   23,437  measured at the head of main (db4ef04) on 2026-12-11, analytics
+#           off, before the change below.
+#   23,755  OPIK-9725 — `online_rule.create` and `online_rule.update`.
+#           +318 bytes: `write` +276 (two operation lines and enum entries),
+#           `schema` +42 (the enum entries). The fields sit behind
+#           `schema('online_rule.*')`. Without them an MCP-only agent cannot
+#           put a judge on live traffic or change one.
 #
 # The ceiling used to sit ~400 bytes above the measurement. That proved to be
 # the wrong slack: it was hit three times inside one ticket, and each time the

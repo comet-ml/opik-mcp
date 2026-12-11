@@ -1,0 +1,47 @@
+{
+  "id": "${online_rule_id}",
+  "type": "llm_as_judge",
+  "name": "Reply answers",
+  "project_id": "${project_id}",
+  "project_name": "${project_name}",
+  "projects": [
+    {
+      "id": "${project_id}",
+      "name": "${project_name}"
+    }
+  ],
+  "sampling_rate": 1.0,
+  "enabled": true,
+  "trigger_scope": "production",
+  "filters": [
+    {
+      "field": "name",
+      "operator": "=",
+      "key": "",
+      "value": "checkout_turn"
+    }
+  ],
+  "code": {
+    "model": {
+      "name": "gpt-4o-mini"
+    },
+    "messages": [
+      {
+        "role": "USER",
+        "content": "Reply: {{output}}\nDoes it answer the customer?"
+      }
+    ],
+    "variables": {
+      "output": "output"
+    },
+    "schema": [
+      {
+        "name": "answered",
+        "type": "BOOLEAN",
+        "description": "It answers."
+      }
+    ]
+  },
+  "created_at": "2026-12-01T00:00:00Z",
+  "created_by": "someone"
+}

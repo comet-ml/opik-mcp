@@ -42,6 +42,7 @@ PROMPT_NAME = "refund-answer"
 ISSUE_ID = "0199c6a4-3a4c-7f1e-9d2b-000000000050"
 ANNOTATION_QUEUE_ID = "0199c6a4-3a4c-7f1e-9d2b-000000000060"
 ANNOTATION_QUEUE_NAME = "reply-review"
+ONLINE_RULE_ID = "0199c6a4-3a4c-7f1e-9d2b-000000000070"
 ANNOTATOR_VIEW_HTML = "<script>kit.mount(({ trace }) => kit.card(trace.output));</script>"
 
 #: What the backend stores for a test suite, on the dataset's ``type`` and on
@@ -69,6 +70,7 @@ _IDS: dict[str, object] = {
     "issue_id": ISSUE_ID,
     "annotation_queue_id": ANNOTATION_QUEUE_ID,
     "annotation_queue_name": ANNOTATION_QUEUE_NAME,
+    "online_rule_id": ONLINE_RULE_ID,
     "annotator_view_html": ANNOTATOR_VIEW_HTML,
     "suite_id": SUITE_ID,
     "test_suite_method": TEST_SUITE_METHOD,

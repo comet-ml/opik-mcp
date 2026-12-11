@@ -26,6 +26,7 @@ from opik_mcp.writes.operations import (
     diagnostics,
     evaluation,
     observability,
+    online_rule,
     threads,
 )
 from opik_mcp.writes.scopes import (
@@ -33,6 +34,7 @@ from opik_mcp.writes.scopes import (
     SCOPE_ANNOTATION_QUEUE_EDIT,
     SCOPE_DATASET_EDIT,
     SCOPE_EXPERIMENT_CREATE,
+    SCOPE_ONLINE_EVALUATION_RULE_UPDATE,
     SCOPE_PROJECT_DATA_VIEW,
     SCOPE_PROMPT_CREATE,
     SCOPE_TRACE_SPAN_THREAD_ANNOTATE,
@@ -438,6 +440,54 @@ _REGISTRY: dict[str, WriteOperation] = {
         ),
         example=annotation_queue.ANNOTATION_QUEUE_UPDATE_EXAMPLE,
         failure_modes=("queue_not_found", "view_conflict"),
+    ),
+    "online_rule.create": WriteOperation(
+        name="online_rule.create",
+        validate_fn=online_rule.validate_filters,
+        prepare_fn=online_rule.prepare,
+        build_fn=online_rule.build,
+        confirm_fn=online_rule.confirm,
+        dry_run_note_fn=online_rule.dry_run_note,
+        pydantic_model=online_rule.models.OnlineRuleCreate,
+        # The trailing slash is the backend's mapped path.
+        endpoint="/v1/private/automations/evaluators/",
+        method="POST",
+        oauth_scope=SCOPE_ONLINE_EVALUATION_RULE_UPDATE,
+        supports_batch=False,
+        description=(
+            "Score a project's new traces, threads or spans with an LLM judge: "
+            "model, messages, variables, scores, sampling_rate, OQL filters."
+        ),
+        example=online_rule.ONLINE_RULE_CREATE_EXAMPLE,
+        failure_modes=(
+            "project_scope_missing",
+            "filters_invalid",
+            "variables_missing",
+            "thread_rule_variables",
+            "span_rule_cost_limit",
+        ),
+    ),
+    "online_rule.update": WriteOperation(
+        name="online_rule.update",
+        prepare_fn=online_rule.prepare_update,
+        build_fn=online_rule.build_update,
+        confirm_fn=online_rule.confirm_update,
+        dry_run_note_fn=online_rule.dry_run_note_update,
+        pydantic_model=online_rule.models.OnlineRuleUpdate,
+        endpoint="/v1/private/automations/evaluators/",
+        method="PATCH",
+        oauth_scope=SCOPE_ONLINE_EVALUATION_RULE_UPDATE,
+        supports_batch=False,
+        description="Change an online rule by id; only the fields passed change.",
+        example=online_rule.ONLINE_RULE_UPDATE_EXAMPLE,
+        failure_modes=(
+            "nothing_to_change",
+            "rule_not_found",
+            "rule_type_unsupported",
+            "filters_invalid",
+            "thread_rule_variables",
+            "span_rule_cost_limit",
+        ),
     ),
 }
 

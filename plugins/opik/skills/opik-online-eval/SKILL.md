@@ -1,6 +1,6 @@
 ---
 name: opik-online-eval
-description: Take a judge live on production traffic — create an Opik online evaluation rule (LLM-as-judge or Python metric) on a project with sampling, filters, variable mapping, and a cost cap, then confirm new traces are being scored. Works over the SDK's REST client; reads rules and score names via the MCP when connected. Returns the rule, the score name it emits, and how to watch it. Use for "score production traces", "monitor hallucinations in prod", "take this judge live", "set up an online evaluation rule", "alert me when quality drops". Not for offline experiments (use evaluate or compare) or for finding what is already broken (use diagnose).
+description: Take a judge live on production traffic — create an Opik online evaluation rule (LLM-as-judge or Python metric) on a project with sampling, filters, variable mapping, and a cost cap, then confirm new traces are being scored. Creates the rule with the MCP's write('online_rule.create') when connected, else over the SDK's REST client; reads rules and score names via the MCP. Returns the rule, the score name it emits, and how to watch it. Use for "score production traces", "monitor hallucinations in prod", "take this judge live", "set up an online evaluation rule", "alert me when quality drops". Not for offline experiments (use evaluate or compare) or for finding what is already broken (use diagnose).
 compatibility: Tested with Claude Code; works with any Agent Skills-compatible host (Cursor, VS Code Copilot, Codex). Requires Opik configured and a project that receives traces. Install the `opik` skill alongside this one — it holds the shared production and observability references; without it, this skill falls back to the public docs.
 metadata:
   last_updated: "2026-09-15"
@@ -42,10 +42,12 @@ import opik
 client = opik.Opik()
 existing = client.rest_client.automation_rule_evaluators.find_evaluators(project_id="<project_id>")
 ```
-Same name or same failure mode already there → don't create a second one; report `exists` (offer to adjust sampling/enable). When the hosted MCP is connected, `list('online_rule', project_id=…)` and `list('score_name', project_id=…)` show the same, with each rule's type, enabled flag, and sampling rate.
+Same name or same failure mode already there → don't create a second one; report `exists` (offer to adjust sampling/enable, with `write('online_rule.update', …)` when the MCP is connected). When the hosted MCP is connected, `list('online_rule', project_id=…)` and `list('score_name', project_id=…)` show the same, with each rule's type, enabled flag, and sampling rate.
 
 ### 4. Create the rule
-There is **no high-level SDK wrapper**; use the REST client. LLM-as-judge, trace scope:
+With the Opik MCP connected, LLM-as-judge rules are one call: `write('online_rule.create', {project_name, name, model, messages, variables, scores, sampling_rate, filters, max_cost_usd})`, with `scope` `trace` (default), `thread` or `span` and `filters` in the OQL of `list(<scope>, filters=…)`; `schema('online_rule.create')` has every field. To change a rule later (sampling, filters, prompt, model), `write('online_rule.update', {id, …})` with only the fields to change.
+
+Without the MCP, or for a Python-metric rule, there is **no high-level SDK wrapper**; use the REST client. LLM-as-judge, trace scope:
 ```python
 from opik.rest_api.types import (
     AutomationRuleEvaluatorWrite_LlmAsJudge,
