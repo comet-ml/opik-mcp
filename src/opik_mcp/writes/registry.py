@@ -403,6 +403,7 @@ _REGISTRY: dict[str, WriteOperation] = {
     ),
     "annotation_queue.create": WriteOperation(
         name="annotation_queue.create",
+        validate_fn=annotation_queue.validate_automation,
         prepare_fn=annotation_queue.prepare,
         build_fn=annotation_queue.build,
         decorate_fn=annotation_queue.decorate,
@@ -415,13 +416,15 @@ _REGISTRY: dict[str, WriteOperation] = {
         supports_batch=False,
         description=(
             "Create a project's annotation queue of traces or threads to review; "
-            "annotator_view sets a custom HTML view, read_skill('opik-annotate') first."
+            "annotator_view sets a custom HTML view, read_skill('opik-annotate') first; "
+            "automation routes matching items in."
         ),
         example=annotation_queue.ANNOTATION_QUEUE_CREATE_EXAMPLE,
-        failure_modes=("project_scope_missing",),
+        failure_modes=("project_scope_missing", "filters_invalid"),
     ),
     "annotation_queue.update": WriteOperation(
         name="annotation_queue.update",
+        validate_fn=annotation_queue.validate_automation,
         prepare_fn=annotation_queue.prepare,
         build_fn=annotation_queue.build,
         decorate_fn=annotation_queue.decorate,
@@ -437,7 +440,12 @@ _REGISTRY: dict[str, WriteOperation] = {
             "clear_annotator_view removes its custom view."
         ),
         example=annotation_queue.ANNOTATION_QUEUE_UPDATE_EXAMPLE,
-        failure_modes=("queue_not_found", "view_conflict"),
+        failure_modes=(
+            "queue_not_found",
+            "view_conflict",
+            "automation_conflict",
+            "filters_invalid",
+        ),
     ),
 }
 

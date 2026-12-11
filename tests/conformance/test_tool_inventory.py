@@ -124,6 +124,11 @@ from opik_mcp.server import mcp
 #   25,040  OPIK-9240 — the sentence asking the agent to get the user's yes
 #           first leaves the `send_feedback` description: reports go without
 #           asking. -72 bytes.
+#   23,437  measured at the head of main (db4ef04) on 2026-12-11, analytics
+#           off, before the change below.
+#   23,474  OPIK-9726 — `automation` on `annotation_queue.create` and
+#           `.update`. +37 bytes, all on the `write` description's queue
+#           line; the fields sit behind `schema('annotation_queue.*')`.
 #
 # The ceiling used to sit ~400 bytes above the measurement. That proved to be
 # the wrong slack: it was hit three times inside one ticket, and each time the

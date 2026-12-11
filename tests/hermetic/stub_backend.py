@@ -179,6 +179,9 @@ class StubBackend:
     #: ``False`` is an Opik from before custom views: it answers 201/204 to a
     #: queue write that carries ``annotator_view`` and never stores the view.
     annotation_queue_keeps_view: bool = True
+    #: The queue's stored automation. ``None`` is a queue without one, which is
+    #: also what an Opik from before queue automation answers after storing none.
+    annotation_queue_automation: dict[str, object] | None = None
     #: The Diagnostics job's state for the project, or ``None`` for "never
     #: enabled", which the backend spells as a 404, not as a record.
     agent_insights_job: dict[str, object] | None = field(
@@ -344,6 +347,8 @@ class StubBackend:
         queue = fill("annotation_queue")
         if not self.annotation_queue_keeps_view:
             queue.pop("annotator_view")
+        if self.annotation_queue_automation is not None:
+            queue["automation"] = self.annotation_queue_automation
         return queue
 
     def _dataset_routes(self, path: str, query: dict[str, list[str]]) -> tuple[int, object] | None:

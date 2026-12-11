@@ -88,6 +88,8 @@ Notes: on Opik Cloud without your own provider key, `model.name="opik-free-model
 
 Endpoint, if scripting outside Python: `POST /v1/private/automations/evaluators/` with the same body.
 
+To send low scores to reviewers, with the Opik MCP connected, create a queue that routes them in: `write('annotation_queue.create', {project_name, name, scope, automation: {filter_groups: ['feedback_scores.<score> < <threshold>']}})`, or give an existing queue the same `automation` with `write('annotation_queue.update', {id, automation})`.
+
 ### 5. Verify on a real trace
 ```python
 import time

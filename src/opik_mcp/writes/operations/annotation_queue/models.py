@@ -58,6 +58,22 @@ class AnnotatorView(_StrictBase):
         return summary
 
 
+class QueueAutomation(_StrictBase):
+    """Rules that add matching traces or threads to the queue as they are scored or logged."""
+
+    filter_groups: list[Annotated[str, Field(min_length=1)]] = Field(
+        min_length=1,
+        max_length=5,
+        description=(
+            "OQL strings in the language and fields of list(<scope>, filters=…); an item "
+            "matching any one group is added, e.g. ['feedback_scores.helpfulness < 0.5']."
+        ),
+    )
+    max_items_in_queue: int | None = Field(
+        default=None, ge=1, description="Stop adding once the queue holds this many items."
+    )
+
+
 class AnnotationQueueCreate(_StrictBase, _ClientIdMixin, _RequiredProjectMixin):
     """``POST /v1/private/annotation-queues``: a queue of traces or threads to review."""
 
@@ -70,6 +86,7 @@ class AnnotationQueueCreate(_StrictBase, _ClientIdMixin, _RequiredProjectMixin):
     annotators_per_item: AnnotatorsPerItem
     lock_timeout_seconds: LockTimeoutSeconds
     annotator_view: AnnotatorView | None = None
+    automation: QueueAutomation | None = None
 
 
 class AnnotationQueueUpdate(_StrictBase):
@@ -90,12 +107,24 @@ class AnnotationQueueUpdate(_StrictBase):
             "Remove the custom view; annotators see the default one. Not with annotator_view."
         ),
     )
+    automation: QueueAutomation | None = Field(
+        default=None, description="Replace the routing rules and turn routing on."
+    )
+    disable_automation: bool = Field(
+        default=False,
+        description="Stop routing items in; the rules are kept. Not with automation.",
+    )
 
     @model_validator(mode="after")
-    def _one_view_change(self) -> AnnotationQueueUpdate:
+    def _one_change_each(self) -> AnnotationQueueUpdate:
         if self.clear_annotator_view and self.annotator_view is not None:
             raise ValueError(
                 "view_conflict: pass annotator_view to set the view or "
                 "clear_annotator_view to remove it, not both."
+            )
+        if self.disable_automation and self.automation is not None:
+            raise ValueError(
+                "automation_conflict: pass automation to replace the rules or "
+                "disable_automation to stop routing, not both."
             )
         return self
