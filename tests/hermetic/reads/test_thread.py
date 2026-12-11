@@ -61,3 +61,49 @@ async def test_a_read_carries_a_link_that_opens_the_thing_it_returned(
     assert url.startswith(f"http://127.0.0.1:{backend.port}/{WORKSPACE}"), url
     assert f"/projects/{PROJECT_ID}/logs?logsType=threads&thread={THREAD_ID}" in url, url
     assert live_project_url(url), url
+
+
+def _listed_turns(backend: StubBackend) -> bool:
+    return any(
+        r.method == "GET" and r.path.endswith("/v1/private/traces") for r in backend.requests
+    )
+
+
+async def test_a_thread_read_whose_fields_name_no_message_skips_the_turns_call(
+    backend: StubBackend,
+) -> None:
+    async with stdio_session(backend) as session:
+        answer = await text(
+            session,
+            "read",
+            {
+                "entity_type": "thread",
+                "id": THREAD_ID,
+                "project_id": PROJECT_ID,
+                "fields": ["thread.id"],
+            },
+        )
+
+    assert not _listed_turns(backend)
+    marker = answer.splitlines()[1]
+    assert marker.startswith("projected:"), marker
+    assert "messages" in marker, marker
+
+
+@pytest.mark.parametrize("message_field", ["messages", '["messages"]', "moreMessages"])
+async def test_a_thread_read_whose_fields_name_a_message_still_lists_the_turns(
+    backend: StubBackend, message_field: str
+) -> None:
+    async with stdio_session(backend) as session:
+        await text(
+            session,
+            "read",
+            {
+                "entity_type": "thread",
+                "id": THREAD_ID,
+                "project_id": PROJECT_ID,
+                "fields": ["thread.id", message_field],
+            },
+        )
+
+    assert _listed_turns(backend), f"fields=[{message_field!r}] skipped the turns call"

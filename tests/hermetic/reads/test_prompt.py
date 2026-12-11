@@ -50,3 +50,31 @@ async def test_a_project_scoped_record_links_to_its_page(backend: StubBackend) -
     assert isinstance(url, str), "read('prompt') returned no url"
     assert f"/projects/{PROJECT_ID}/prompts/{PROMPT_ID}" in url, url
     assert live_project_url(url), url
+
+
+async def test_a_prompt_read_whose_fields_name_no_version_skips_the_versions_call(
+    backend: StubBackend,
+) -> None:
+    async with stdio_session(backend) as session:
+        answer = await text(
+            session, "read", {"entity_type": "prompt", "id": PROMPT_ID, "fields": ["prompt.name"]}
+        )
+
+    assert not backend.called("/versions")
+    marker = answer.splitlines()[1]
+    assert marker.startswith("projected:"), marker
+    assert "versions" in marker, marker
+
+
+@pytest.mark.parametrize("version_field", ["versions", '["versions"]', "moreVersions"])
+async def test_a_prompt_read_whose_fields_name_a_version_still_fetches_them(
+    backend: StubBackend, version_field: str
+) -> None:
+    async with stdio_session(backend) as session:
+        await text(
+            session,
+            "read",
+            {"entity_type": "prompt", "id": PROMPT_ID, "fields": ["prompt.name", version_field]},
+        )
+
+    assert backend.called("/versions"), f"fields=[{version_field!r}] skipped the versions call"

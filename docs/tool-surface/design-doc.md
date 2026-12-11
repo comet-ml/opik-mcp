@@ -88,7 +88,11 @@ project if set, tool selection, the link rule, and today's UTC date.
   On `trace`, a `fields` list that names no span key (`spans`, `moreSpans`,
   `spanBodies`, `spansTruncated`, `spansError`) skips the spans call, and the
   marker lists `spans` as omitted
-  (`test_a_trace_read_whose_fields_name_no_span_skips_the_spans_call`).
+  (`test_a_trace_read_whose_fields_name_no_span_skips_the_spans_call`). The
+  same holds for `thread` and its messages
+  (`test_a_thread_read_whose_fields_name_no_message_skips_the_turns_call`) and
+  `prompt` and its versions
+  (`test_a_prompt_read_whose_fields_name_no_version_skips_the_versions_call`).
 - A backend failure is one sentence: what was asked and what to change
   (`raise_for_status` in `src/opik_mcp/client/errors/__init__.py`). A missing record
   adds the `list('<type>', …)` call for a listable type
@@ -343,6 +347,7 @@ Boundaries:
 ## Log
 
 - 2026-12-10: a projected trace read whose fields name no span no longer calls the spans endpoint; instructions and skills send many-trace questions to `list` (OPIK-9681).
+- 2026-12-11: projected thread and prompt reads skip the messages and versions calls the same way (OPIK-9681).
 - 2026-11-23: `fields=` takes the fields of each entity's schema from opik's OpenAPI spec, so a field the backend left out is `not set` instead of refused; a daily workflow keeps the spec copy current (OPIK-8948).
 - 2026-11-06: each tool's title is repeated in its annotations, for the Connectors Directory listing; +158 bytes (#272).
 - 2026-10-23: `read_view_fn` lets an entity state a long field of its own by size on a read without `fields`; "covered by Phase 1" left the instructions (OPIK-8951).
