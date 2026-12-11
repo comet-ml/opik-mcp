@@ -48,5 +48,5 @@ async def test_a_project_scoped_record_links_to_its_page(backend: StubBackend) -
         answer = await text(session, "read", {"entity_type": "dataset", "id": SUITE_ID})
     url = payload(answer).get("url")
     assert isinstance(url, str), "read('dataset') returned no url"
-    assert f"/projects/{PROJECT_ID}/datasets/{SUITE_ID}" in url, url
+    assert f"/projects/{PROJECT_ID}/test-suites/{SUITE_ID}" in url, url
     assert live_project_url(url), url
