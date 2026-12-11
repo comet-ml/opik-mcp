@@ -761,7 +761,7 @@ def test_a_password_in_the_opik_url_is_never_printed(
 
     assert "Opik https://opik.example.com/api · workspace team" in connection.describe()
     assert (
-        connection.cost_center_link()
+        connection.cost_center_location()
         == "https://opik.example.com/team/configuration?tab=cost-center"
     )
     assert code == model_prices.EXIT_FAILED, out
@@ -954,3 +954,83 @@ def test_a_number_past_decimals_limits_stops_instead_of_crashing(
     assert code == model_prices.EXIT_INVALID, out
     assert "is not valid JSON" in out
     assert not opik.calls
+
+
+def test_a_save_lists_a_row_that_prices_nothing_as_no_price(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    alias = {
+        "model": "my-gpt",
+        "provider": "",
+        "kind": "alias",
+        "alias_of": {"model": "gpt-4o-mini", "provider": ""},
+    }
+    opik.answer(method="GET", path=PRICES, status=200, body=SAVED)
+    opik.answer(
+        method="GET", path=PRICES, status=200, body={"version": 7, "rows": [GPT_4O, ACME_X, alias]}
+    )
+    opik.answer(
+        method="PUT",
+        path=PRICES,
+        status=200,
+        body={**NOTHING_CHANGED, "version": 7, "saved": True, "created": [alias]},
+    )
+    opik.answer(method="POST", path=f"{PRICES}/resolve", status=200, body={"lines": []})
+    sheet = _sheet(tmp_path, {"rows": [{"model": "my-gpt", "same_as": {"model": "gpt-4o-mini"}}]})
+
+    code, out = run("save", sheet, "--expected-version", "6", "--rows-sha256", _sha256(sheet))
+
+    assert code == 0, out
+    assert "Checked: all 1 rows read back as sent." in out
+    assert (
+        "my-gpt · any provider: NO PRICE for spans that send no provider: they cost $0. "
+        "Run check with the provider its spans send." in out
+    )
+
+
+def test_invisible_characters_at_a_names_ends_are_dropped_like_opik_does(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    opik.answer(method="GET", path=PRICES, status=200, body=SAVED)
+    opik.answer(method="PUT", path=f"{PRICES}?dry_run=true", status=200, body=NOTHING_CHANGED)
+    sheet = _sheet(
+        tmp_path,
+        {"rows": [{"model": "\ufeffgpt-4o\u200b", "provider": "openai\u00a0", "output": 6}]},
+    )
+
+    run("preview", sheet)
+
+    rows = _put_rows(opik.sent(method="PUT", path=f"{PRICES}?dry_run=true")[0])
+    assert [(row["model"], row["provider"], row.get("output_price")) for row in rows] == [
+        ("gpt-4o", "openai", "6"),
+        ("acme-x", "acme", None),
+    ]
+
+
+def test_a_refused_api_key_has_its_own_exit_code(opik: StubOpik, run: RunScript) -> None:
+    opik.answer(
+        method="GET", path=PRICES, status=401, body={"code": 401, "message": "Unauthorized"}
+    )
+
+    code, out = run("show")
+
+    assert code == model_prices.EXIT_KEY_REFUSED, out
+    assert code != model_prices.EXIT_FORBIDDEN
+    assert "Opik refused the API key" in out
+
+
+def test_inside_comet_the_cost_center_is_the_admin_dashboard_not_the_opik_tab() -> None:
+    def where(url: str) -> object:
+        return model_prices.Connection(
+            url=url, workspace="team", api_key=None, source="environment"
+        ).cost_center_location()
+
+    assert where("https://www.comet.com/opik/api/") == (
+        "https://www.comet.com, then your avatar menu → Admin dashboard → Opik cost center"
+    )
+    assert where("https://comet.example.com/opik/api") == (
+        "https://comet.example.com, then your avatar menu → Admin dashboard → Opik cost center"
+    )
+    assert where("https://opik.example.com/api") == (
+        "https://opik.example.com/team/configuration?tab=cost-center"
+    )
