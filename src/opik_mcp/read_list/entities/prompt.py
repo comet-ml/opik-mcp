@@ -7,7 +7,7 @@ a read plus a list of a collection this small.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Final
 
 from opik_mcp.client.protocols import OpikListClient, OpikReadClient
 from opik_mcp.config import Settings
@@ -27,10 +27,16 @@ from opik_mcp.read_list.uri import opik_uri
 
 VERSIONS_INLINE_LIMIT = 100
 
+VERSIONS_KEYS: Final = ("versions", "versionsTruncated", "moreVersions", "versionsError")
 
-async def fetch(client: OpikReadClient, entity_id: str) -> dict[str, Any]:
+
+async def fetch(
+    client: OpikReadClient, entity_id: str, *, with_on_demand: bool = True
+) -> dict[str, Any]:
     """Prompt + full version list (up to ``VERSIONS_INLINE_LIMIT``)."""
     prompt = await client.get_prompt(entity_id)
+    if not with_on_demand:
+        return {"prompt": prompt}
     try:
         versions_page = await client.list_prompt_versions(
             entity_id, page=1, size=VERSIONS_INLINE_LIMIT
@@ -103,6 +109,7 @@ HANDLER = EntityHandler(
     uri_patterns=(opik_uri("prompts/{id}"),),
     link_fn=prompt_links,
     fetch_fn=fetch,
+    on_demand_keys=VERSIONS_KEYS,
     search_by_name_fn=search_by_name,
     list_fn=list_page,
     list_extra_fields=("version_count", "created_at"),
