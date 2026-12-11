@@ -39,7 +39,14 @@ from opik_mcp.read_list.errors import EntityArgValidationError
 from opik_mcp.read_list.handler import EntityHandler
 from opik_mcp.read_list.paging import short_list
 from opik_mcp.read_list.project_scope import refuse_non_uuid_project_id
-from opik_mcp.read_list.projection import FieldsError, marker, normalise, project_record, unset
+from opik_mcp.read_list.projection import (
+    FieldsError,
+    marker,
+    normalise,
+    project_record,
+    root_key,
+    unset,
+)
 from opik_mcp.read_list.registry import URI_PATTERNS, resolve_entity_type
 from opik_mcp.read_list.size import compact_json, estimate_tokens, size_header
 from opik_mcp.read_list.uri import InvalidURI, is_uuid, looks_like_opik_link, looks_like_uri
@@ -222,6 +229,12 @@ async def run_read(
         if to_time is not None:
             extra[window.end_kwarg] = to_time[:10] if window.day_truncated else to_time
 
+    if handler.on_demand_keys:
+        wanted_fields = normalise(fields)
+        extra["with_on_demand"] = wanted_fields is None or any(
+            root_key(field) in handler.on_demand_keys for field in wanted_fields
+        )
+
     # A read can be several backend calls (a trace and its spans, a project and
     # its metrics), so the connection is owned for the span of this call and
     # every leg reuses it.
@@ -261,6 +274,9 @@ async def run_read(
         try:
             declared = record_shapes.for_read(handler)
             projected, kept, omitted = project_record(data, wanted, whole=whole, declared=declared)
+            if extra.get("with_on_demand") is False:
+                # Not fetched is still omitted: the caller must learn it is there.
+                omitted = (handler.on_demand_keys[0], *omitted)
         except FieldsError as e:
             # Which paths are valid is a fact about the record, so this is the
             # earliest the refusal can be written — and it is written with the

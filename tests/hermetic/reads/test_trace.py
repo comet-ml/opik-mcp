@@ -91,3 +91,29 @@ async def test_a_trace_read_asks_for_slim_spans_and_a_whole_trace(backend: StubB
 
     assert backend.one("/v1/private/spans").query["truncate"] == ["true"]
     assert "truncate" not in backend.one(f"/v1/private/traces/{TRACE_ID}").query
+
+
+async def test_a_trace_read_whose_fields_name_no_span_skips_the_spans_call(
+    backend: StubBackend,
+) -> None:
+    async with stdio_session(backend) as session:
+        answer = await text(
+            session, "read", {"entity_type": "trace", "id": TRACE_ID, "fields": ["trace.input"]}
+        )
+
+    assert not backend.called("/v1/private/spans")
+    marker = answer.splitlines()[1]
+    assert marker.startswith("projected:"), marker
+    assert "spans" in marker, marker
+
+
+@pytest.mark.parametrize("span_field", ["spans", '["spans"]', "moreSpans"])
+async def test_a_trace_read_whose_fields_name_a_span_still_fetches_them(
+    backend: StubBackend, span_field: str
+) -> None:
+    async with stdio_session(backend) as session:
+        await call(
+            session, "read", entity_type="trace", id=TRACE_ID, fields=["trace.name", span_field]
+        )
+
+    assert backend.called("/v1/private/spans"), f"fields=[{span_field!r}] skipped the spans call"

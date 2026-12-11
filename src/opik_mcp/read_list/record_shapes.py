@@ -70,11 +70,12 @@ def for_list(handler: EntityHandler) -> DeclaredFields:
 
 def for_read(handler: EntityHandler) -> DeclaredFields:
     schema, key = handler.read_record_schema, handler.read_record_key
+    on_demand = DeclaredFields(paths=frozenset(handler.on_demand_keys))
     if schema is None:
-        return NOTHING_DECLARED
+        return on_demand
     if key is None:
-        return declared(schema, prefix="")
-    return declared(schema, prefix=f"{key}.") | DeclaredFields(paths=frozenset({key}))
+        return declared(schema, prefix="") | on_demand
+    return declared(schema, prefix=f"{key}.") | DeclaredFields(paths=frozenset({key})) | on_demand
 
 
 def reset_for_tests() -> None:

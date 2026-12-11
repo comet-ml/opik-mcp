@@ -36,6 +36,7 @@ from __future__ import annotations
 import difflib
 import json
 import os.path
+import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -282,6 +283,17 @@ class _Quoted:
 _Segment = str | _Quoted
 
 _NEEDS_QUOTING: Final = frozenset('.[]"')
+
+
+def root_key(path: str) -> str:
+    """The top-level key a field path starts at, in either of its spellings."""
+    segments = _segments(path)
+    if not segments:
+        return ""
+    first = segments[0]
+    if isinstance(first, _Quoted):
+        return first.key
+    return re.split(r"[.\[]", first, maxsplit=1)[0]
 
 
 def _segments(path: str) -> tuple[_Segment, ...]:
@@ -594,6 +606,7 @@ __all__ = [
     "offered",
     "project_record",
     "record_paths",
+    "root_key",
     "row_fields",
     "unset",
 ]
