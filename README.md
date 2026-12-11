@@ -870,6 +870,8 @@ backend response.
 | `agent_insights_issue.reopen` | Put a resolved or closed Diagnostics issue back on the open list. |
 | `annotation_queue.create` | Create a project's annotation queue, optionally with a custom annotator view. |
 | `annotation_queue.update` | Change an annotation queue; set, replace or clear its annotator view. |
+| `online_rule.create` | Score a project's new traces, threads or spans with an LLM judge (online evaluation rule). |
+| `online_rule.update` | Change an online evaluation rule; only the fields passed change. |
 
 ```python
 write(

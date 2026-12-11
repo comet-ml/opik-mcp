@@ -23,6 +23,7 @@ SCOPE_EXPERIMENT_CREATE: Final = "experiment_create"
 SCOPE_PROJECT_DATA_VIEW: Final = "project_data_view"
 SCOPE_ANNOTATION_QUEUE_CREATE: Final = "annotation_queue_create"
 SCOPE_ANNOTATION_QUEUE_EDIT: Final = "annotation_queue_edit"
+SCOPE_ONLINE_EVALUATION_RULE_UPDATE: Final = "online_evaluation_rule_update"
 
 
 ALL_WRITE_SCOPES: Final[frozenset[str]] = frozenset(
@@ -35,6 +36,7 @@ ALL_WRITE_SCOPES: Final[frozenset[str]] = frozenset(
         SCOPE_PROJECT_DATA_VIEW,
         SCOPE_ANNOTATION_QUEUE_CREATE,
         SCOPE_ANNOTATION_QUEUE_EDIT,
+        SCOPE_ONLINE_EVALUATION_RULE_UPDATE,
     }
 )
 
@@ -45,6 +47,7 @@ __all__ = [
     "SCOPE_ANNOTATION_QUEUE_EDIT",
     "SCOPE_DATASET_EDIT",
     "SCOPE_EXPERIMENT_CREATE",
+    "SCOPE_ONLINE_EVALUATION_RULE_UPDATE",
     "SCOPE_PROJECT_DATA_VIEW",
     "SCOPE_PROMPT_CREATE",
     "SCOPE_TRACE_SPAN_THREAD_ANNOTATE",
