@@ -9,6 +9,7 @@ import json
 import os
 import shlex
 import sys
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -72,6 +73,11 @@ EXIT_INVALID = 2
 EXIT_CONFLICT = 3
 EXIT_FORBIDDEN = 4
 EXIT_UNAVAILABLE = 5
+EXIT_KEY_REFUSED = 6
+# Opik saves a name without the whitespace, control and invisible characters at its ends
+# (CustomModelPriceValidator.stripInvisible). Python's strip() keeps a zero-width space or a byte
+# order mark, so a pasted name would match no saved row and never reach the list.
+INVISIBLE_CATEGORIES = frozenset({"Cc", "Cf", "Zs", "Zl", "Zp"})
 
 
 def say(text: str = "") -> None:
@@ -126,12 +132,18 @@ class Connection:
     def is_cloud(self) -> bool:
         return urllib.parse.urlparse(self.url).hostname in CLOUD_HOSTS
 
-    def cost_center_link(self) -> str | None:
+    def cost_center_location(self) -> str | None:
         base = self.shown_url
         if not base.endswith("/api"):
             return None
+        site = base.removesuffix("/api")
+        # Inside Comet, Opik serves under /opik and hides its own Cost center tab: the page is
+        # Comet's admin dashboard, whose address needs an organization id this API never gives.
+        if site.endswith("/opik"):
+            comet = site.removesuffix("/opik")
+            return f"{comet}, then your avatar menu → Admin dashboard → Opik cost center"
         workspace = urllib.parse.quote(self.workspace)
-        return f"{base.removesuffix('/api')}/{workspace}/configuration?tab=cost-center"
+        return f"{site}/{workspace}/configuration?tab=cost-center"
 
 
 def connection_from_sdk() -> Connection | None:
@@ -245,7 +257,8 @@ def stop_for(error: OpikError, connection: Connection, *, writing: bool = False)
         )
     if error.status == 401:
         return Stop(
-            "Opik refused the API key. Run `opik configure`, or set OPIK_API_KEY.", EXIT_FORBIDDEN
+            "Opik refused the API key. Run `opik configure`, or set OPIK_API_KEY.",
+            EXIT_KEY_REFUSED,
         )
     if error.status == 403:
         who = (
@@ -292,14 +305,23 @@ def plain(value: Decimal) -> str:
     return "0" if text in ("-0", "") else text
 
 
+def strip_invisible(value: str) -> str:
+    start, end = 0, len(value)
+    while start < end and unicodedata.category(value[start]) in INVISIBLE_CATEGORIES:
+        start += 1
+    while end > start and unicodedata.category(value[end - 1]) in INVISIBLE_CATEGORIES:
+        end -= 1
+    return value[start:end]
+
+
 def model_key(model: str) -> str:
-    name = model.strip()
+    name = strip_invisible(model)
     slash = name.find("/")
     return (name[slash + 1 :] if slash != -1 else name).strip().lower()
 
 
 def provider_key(provider: str, model: str) -> str:
-    name = provider.strip().lower()
+    name = strip_invisible(provider).lower()
     if not name:
         slash = model.find("/")
         prefix = model[:slash].strip().lower() if slash > 0 else ""
@@ -360,8 +382,8 @@ def parse_row(raw: object, position: int, default_unit: str) -> SheetRow:
     if not data:
         row.errors.append("each row must be a JSON object")
         return row
-    row.model = as_str(data.get("model")).strip()
-    row.provider = as_str(data.get("provider")).strip()
+    row.model = strip_invisible(as_str(data.get("model")))
+    row.provider = strip_invisible(as_str(data.get("provider")))
     skip = data.get("skip")
     if skip:
         row.skip = as_str(skip) or "skipped"
@@ -408,14 +430,14 @@ def parse_row(raw: object, position: int, default_unit: str) -> SheetRow:
             isinstance(target.get(name), (str, type(None))) for name in ("model", "provider")
         ):
             row.errors.append("same_as must be an object whose model and provider are text")
-        elif not as_str(target.get("model")).strip():
+        elif not strip_invisible(as_str(target.get("model"))):
             row.errors.append("same_as needs the model it prices like")
         elif row.prices:
             row.errors.append("a row priced like another model can't have its own prices")
         else:
             row.same_as = {
-                "model": as_str(target.get("model")).strip(),
-                "provider": as_str(target.get("provider")).strip(),
+                "model": strip_invisible(as_str(target.get("model"))),
+                "provider": strip_invisible(as_str(target.get("provider"))),
             }
     elif not row.prices and not row.errors:
         row.errors.append("no price in this row")
@@ -750,7 +772,7 @@ def preview(connection: Connection, path: str) -> Plan:
 
 
 def alias_target_key(target: Json) -> Key:
-    model = as_str(target.get("model")).strip()
+    model = strip_invisible(as_str(target.get("model")))
     return model, provider_key(as_str(target.get("provider")), model)
 
 
@@ -805,6 +827,13 @@ def effective_rates(connection: Connection, plan: Plan) -> EffectiveRates:
         rates = rates_of(lines)
         if rates:
             effective.lines.append(f"  {name_of(row)}: {rates}")
+        elif as_str(row.get("provider")):
+            effective.lines.append(f"  {name_of(row)}: NO PRICE: new spans cost $0.")
+        else:
+            effective.lines.append(
+                f"  {name_of(row)}: NO PRICE for spans that send no provider: they cost $0. "
+                "Run check with the provider its spans send."
+            )
     return effective
 
 
@@ -863,9 +892,9 @@ def save(connection: Connection, path: str, expected_version: int, rows_sha256: 
             "The prices are saved; run check for these models to see their rates."
         )
     say("Spans logged before keep their cost. Every Opik server uses the new prices within 60 s.")
-    link = connection.cost_center_link()
-    if link:
-        say(f"Cost center: {link}")
+    place = connection.cost_center_location()
+    if place:
+        say(f"Cost center: {place}")
 
 
 def show(connection: Connection) -> None:
@@ -876,9 +905,9 @@ def show(connection: Connection) -> None:
     for row in rows:
         note = f'   note: "{as_str(row.get("note"))}"' if as_str(row.get("note")) else ""
         say(f"  {name_of(row)}: {prices_of(row)}{note}")
-    link = connection.cost_center_link()
-    if link:
-        say(f"Cost center: {link}")
+    place = connection.cost_center_location()
+    if place:
+        say(f"Cost center: {place}")
 
 
 def how_priced(answer: Json, provider: str) -> str:

@@ -3,8 +3,8 @@ name: opik-price
 description: Upload an organization's own model prices to Opik's Cost center from a price sheet in any format (Excel, CSV, PDF, an email or a pasted rate card), so Opik estimates span costs at the prices the organization really pays (negotiated discounts, fine-tuned or self-hosted models) instead of public list prices. Maps the sheet's columns, converts units to dollars per 1M tokens, previews what will change (updates, new models, errors, skipped rows), saves only after the user confirms, then reads the prices back. Uses its bundled script against the Opik REST API, because the Opik MCP has no price tools yet. Use for "upload our model prices", "import this rate card into Opik", "set our negotiated price for gpt-4o", "add a price for our fine-tuned model", "Opik's costs are wrong, here are our real prices". Not for adding tracing (use instrument) or for explaining one trace's cost (use explain).
 compatibility: Tested with Claude Code; works with any Agent Skills-compatible host that can run Python 3.9+ in a shell. Requires Opik 2.4.4 or later with custom model prices turned on (on a self-hosted Opik, `TOGGLE_MODEL_PRICES_ENABLED=true`) and, to preview or save, an API key of an admin of the workspace's organization. Reads the Opik URL, API key and workspace the way the Opik SDK does (`opik configure`, `~/.opik.config`, or `OPIK_URL_OVERRIDE`, `OPIK_API_KEY`, `OPIK_WORKSPACE`).
 metadata:
-  last_updated: "2026-12-09"
-  source_commit: "d14b1c1c2b3d087a9a8445ab995cf468b5ac567e"
+  last_updated: "2026-12-11"
+  source_commit: "4b89f15ff5fe17746517db8448154130eb8ab37c"
   argument-hint: "[path to the price sheet, or paste the prices]"
 ---
 
@@ -28,7 +28,7 @@ Operate: **read the whole sheet, let the script convert units, preview before sa
 
 ## Activation — the only in-scope work
 
-The Opik MCP has no price tools, so reading and saving prices always goes through this script and Opik's REST API; tell the user so once. Where the MCP helps (finding the names spans send, step 3), use it first. The script is `scripts/model_prices.py` in this skill's folder; run it with `python3`. It needs only the Python standard library. It prints the Opik URL and workspace it uses on every run, and never the API key. Exit codes: 0 done, 1 failed (the message says whether to try again), 2 invalid rows (or a rows file changed since its preview), 3 someone saved in between, 4 not allowed, 5 prices turned off or Opik too old.
+The Opik MCP has no price tools, so reading and saving prices always goes through this script and Opik's REST API; tell the user so once. Where the MCP helps (finding the names spans send, step 3), use it first. The script is `scripts/model_prices.py` in this skill's folder; run it with `python3`. It needs only the Python standard library. It prints the Opik URL and workspace it uses on every run, and never the API key. Exit codes: 0 done, 1 failed (the message says whether to try again), 2 invalid rows (or a rows file changed since its preview), 3 someone saved in between, 4 not allowed, 5 prices turned off or Opik too old, 6 API key refused.
 
 ### 1. Check the connection
 `python3 <skill>/scripts/model_prices.py show` — the Opik and workspace, the price list version and the rows saved now. Confirm it is the Opik and workspace the user means. A non-zero exit is a blocker.
@@ -70,7 +70,7 @@ Write it in a temporary folder, never in the user's repository:
 - **Errors:** fix the row, or mark it `skip` with the reason, and preview again. Nothing saves while one remains.
 - **`price_out_of_range`** (over 10× or under a tenth of the built-in price) almost always means a wrong unit. Check the unit before going on.
 - **`priced_per_unit`:** Opik prices this model per second or per character, so the row would change nothing. Mark it `skip` with that reason.
-- **`name_normalized`:** a note, not a problem. Opik saved a name in another form: a model name without the spaces or invisible characters at its ends, or a provider in its own spelling (`google_ai` as `gemini`). Leave the file as it is.
+- **`name_normalized`:** a note, not a problem. Opik saved a provider in its own spelling (`google_ai` as `gemini`). Leave the file as it is. The script already drops spaces and invisible characters at a name's ends, the way Opik does.
 - **`shadows_builtin`:** a `same_as` row replaces the built-in price of a model Opik knows. Say so in the preview.
 - **`provider_unpriced` and `no_base`** are expected for a custom model. Say once that only these rates will price it.
 
@@ -80,9 +80,10 @@ Show the user the preview: each change with its sheet reference, totals, skipped
 Only after the yes, run the save command the preview printed. It carries the rows file's fingerprint, so a file changed after the preview is refused (exit 2): preview again and ask again. It saves only if the list is still at the previewed version, then reads every row back and prints what new spans of each model will be charged per rate, and whether each rate is the organization's or the built-in one.
 - Exit 3: someone saved in between and nothing was saved. Preview again, show what changed, and ask again.
 - When the script says Opik didn't say how new spans of a model are priced, the prices are saved; run `check` for those models and report their rates.
+- `NO PRICE` after a save: the row is saved, but new spans with that name and provider still cost $0, most often an alias whose model is priced under another provider. Say so; naming that provider in `same_as` fixes it after a new preview and yes.
 
 ### 7. Report
-Version saved; counts (updated, added, unchanged, skipped, errors); the rows that changed, before → after; skipped rows with reasons; the Cost center link the script printed. Say that the prices apply to new spans only, and that the Cost center page shows them and their history.
+Version saved; counts (updated, added, unchanged, skipped, errors); the rows that changed, before → after; skipped rows with reasons; where the script says the Cost center page is. Say that the prices apply to new spans only, and that the Cost center page shows them and their history.
 
 ## Blockers
 
@@ -91,14 +92,16 @@ Stop at the **earliest** and return **exactly one** next step:
 - Exit 1 that says to try again, twice in a row → "Opik couldn't answer just now. Rerun `/opik-price` in a few minutes."
 - Exit 5 on Opik Cloud, where it only means prices are turned off → "Custom model prices aren't available on Opik Cloud yet, so there is nowhere to save these prices. Nothing was changed."
 - Exit 5 on any other Opik → the script's reason, as one step: "Whoever runs this Opik sets `TOGGLE_MODEL_PRICES_ENABLED=true` on opik-backend (upgrading to Opik 2.4.4 or later first if it is older), then rerun `/opik-price`."
-- Exit 4 → "Only an admin of the workspace's organization can preview and save prices. Ask one to run this, or to make you an admin."
+- Exit 4 on preview or save → "Only an admin of the workspace's organization can preview and save prices. Ask one to run this, or to make you an admin."
+- Exit 4 on show or check → "This API key can't read workspace <workspace>. Check `OPIK_WORKSPACE`, or use a key of someone in it."
+- Exit 6 → "Opik refused the API key. Run `opik configure` (or set `OPIK_API_KEY`) with a current key, then rerun `/opik-price`."
 - The prices aren't in US dollars → "Opik stores prices in dollars. Give me the exchange rate to use, or a price sheet in dollars."
 - A discount with no prices ("20% off list") → "Opik needs a price per model. List the models and their prices, or the prices after the discount."
 - No prices found → "I found no model prices in <file>. Which table or page has them?"
 
 ## Output
 
-**User-facing:** a short message — the saved version and counts, a compact table of what changed, skipped rows with reasons, the Cost center link, and that only new spans use the prices. Not JSON.
+**User-facing:** a short message — the saved version and counts, a compact table of what changed, skipped rows with reasons, where the Cost center page is, and that only new spans use the prices. Not JSON.
 
 **Underneath**, one shape:
 - `status`: `saved` | `nothing_to_save` | `cancelled` | `blocked`
