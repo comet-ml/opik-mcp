@@ -141,7 +141,7 @@ async def test_a_failed_read_back_still_reports_the_write_as_done(
     assert out["ok"] is True
     assert "warning" in out
     assert "did not store" not in str(out["warning"]), "an unread view is not a dropped one"
-    assert "view read-back failed" in caplog.text
+    assert "read-back failed" in caplog.text
 
 
 @pytest.mark.anyio
@@ -228,3 +228,164 @@ async def test_a_view_over_the_backend_cap_is_refused_without_echoing_it() -> No
         )
     assert "string_too_long" in str(refused.value)
     assert html not in str(refused.value)
+
+
+LOW_SCORES = {"field": "feedback_scores", "operator": "<", "key": "claim_complete", "value": "1"}
+
+
+@pytest.mark.anyio
+async def test_a_queue_automation_goes_out_as_filter_groups_and_is_read_back() -> None:
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        post = mock.post(QUEUES).mock(return_value=httpx.Response(201))
+        mock.get(f"{QUEUES}/{QUEUE_ID}").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    **_queue(with_view=False),
+                    "automation": {"enabled": True, "filter_groups": [[LOW_SCORES]]},
+                },
+            )
+        )
+        out = await _write(
+            "annotation_queue.create",
+            {
+                "id": QUEUE_ID,
+                "project_id": PROJECT_ID,
+                "name": "q",
+                "scope": "thread",
+                "automation": {
+                    "filter_groups": ["feedback_scores.claim_complete < 1"],
+                    "max_items_in_queue": 50,
+                },
+            },
+        )
+    sent = json.loads(post.calls.last.request.content)
+    assert sent["automation"] == {
+        "enabled": True,
+        "filter_groups": [[LOW_SCORES]],
+        "max_items_in_queue": 50,
+    }
+    assert "warning" not in out
+
+
+@pytest.mark.anyio
+async def test_a_backend_that_drops_the_automation_is_named_in_the_answer() -> None:
+    """Released Opik before queue automation ignores the field and answers 201."""
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        mock.post(QUEUES).mock(return_value=httpx.Response(201))
+        mock.get(f"{QUEUES}/{QUEUE_ID}").mock(
+            return_value=httpx.Response(200, json=_queue(with_view=False))
+        )
+        out = await _write(
+            "annotation_queue.create",
+            {
+                "id": QUEUE_ID,
+                "project_id": PROJECT_ID,
+                "name": "q",
+                "scope": "trace",
+                "automation": {"filter_groups": ["feedback_scores.claim_complete < 1"]},
+            },
+        )
+    assert out["ok"] is True
+    assert "did not store the automation" in str(out["warning"])
+
+
+@pytest.mark.anyio
+async def test_a_filter_group_with_a_field_the_scope_lacks_is_refused_before_the_queue_exists() -> (
+    None
+):
+    with (
+        respx.mock(base_url=OPIK_BASE) as mock,
+        pytest.raises(ValidationFailedError, match="filters_invalid"),
+    ):
+        await _write(
+            "annotation_queue.create",
+            {
+                "project_id": PROJECT_ID,
+                "name": "q",
+                "scope": "trace",
+                "automation": {"filter_groups": ["number_of_messages > 2"]},
+            },
+        )
+    assert not mock.calls
+
+
+def _thread_queue(**extra: object) -> dict[str, object]:
+    return {**_queue(with_view=False), "scope": "thread", **extra}
+
+
+@pytest.mark.anyio
+async def test_an_update_replaces_the_automation_and_reads_it_back() -> None:
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        get = mock.get(f"{QUEUES}/{QUEUE_ID}").mock(
+            return_value=httpx.Response(
+                200,
+                json=_thread_queue(automation={"enabled": True, "filter_groups": [[LOW_SCORES]]}),
+            )
+        )
+        patch = mock.patch(f"{QUEUES}/{QUEUE_ID}").mock(return_value=httpx.Response(204))
+        out = await _write(
+            "annotation_queue.update",
+            {
+                "id": QUEUE_ID,
+                "automation": {"filter_groups": ["feedback_scores.claim_complete < 1"]},
+            },
+        )
+    assert json.loads(patch.calls.last.request.content) == {
+        "automation": {"enabled": True, "filter_groups": [[LOW_SCORES]]}
+    }
+    assert get.call_count == 2, "the scope lookup before the write and the read-back after"
+    assert "warning" not in out
+
+
+@pytest.mark.anyio
+async def test_disabling_the_automation_keeps_its_rules_and_reads_nothing_back() -> None:
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        get = mock.get(f"{QUEUES}/{QUEUE_ID}").mock(
+            return_value=httpx.Response(200, json=_thread_queue())
+        )
+        patch = mock.patch(f"{QUEUES}/{QUEUE_ID}").mock(return_value=httpx.Response(204))
+        out = await _write("annotation_queue.update", {"id": QUEUE_ID, "disable_automation": True})
+    assert json.loads(patch.calls.last.request.content) == {"automation": {"enabled": False}}
+    assert get.call_count == 1, "only the lookup before the write"
+    assert out["ok"] is True
+
+
+@pytest.mark.anyio
+async def test_an_update_whose_filters_do_not_fit_the_queue_scope_is_refused_before_the_write() -> (
+    None
+):
+    """``name`` is a trace field: the group compiles, but not for a thread queue."""
+    with respx.mock(base_url=OPIK_BASE, assert_all_called=False) as mock:
+        mock.get(f"{QUEUES}/{QUEUE_ID}").mock(
+            return_value=httpx.Response(200, json=_thread_queue())
+        )
+        patch = mock.patch(f"{QUEUES}/{QUEUE_ID}").mock(return_value=httpx.Response(204))
+        with pytest.raises(ValidationFailedError, match="filters_invalid"):
+            await _write(
+                "annotation_queue.update",
+                {"id": QUEUE_ID, "automation": {"filter_groups": ['name = "claims_turn"']}},
+            )
+    assert not patch.called
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("data", "code"),
+    [
+        (
+            {
+                "automation": {"filter_groups": ["feedback_scores.x < 1"]},
+                "disable_automation": True,
+            },
+            "automation_conflict",
+        ),
+        ({"automation": {"filter_groups": ["no_such_field = 1"]}}, "filters_invalid"),
+    ],
+)
+async def test_an_automation_update_the_operation_can_rule_out_sends_nothing(
+    data: dict[str, object], code: str
+) -> None:
+    with respx.mock(base_url=OPIK_BASE) as mock, pytest.raises(ValidationFailedError, match=code):
+        await _write("annotation_queue.update", {"id": QUEUE_ID, **data})
+    assert not mock.calls

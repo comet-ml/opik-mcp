@@ -34,6 +34,13 @@ def _drops_views(stub: StubBackend) -> None:
     stub.annotation_queue_keeps_view = False
 
 
+LOW_SCORES = {"field": "feedback_scores", "operator": "<", "key": "helpfulness", "value": "0.5"}
+
+
+def _keeps_the_automation(stub: StubBackend) -> None:
+    stub.annotation_queue_automation = {"enabled": True, "filter_groups": [[LOW_SCORES]]}
+
+
 CASES: tuple[WriteCase, ...] = (
     WriteCase(
         case_id="annotation_queue.create",
@@ -62,6 +69,33 @@ CASES: tuple[WriteCase, ...] = (
         extra_keys=frozenset({"annotator_url"}),
     ),
     WriteCase(
+        case_id="annotation_queue.create-routes-low-scores-in",
+        operation="annotation_queue.create",
+        data={
+            "id": ANNOTATION_QUEUE_ID,
+            "project_name": PROJECT_NAME,
+            "name": "low-scores",
+            "scope": "thread",
+            "automation": {"filter_groups": ["feedback_scores.helpfulness < 0.5"]},
+        },
+        sent=(
+            Sent(
+                "POST",
+                "/v1/private/annotation-queues",
+                {
+                    "id": ANNOTATION_QUEUE_ID,
+                    "project_id": PROJECT_ID,
+                    "name": "low-scores",
+                    "scope": "thread",
+                    "automation": {"enabled": True, "filter_groups": [[LOW_SCORES]]},
+                },
+            ),
+        ),
+        url_suffix=f"{QUEUES}/{ANNOTATION_QUEUE_ID}",
+        arrange=_keeps_the_automation,
+        extra_keys=frozenset({"annotator_url"}),
+    ),
+    WriteCase(
         case_id="annotation_queue.update-clears-the-view",
         operation="annotation_queue.update",
         data={"id": ANNOTATION_QUEUE_ID, "clear_annotator_view": True},
@@ -73,6 +107,24 @@ CASES: tuple[WriteCase, ...] = (
             ),
         ),
         url_suffix=f"{QUEUES}/{ANNOTATION_QUEUE_ID}",
+        extra_keys=frozenset({"annotator_url"}),
+    ),
+    WriteCase(
+        case_id="annotation_queue.update-replaces-the-automation",
+        operation="annotation_queue.update",
+        data={
+            "id": ANNOTATION_QUEUE_ID,
+            "automation": {"filter_groups": ["feedback_scores.helpfulness < 0.5"]},
+        },
+        sent=(
+            Sent(
+                "PATCH",
+                f"/v1/private/annotation-queues/{ANNOTATION_QUEUE_ID}",
+                {"automation": {"enabled": True, "filter_groups": [[LOW_SCORES]]}},
+            ),
+        ),
+        url_suffix=f"{QUEUES}/{ANNOTATION_QUEUE_ID}",
+        arrange=_keeps_the_automation,
         extra_keys=frozenset({"annotator_url"}),
     ),
     WriteCase(

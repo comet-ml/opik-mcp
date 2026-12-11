@@ -44,9 +44,20 @@ default is not added: a queue also holds playground and experiment traces.
 
 - `annotation_queue.create`: `name`, `scope`, project (`project_id` or
   `project_name`), optional `id`, instructions, feedback definitions,
-  annotators per item, lock timeout and `annotator_view`.
+  annotators per item, lock timeout, `annotator_view` and `automation`.
+- `automation` is `{filter_groups, max_items_in_queue}`: one to five OQL
+  strings in the language and fields of `list(<scope>, filters=…)`, for the
+  queue's trace or thread scope. An item matching any one group is added as it
+  is logged or scored (`feedback_scores.helpfulness < 0.5` routes low scores
+  in), until the queue holds `max_items_in_queue`. A filter mistake is refused
+  before the queue is created.
 - `annotation_queue.update`: `id` plus any of the editable fields. Only the
   fields passed change. `clear_annotator_view: true` removes the view.
+  `automation` replaces the routing rules and turns routing on;
+  `disable_automation: true` stops routing and keeps the rules. There is no way
+  to delete them. Passing both is refused (`automation_conflict`). The groups
+  are checked against the queue's own scope before the write; a dry run, which
+  reads nothing, says they will be.
 - `annotator_view` is `{html, kit_version, summary}`: html up to 200,000
   characters, `kit_version` 1 (the default). The limits are checked before
   anything is sent.
@@ -57,12 +68,13 @@ default is not added: a queue also holds playground and experiment traces.
   an `id` answers with the `id` the backend chose, read from the response's
   `Location`.
 - A name several projects share lists each queue with its project.
-- A write that carried html reads the queue back. When the view is not there,
-  the answer is still `ok` and adds a `warning` that this Opik did not store
-  it. When the read-back fails, the `warning` says the view could not be
-  confirmed.
+- A write that carried html or an automation reads the queue back. When
+  either is not there, the answer is still `ok` and adds a `warning` that this
+  Opik did not store it. When the read-back fails, the `warning` says it could
+  not be confirmed.
 
-There is no delete, for queues or their items, and no way to add items yet.
+There is no delete, for queues or their items, and no way to add items by hand
+yet.
 
 ### Authoring a view
 
@@ -92,7 +104,16 @@ write        -> writes/registry.py ("annotation_queue.*")
   `confirm_fn`, which the dispatcher runs after a write the backend accepted.
   It takes the queue id from the request, or from the response's `Location`
   for a create without one, and adds it and its link; it reads the queue back
-  only when html was sent.
+  only when html or an automation was sent.
+- The automation's groups: `validate_automation` compiles each with
+  `compile_filters` against the trace or thread vocabulary, and `build` sends
+  them as the backend's `filter_groups` with `enabled: true`. An update does not
+  carry the scope, so `validate_automation` only checks that some scope accepts
+  each group, `prepare` checks them against the scope of the queue it already
+  reads for the link, and `build` compiles each in the first scope that accepts
+  it: a field both scopes know compiles the same in each.
+- Stopping routing: `build` sends `{"automation": {"enabled": false}}`. The
+  backend keeps the stored groups when `filter_groups` is absent.
 
 ## Decisions
 
@@ -103,6 +124,12 @@ write        -> writes/registry.py ("annotation_queue.*")
 - The read-back after a write: every released Opik before custom views ignores
   `annotator_view` and answers 2xx, so without it an agent reports a dropped
   view as saved. It runs only when html was sent (OPIK-8951).
+- On an update the scope check runs in `prepare`, not before any call: the
+  scope picks the filter fields and only the queue knows it. The backend
+  checks again, so a failed lookup costs the early refusal, not correctness
+  (OPIK-9726).
+- Filter groups are OQL strings, as on `list`, rather than the backend's
+  filter arrays, so a filter tried on `list` works on the queue (2026-12-11).
 - Write scope is create and update. Adding items is a separate change; delete
   stays out, as for every other operation ([writes](../writes/design-doc.md)).
 - The models sit in `annotation_queue/models.py`, a module of models only on
@@ -118,7 +145,7 @@ write        -> writes/registry.py ("annotation_queue.*")
   `test_a_read_view_shapes_a_read_without_fields_only`.
 - The queue filter keeps every source:
   `test_a_filter_on_an_annotation_queue_gets_no_sdk_default_on_top`.
-- Writes, clearing, the read-back, refusals:
+- Writes, clearing, the automation, the read-back, refusals:
   `tests/writes/test_annotation_queue.py`, and over stdio and HTTP
   `tests/hermetic/writes/test_annotation_queue.py`.
 - The description's claims: `tests/hermetic/test_description_claims.py`.
@@ -128,4 +155,5 @@ write        -> writes/registry.py ("annotation_queue.*")
 
 ## Log
 
+- 2026-12-11: `annotation_queue.create` and `.update` take `automation`, and `.update` takes `disable_automation`, so low judge scores can be routed into a queue from the MCP (OPIK-9726).
 - 2026-10-23: annotation queues readable and writable, with custom annotator views and the `opik-annotate` skill (OPIK-8951).
