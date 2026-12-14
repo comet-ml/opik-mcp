@@ -261,6 +261,8 @@ class AnalyticsClient:
             # Tells comet-stats to mark `on_prem=False` and skip IP enrichment;
             # matches the `OLLIE_SOURCE` / opik.sh convention.
             common["source"] = self._settings.opik_mcp_analytics_source
+        if self._settings.opik_mcp_deployment:
+            common["deployment"] = self._settings.opik_mcp_deployment
         # Process-stable Opik destination class (computed once in __init__),
         # stamped on every event so BI can split cloud / self-hosted without
         # joining back to server_started.

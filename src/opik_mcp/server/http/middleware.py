@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from urllib.parse import urlparse
 
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
@@ -16,6 +17,7 @@ from opik_mcp.identity.context import (
     classify_bearer,
     inbound_authorization,
     inbound_mcp_session_id,
+    inbound_ui_base,
     inbound_workspace,
     resolved_workspace_name,
     settings_auth_mode,
@@ -77,6 +79,33 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
         if _is_unauth_path(path):
             return await call_next(request)
 
+        settings = get_settings()
+        if settings.opik_mcp_auth == "required":
+            return await self._authenticate_and_forward(request, call_next)
+        derived_ui_base = None if settings.opik_mcp_public_ui_url else request_ui_base(request)
+        ui_base_token = inbound_ui_base.set(derived_ui_base)
+        try:
+            if request.headers.get("authorization"):
+                return await self._authenticate_and_forward(request, call_next)
+            return await self._forward_without_credentials(request, call_next)
+        finally:
+            inbound_ui_base.reset(ui_base_token)
+
+    async def _forward_without_credentials(
+        self, request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
+        """Serve a request that carries no credentials (``OPIK_MCP_AUTH=none`` only)."""
+        workspace_token = inbound_workspace.set(request.headers.get("comet-workspace"))
+        session_id_token = inbound_mcp_session_id.set(request.headers.get("mcp-session-id"))
+        try:
+            return await call_next(request)
+        finally:
+            inbound_workspace.reset(workspace_token)
+            inbound_mcp_session_id.reset(session_id_token)
+
+    async def _authenticate_and_forward(
+        self, request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
         auth = request.headers.get("authorization", "")
         if not auth:
             return self._unauthorized()
@@ -237,6 +266,37 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
         parts.extend(f'{key}="{value}"' for key, value in params.items())
         parts.append(f'resource_metadata="{self._resource_metadata_url}"')
         return {"WWW-Authenticate": "Bearer " + ", ".join(parts)}
+
+
+def request_ui_base(request: Request) -> str | None:
+    """Opik UI address the request came in on, from the proxy headers, or ``None``.
+
+    Headers are caller-supplied, so a forged value only bends the links in the
+    forger's own answers; anything that is not a plain host is dropped.
+    """
+    host = _first_header_value(request, "x-forwarded-host") or request.headers.get("host")
+    if not host or not _PLAIN_HOST.fullmatch(host):
+        return None
+    scheme = _first_header_value(request, "x-forwarded-proto") or request.url.scheme
+    if scheme not in ("http", "https"):
+        return None
+    # The frontend nginx sends the Helm rootPath here; the UI lives under it.
+    prefix = (_first_header_value(request, "x-forwarded-prefix") or "").rstrip("/")
+    if prefix and not _PLAIN_PATH.fullmatch(prefix):
+        prefix = ""
+    return f"{scheme}://{host}{prefix}"
+
+
+_PLAIN_HOST = re.compile(r"[A-Za-z0-9.-]+(:[0-9]{1,5})?|\[[0-9A-Fa-f:.]+\](:[0-9]{1,5})?")
+_PLAIN_PATH = re.compile(r"(/[A-Za-z0-9._~-]+)+")
+
+
+def _first_header_value(request: Request, name: str) -> str | None:
+    # A proxy chain appends, so the first entry is the one the client used.
+    value = request.headers.get(name)
+    if not value:
+        return None
+    return value.split(",")[0].strip() or None
 
 
 def _has_absolute_resource_metadata_url(settings: Settings) -> bool:

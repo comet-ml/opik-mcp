@@ -68,6 +68,10 @@ env:
   OPIK_MCP_LOG_LEVEL: "INFO"
   # COMET_URL_OVERRIDE: "https://www.comet.com"
   # OPIK_URL: ""
+  # Open-source Opik, whose backend has no auth (see the README's Configuration):
+  # OPIK_MCP_AUTH: "none"
+  # OPIK_MCP_PUBLIC_UI_URL: ""
+  # OPIK_MCP_DEPLOYMENT: "oss-hosted"
 
 envFrom: []
 

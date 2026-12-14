@@ -538,3 +538,12 @@ def test_new_kind_fields_are_stamped_on_every_event(make_client: Any) -> None:
         props = client._build_event(event_type, {})["event_properties"]
         assert "install_id_kind" in props, event_type
         assert "identity_lookup" in props, event_type
+
+
+def test_a_packaged_install_is_counted_by_its_deployment_marker(make_client: Any) -> None:
+    marked = make_client(opik_mcp_deployment="oss-hosted")
+    unmarked = make_client()
+    marked_props = marked._build_event("opik_mcp_tool_called", {})["event_properties"]
+    unmarked_props = unmarked._build_event("opik_mcp_tool_called", {})["event_properties"]
+    assert marked_props["deployment"] == "oss-hosted"
+    assert "deployment" not in unmarked_props

@@ -45,6 +45,27 @@ question in [runtime](../runtime/design-doc.md#credential-and-workspace).
 - `/health/ready` sends a HEAD to `COMET_URL_OVERRIDE` (the default Comet URL if empty).
   A 5xx, a timeout or a network error is not ready; a malformed URL is a 500 on purpose.
 
+### No auth, for open-source Opik
+
+`OPIK_MCP_AUTH=none` is the mode the open-source Opik stack runs. Its backend
+has no auth, so a request without `Authorization` is served and forwarded
+without one; a request that carries one takes the usual path.
+
+- Access is the same as the open-source REST API: anyone who can reach the
+  server reaches the data.
+- It refuses to start next to `OPIK_MCP_AS_URL`, so a copied value cannot open
+  an OAuth deployment.
+- It refuses to start with `OPIK_API_KEY` set, so no anonymous caller acts
+  with the server's key.
+- Links use `OPIK_MCP_PUBLIC_UI_URL` when set. Otherwise they use the address
+  the request came in on: `X-Forwarded-Host` or `Host`, `X-Forwarded-Proto`,
+  and `X-Forwarded-Prefix` for a Helm `rootPath` (`request_ui_base`). A value
+  that is not a plain host or path is dropped. `OPIK_URL` is an in-cluster
+  address no user can open.
+- The Host check is off unless `OPIK_MCP_PUBLIC_UI_URL` is set, because users
+  reach an install on addresses it cannot know (a LAN IP, any domain). Set, it
+  allows that host and origin.
+
 ### OAuth validation and refresh
 
 - The cache in `src/opik_mcp/identity/store.py` is checked first. A miss
@@ -117,6 +138,8 @@ chart, [tool-surface](../tool-surface/design-doc.md) the instructions and links.
   follow cross-origin redirects during discovery (#139).
 - The audience check only logs. The AS and opik-mcp are configured
   separately, and a strict check could lock every host out in one deploy (#182).
+- The no-auth mode is an explicit setting, not "no AS and no key": a missing
+  value on an OAuth deployment must not open it (OPIK-8918).
 - Credentials are kept only as SHA-256 digests in LRU maps, so the stores never hold a bearer in plaintext (#161).
 
 ### Traps
@@ -149,9 +172,13 @@ chart, [tool-surface](../tool-surface/design-doc.md) the instructions and links.
   `test_a_forwarded_api_key_bearer_is_not_resolved_as_our_own`;
   the install's own key: `tests/identity/test_account_identity.py`.
 - Rejection buckets and skipped paths: `tests/analytics/test_auth_rejected.py`.
+- No-auth mode, request-derived links, the Host check and the AS guard:
+  `tests/server/test_no_auth_mode.py`; over a socket:
+  `tests/hermetic/test_http_no_auth.py`.
 
 ## Log
 
+- 2026-12-14: `OPIK_MCP_AUTH=none` with request-derived links, for the server packaged with open-source Opik (OPIK-8918).
 - 2026-09-23: the introspected workspace name also feeds UI links; no link when an OAuth caller's workspace is unknown (#201).
 - 2026-09-04: expired OAuth tokens get 401 `invalid_token`, with a validation cache, so hosts refresh (#182).
 - 2026-08-13: caller identity resolved for OAuth tokens and API keys, so events name the user (#161).

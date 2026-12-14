@@ -938,6 +938,8 @@ The hosted server on Opik Cloud takes none of them.
 | `OPIK_MCP_RESOURCE_URI` | _unset_ | Canonical public URI of this server, advertised as `resource` in the protected-resource metadata and used to derive the `WWW-Authenticate` hint. |
 | `OPIK_MCP_OAUTH_VALIDATION_CACHE_TTL_S` | `30` | How long a "valid" answer from opik-backend's token introspection is trusted before the next request on the same OAuth token asks again. Bounds the backend load added by per-request validation and the window in which an expired token is still forwarded (that window also ends on the first 401 the backend returns). Capped by the token's own `expires_at` when the backend reports one. |
 | `OPIK_MCP_LOG_LEVEL` | `INFO` | stderr logger threshold. |
+| `OPIK_MCP_AUTH` | `required` | `none` serves HTTP requests that carry no `Authorization` header and calls Opik without one. Only for open-source Opik, whose backend has no auth: anyone who can reach the server reaches the data, as with its REST API. Refuses to start together with `OPIK_MCP_AS_URL` or `OPIK_API_KEY`. |
+| `OPIK_MCP_PUBLIC_UI_URL` | _unset_ | The Opik UI address users open, such as `https://opik.example.com`; links use it. With `OPIK_MCP_AUTH=none` it also turns the Host check on for its host. Unset there, links follow the address each request came in on, including `X-Forwarded-Prefix`. |
 
 #### Choosing a transport
 
@@ -967,6 +969,7 @@ Keep the default `127.0.0.1` bind (and prefer stdio) on shared networks.
 |---|---|---|
 | `OPIK_MCP_ANALYTICS_ENABLED` | `true` | Set to `false` to disable all non-Sentry telemetry. |
 | `OPIK_MCP_SENTRY_ENABLED | `true` | Set to `false` to disable all Sentry telemetry. |
+| `OPIK_MCP_DEPLOYMENT` | _unset_ | Stamped on every analytics event as `deployment`. The open-source Opik stack sets `oss-hosted`. |
 =======
 
 ---
