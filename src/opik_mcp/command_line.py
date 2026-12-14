@@ -54,7 +54,7 @@ machine can't tell you, one question per message:
      uvx opik@latest mcp status
    It shows the Opik saved in ~/.opik.config (not the key) and the clients
    with the server. In Claude Code, claude mcp list also shows claude.ai
-   connectors. A server for https://www.comet.com/opik/api/v1/mcp under any
+   connectors. A server for https://<their host>/opik/api/v1/mcp under any
    name is it: don't add another; add the skill pack alone with
    npx skills add comet-ml/opik-skills -g --all. The installer replaces an
    opik-mcp entry without asking: ask the user first.
@@ -70,8 +70,9 @@ machine can't tell you, one question per message:
    --deployment for the user's answer:
      cloud                              Opik Cloud, www.comet.com
      local --url <url>                  open-source Opik
-     self-hosted --url <url> --workspace <segment after /opik/ in the URL>
-                                        a Comet platform; key from the shell
+     self-hosted --url <url>            a Comet platform. If it has no MCP
+       server of its own, also --workspace <segment after /opik/ in the URL>
+       and a key from the shell
    If it fails, tell the user what it printed; don't switch to another Opik.
 4. If it says "not signed in yet", give the user this to run rather than
    running it; it waits on the browser:

@@ -52,7 +52,8 @@ and the skill pack, so it is for clients the installer doesn't support.
 | Your Opik | Server | Transport | Sign-in |
 |---|---|---|---|
 | Opik Cloud (`www.comet.com`) | [the hosted server](#opik-cloud-the-hosted-server), run by Comet | Streamable HTTP | in the browser (OAuth); no API key |
-| Self-hosted Comet, open-source Opik | [the local server](#self-hosted-and-open-source-opik-the-local-server), this package | stdio | env vars; an API key only where the deployment needs one |
+| Self-hosted Comet that runs the MCP server (off by default) | the hosted server at `https://<host>/opik/api/v1/mcp`, run by the deployment | Streamable HTTP | in the browser (OAuth); no API key |
+| Any other self-hosted Comet, open-source Opik | [the local server](#self-hosted-and-open-source-opik-the-local-server), this package | stdio | env vars; an API key only where the deployment needs one |
 
 Clients load MCP servers when a session starts, so start a new session
 afterwards.
@@ -189,8 +190,9 @@ next. The installer in step 3 does the whole setup in one run, so settle steps
    `claude mcp list`: it shows claude.ai connectors and entries under other
    names. It also prints each entry's command, which for an old npx entry can
    hold an API key: don't repeat it.
-   - A server for `https://www.comet.com/opik/api/v1/mcp` under any name, such
-     as a claude.ai connector, means it is registered: don't add a second one.
+   - A server for `https://<host>/opik/api/v1/mcp` on the user's Opik host
+     (`www.comet.com` for Opik Cloud) under any name, such as a claude.ai
+     connector, means it is registered: don't add a second one.
      Install the skill pack on its own with
      `npx skills add comet-ml/opik-skills -g --all`. Go to step 4 if the
      server shows `! Needs authentication`.
@@ -227,11 +229,11 @@ next. The installer in step 3 does the whole setup in one run, so settle steps
    |---|---|
    | Opik Cloud, `www.comet.com` | `--deployment cloud` |
    | Open-source Opik | `--deployment local`, and `--url <url>` when it is not on localhost |
-   | A self-hosted Comet platform, `/opik/` in its URL | `--deployment self-hosted --url <url> --workspace <workspace>`, with `OPIK_API_KEY` in the shell |
+   | A self-hosted Comet platform, `/opik/` in its URL | `--deployment self-hosted --url <url>`. If the deployment runs no MCP server of its own, the installer sets up the local server: add `--workspace <workspace>` and have `OPIK_API_KEY` in the shell |
 
    If it fails, as when the Opik doesn't answer, tell the user what it printed
    and what to check, such as a VPN or the URL. Don't switch to another Opik.
-4. **Sign-in, for Opik Cloud.** If the installer reports the server as not
+4. **Sign-in, for a hosted server.** If the installer reports the server as not
    signed in yet, give the user `claude mcp login opik-mcp` to run, or `/mcp`
    in a Claude Code session, rather than running it yourself: it waits on the
    browser. A claude.ai connector signs in from `/mcp`. The sign-in asks for a
