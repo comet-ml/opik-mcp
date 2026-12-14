@@ -50,14 +50,17 @@ default is not added: a queue also holds playground and experiment traces.
   queue's trace or thread scope. An item matching any one group is added as it
   is logged or scored (`feedback_scores.helpfulness < 0.5` routes low scores
   in), until the queue holds `max_items_in_queue`. A filter mistake is refused
-  before the queue is created.
+  before the queue is created. Routing by filter groups needs Opik 2.4.0 or
+  later.
 - `annotation_queue.update`: `id` plus any of the editable fields. Only the
   fields passed change. `clear_annotator_view: true` removes the view.
   `automation` replaces the routing rules and turns routing on;
+  `enable_automation: true` turns routing on with the stored rules;
   `disable_automation: true` stops routing and keeps the rules. There is no way
-  to delete them. Passing both is refused (`automation_conflict`). The groups
-  are checked against the queue's own scope before the write; a dry run, which
-  reads nothing, says they will be.
+  to delete them. Passing more than one is refused (`automation_conflict`).
+  `clear_max_items_in_queue: true` removes the item ceiling, together with one
+  of those three. The groups are checked against the queue's own scope before
+  the write; a dry run, which reads nothing, says they will be.
 - `annotator_view` is `{html, kit_version, summary}`: html up to 200,000
   characters, `kit_version` 1 (the default). The limits are checked before
   anything is sent.
@@ -112,8 +115,14 @@ write        -> writes/registry.py ("annotation_queue.*")
   each group, `prepare` checks them against the scope of the queue it already
   reads for the link, and `build` compiles each in the first scope that accepts
   it: a field both scopes know compiles the same in each.
-- Stopping routing: `build` sends `{"automation": {"enabled": false}}`. The
-  backend keeps the stored groups when `filter_groups` is absent.
+- Turning routing off or on: `build` sends `{"automation": {"enabled": false}}`
+  or `true`. The backend keeps the stored groups when `filter_groups` is
+  absent, and refuses to turn on a queue with none stored.
+- Two 400s name their fix in `retry`: an Opik from 2.2.67 to 2.3.x takes score
+  `conditions`, ignores `filter_groups` and answers "requires conditions"
+  (`automation_unsupported`, needs 2.4.0); turning on a queue with no stored
+  rules answers "requires filter groups" (`automation_missing`). An Opik before
+  2.2.67 ignores `automation` and answers 2xx, which the read-back names.
 
 ## Decisions
 
@@ -130,6 +139,9 @@ write        -> writes/registry.py ("annotation_queue.*")
   (OPIK-9726).
 - Filter groups are OQL strings, as on `list`, rather than the backend's
   filter arrays, so a filter tried on `list` works on the queue (2026-12-11).
+- Removing the ceiling has to come with an on or off: the backend reads an
+  automation without `enabled` as off, so `clear_max_items_in_queue` alone would
+  stop routing (OPIK-9726).
 - Write scope is create and update. Adding items is a separate change; delete
   stays out, as for every other operation ([writes](../writes/design-doc.md)).
 - The models sit in `annotation_queue/models.py`, a module of models only on
@@ -157,3 +169,4 @@ write        -> writes/registry.py ("annotation_queue.*")
 
 - 2026-12-11: `annotation_queue.create` and `.update` take `automation`, and `.update` takes `disable_automation`, so low judge scores can be routed into a queue from the MCP (OPIK-9726).
 - 2026-10-23: annotation queues readable and writable, with custom annotator views and the `opik-annotate` skill (OPIK-8951).
+- 2026-12-14: `.update` takes `enable_automation` and `clear_max_items_in_queue`, and the 2.4.0 minimum is named when an older Opik refuses filter groups (OPIK-9726 review).

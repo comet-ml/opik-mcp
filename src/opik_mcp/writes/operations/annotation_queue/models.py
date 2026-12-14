@@ -110,9 +110,17 @@ class AnnotationQueueUpdate(_StrictBase):
     automation: QueueAutomation | None = Field(
         default=None, description="Replace the routing rules and turn routing on."
     )
+    enable_automation: bool = Field(
+        default=False, description="Turn routing back on with the stored rules."
+    )
     disable_automation: bool = Field(
+        default=False, description="Stop routing items in; the rules are kept."
+    )
+    clear_max_items_in_queue: bool = Field(
         default=False,
-        description="Stop routing items in; the rules are kept. Not with automation.",
+        description=(
+            "Remove the item ceiling. With automation, enable_automation or disable_automation."
+        ),
     )
 
     @model_validator(mode="after")
@@ -122,9 +130,35 @@ class AnnotationQueueUpdate(_StrictBase):
                 "view_conflict: pass annotator_view to set the view or "
                 "clear_annotator_view to remove it, not both."
             )
-        if self.disable_automation and self.automation is not None:
+        routing_changes = [
+            name
+            for name, is_passed in (
+                ("automation", self.automation is not None),
+                ("enable_automation", self.enable_automation),
+                ("disable_automation", self.disable_automation),
+            )
+            if is_passed
+        ]
+        if len(routing_changes) > 1:
             raise ValueError(
-                "automation_conflict: pass automation to replace the rules or "
-                "disable_automation to stop routing, not both."
+                f"automation_conflict: pass one of {', '.join(routing_changes)}: automation "
+                "replaces the rules and turns routing on, enable_automation turns it on with "
+                "the stored rules, disable_automation turns it off."
+            )
+        # The backend reads an automation without `enabled` as off, so removing the
+        # ceiling alone would stop routing.
+        if self.clear_max_items_in_queue and not routing_changes:
+            raise ValueError(
+                "automation_conflict: pass clear_max_items_in_queue with automation, "
+                "enable_automation or disable_automation, so routing stays as you mean it."
+            )
+        if (
+            self.clear_max_items_in_queue
+            and self.automation is not None
+            and self.automation.max_items_in_queue is not None
+        ):
+            raise ValueError(
+                "automation_conflict: pass automation.max_items_in_queue to set the ceiling "
+                "or clear_max_items_in_queue to remove it, not both."
             )
         return self

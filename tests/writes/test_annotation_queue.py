@@ -381,6 +381,22 @@ async def test_an_update_whose_filters_do_not_fit_the_queue_scope_is_refused_bef
             "automation_conflict",
         ),
         ({"automation": {"filter_groups": ["no_such_field = 1"]}}, "filters_invalid"),
+        ({"enable_automation": True, "disable_automation": True}, "automation_conflict"),
+        ({"clear_max_items_in_queue": True}, "automation_conflict"),
+        (
+            {
+                "automation": {"filter_groups": ["feedback_scores.x < 1"], "max_items_in_queue": 5},
+                "clear_max_items_in_queue": True,
+            },
+            "automation_conflict",
+        ),
+    ],
+    ids=[
+        "replace-and-disable",
+        "bad-filter",
+        "enable-and-disable",
+        "clear-ceiling-alone-would-stop-routing",
+        "set-and-clear-ceiling",
     ],
 )
 async def test_an_automation_update_the_operation_can_rule_out_sends_nothing(
@@ -389,3 +405,58 @@ async def test_an_automation_update_the_operation_can_rule_out_sends_nothing(
     with respx.mock(base_url=OPIK_BASE) as mock, pytest.raises(ValidationFailedError, match=code):
         await _write("annotation_queue.update", {"id": QUEUE_ID, **data})
     assert not mock.calls
+
+
+@pytest.mark.anyio
+async def test_enabling_turns_routing_on_with_the_stored_rules_and_can_drop_the_ceiling() -> None:
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        get = mock.get(f"{QUEUES}/{QUEUE_ID}").mock(
+            return_value=httpx.Response(200, json=_thread_queue())
+        )
+        patch = mock.patch(f"{QUEUES}/{QUEUE_ID}").mock(return_value=httpx.Response(204))
+        await _write(
+            "annotation_queue.update",
+            {"id": QUEUE_ID, "enable_automation": True, "clear_max_items_in_queue": True},
+        )
+    assert json.loads(patch.calls.last.request.content) == {
+        "automation": {"enabled": True, "clear_max_items_in_queue": True}
+    }
+    assert get.call_count == 1, "no filter groups were sent, so there is nothing to read back"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("operation", "data", "backend_error", "code"),
+    [
+        (
+            "annotation_queue.create",
+            {
+                "project_id": PROJECT_ID,
+                "name": "q",
+                "scope": "trace",
+                "automation": {"filter_groups": ["feedback_scores.x < 1"]},
+            },
+            "Annotation queue automation requires conditions",
+            "automation_unsupported",
+        ),
+        (
+            "annotation_queue.update",
+            {"id": QUEUE_ID, "enable_automation": True},
+            "Annotation queue automation requires filter groups",
+            "automation_missing",
+        ),
+    ],
+    ids=["opik-before-2.4-takes-conditions", "nothing-stored-to-turn-on"],
+)
+async def test_an_automation_400_names_the_fix(
+    operation: str, data: dict[str, object], backend_error: str, code: str
+) -> None:
+    with respx.mock(base_url=OPIK_BASE, assert_all_called=False) as mock:
+        mock.get(f"{QUEUES}/{QUEUE_ID}").mock(
+            return_value=httpx.Response(200, json=_thread_queue())
+        )
+        rejected = httpx.Response(400, json={"errors": [backend_error]})
+        mock.post(QUEUES).mock(return_value=rejected)
+        mock.patch(f"{QUEUES}/{QUEUE_ID}").mock(return_value=rejected)
+        with pytest.raises(ValidationFailedError, match=code):
+            await _write(operation, data)

@@ -2,8 +2,10 @@
 and set, replace or stop the automation that routes matching traces or threads in.
 
 Every released Opik before custom views ignores ``annotator_view``, and every one
-before queue automation ignores ``automation``, and answers 201 or 204 anyway, so
-a write that carried either reads the queue back and says which did not stick.
+before queue automation (2.2.67) ignores ``automation``, and answers 201 or 204
+anyway, so a write that carried either reads the queue back and says which did not
+stick. From 2.2.67 to 2.3.x automation takes score conditions, not filter groups,
+and the backend answers 400, which ``retry`` names.
 """
 
 from __future__ import annotations
@@ -47,7 +49,15 @@ _VIEW_UNCONFIRMED: Final = (
 )
 _AUTOMATION_DROPPED: Final = (
     "The queue was saved, but this Opik backend did not store the automation: "
-    "routing items into a queue needs an Opik version that supports it."
+    "routing items into a queue needs Opik 2.4.0 or later."
+)
+_AUTOMATION_NEEDS_2_4: Final = (
+    "Nothing was saved: routing by filter groups needs Opik 2.4.0 or later, and this "
+    "backend takes only score conditions. Leave automation out, or set the routing in "
+    "the queue's settings in the Opik UI."
+)
+_NO_STORED_RULES: Final = (
+    "This queue has no stored routing rules to turn on. Pass automation with filter_groups instead."
 )
 _AUTOMATION_UNCONFIRMED: Final = (
     "The queue was saved; reading it back to confirm the automation failed. "
@@ -191,10 +201,13 @@ def build(op: WriteOperation, items: list[BaseModel], ctx: BuildContext) -> Wire
         queue_id = body.pop("id")
         if body.pop("clear_annotator_view", False):
             body["annotator_view"] = {}
-        if body.pop("disable_automation", False):
-            # Off without filter_groups keeps the stored rules, so turning it on again
-            # does not need them restated.
-            body["automation"] = {"enabled": False}
+        is_enabling = body.pop("enable_automation", False)
+        is_disabling = body.pop("disable_automation", False)
+        is_clearing_ceiling = body.pop("clear_max_items_in_queue", False)
+        # Without filter_groups the backend keeps the stored rules, so routing can
+        # be turned off and on again without restating them.
+        if is_enabling or is_disabling:
+            body["automation"] = {"enabled": is_enabling}
         elif item.automation is not None:
             body["automation"] = {
                 **body["automation"],
@@ -203,6 +216,8 @@ def build(op: WriteOperation, items: list[BaseModel], ctx: BuildContext) -> Wire
                     _compile_in_some_scope(group) for group in item.automation.filter_groups
                 ],
             }
+        if is_clearing_ceiling:
+            body["automation"]["clear_max_items_in_queue"] = True
         return WireRequest(f"{op.endpoint}/{queue_id}", body)
     body.pop("project_name", None)
     body["project_id"] = ctx.prepared or body.get("project_id") or "{project_id}"
@@ -215,6 +230,23 @@ def build(op: WriteOperation, items: list[BaseModel], ctx: BuildContext) -> Wire
             ),
         }
     return WireRequest(op.endpoint, body)
+
+
+async def retry(
+    op: WriteOperation,
+    _client: OpikClient,
+    request: WireRequest,
+    resp: httpx.Response,
+) -> tuple[WireRequest, httpx.Response]:
+    """Two 400s that name a fix: an Opik from 2.2.67 to 2.3.x takes score
+    conditions, not filter groups, and turning routing on needs stored rules."""
+    if resp.status_code != 400 or "automation" not in request.body:
+        return request, resp
+    if "condition" in resp.text:
+        raise refuse(op, "automation", _AUTOMATION_NEEDS_2_4, "automation_unsupported")
+    if "requires filter groups" in resp.text:
+        raise refuse(op, "enable_automation", _NO_STORED_RULES, "automation_missing")
+    return request, resp
 
 
 def decorate(

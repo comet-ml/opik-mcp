@@ -408,6 +408,7 @@ _REGISTRY: dict[str, WriteOperation] = {
         build_fn=annotation_queue.build,
         decorate_fn=annotation_queue.decorate,
         confirm_fn=annotation_queue.confirm_view,
+        retry_fn=annotation_queue.retry,
         dry_run_note_fn=annotation_queue.dry_run_note,
         pydantic_model=annotation_queue.models.AnnotationQueueCreate,
         endpoint="/v1/private/annotation-queues",
@@ -420,7 +421,7 @@ _REGISTRY: dict[str, WriteOperation] = {
             "automation routes matching items in."
         ),
         example=annotation_queue.ANNOTATION_QUEUE_CREATE_EXAMPLE,
-        failure_modes=("project_scope_missing", "filters_invalid"),
+        failure_modes=("project_scope_missing", "filters_invalid", "automation_unsupported"),
     ),
     "annotation_queue.update": WriteOperation(
         name="annotation_queue.update",
@@ -429,6 +430,7 @@ _REGISTRY: dict[str, WriteOperation] = {
         build_fn=annotation_queue.build,
         decorate_fn=annotation_queue.decorate,
         confirm_fn=annotation_queue.confirm_view,
+        retry_fn=annotation_queue.retry,
         dry_run_note_fn=annotation_queue.dry_run_note,
         pydantic_model=annotation_queue.models.AnnotationQueueUpdate,
         endpoint="/v1/private/annotation-queues",
@@ -445,6 +447,8 @@ _REGISTRY: dict[str, WriteOperation] = {
             "view_conflict",
             "automation_conflict",
             "filters_invalid",
+            "automation_unsupported",
+            "automation_missing",
         ),
     ),
 }
