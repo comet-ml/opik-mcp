@@ -77,11 +77,11 @@ async def test_a_trace_rule_goes_out_in_the_backends_words_and_answers_with_its_
 async def test_a_thread_rule_takes_thread_fields_and_sends_no_variables() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
         post = mock.post(RULES).mock(return_value=httpx.Response(201))
-        await _write({**JUDGE, "scope": "thread", "filters": "number_of_messages > 2"})
+        await _write({**JUDGE, "scope": "thread", "filters": 'status = "inactive"'})
     sent = json.loads(post.calls.last.request.content)
     assert sent["type"] == "trace_thread_llm_as_judge"
     assert "variables" not in sent["code"]
-    assert sent["filters"][0]["field"] == "number_of_messages"
+    assert sent["filters"][0]["field"] == "status"
 
 
 @pytest.mark.anyio
@@ -92,11 +92,21 @@ async def test_a_thread_rule_takes_thread_fields_and_sends_no_variables() -> Non
         (JUDGE, "variables_missing"),
         ({**JUDGE, "scope": "thread", "variables": {"output": "output"}}, "thread_rule_variables"),
         (
+            {**JUDGE, "scope": "thread", "filters": 'tags contains "vip"'},
+            "thread_rule_filter_unsupported",
+        ),
+        (
             {**JUDGE, "scope": "span", "variables": {"output": "output"}, "max_cost_usd": 1},
             "span_rule_cost_limit",
         ),
     ],
-    ids=["bad-filter", "no-variables", "thread-variables", "span-cost-limit"],
+    ids=[
+        "bad-filter",
+        "no-variables",
+        "thread-variables",
+        "thread-filter-never-matches",
+        "span-cost-limit",
+    ],
 )
 async def test_a_rule_the_backend_would_refuse_is_refused_before_anything_is_sent(
     data: dict[str, object], code: str
@@ -126,7 +136,10 @@ def _stored_rule(rule_type: str = "llm_as_judge") -> dict[str, object]:
         "name": "answered",
         "project_id": PROJECT_ID,
         "project_name": "support-bot",
-        "projects": [{"id": PROJECT_ID, "name": "support-bot"}, {"id": OTHER_PROJECT_ID}],
+        "projects": [
+            {"project_id": PROJECT_ID, "project_name": "support-bot"},
+            {"project_id": OTHER_PROJECT_ID, "project_name": "billing-bot"},
+        ],
         "sampling_rate": 1.0,
         "enabled": True,
         "trigger_scope": "production",
@@ -194,6 +207,11 @@ async def test_new_filters_and_messages_replace_the_stored_ones_in_wire_form() -
     [
         ("trace_thread_llm_as_judge", {"variables": {"x": "input"}}, "thread_rule_variables"),
         ("trace_thread_llm_as_judge", {"filters": 'name = "x"'}, "filters_invalid"),
+        (
+            "trace_thread_llm_as_judge",
+            {"filters": "duration > 30"},
+            "thread_rule_filter_unsupported",
+        ),
         ("span_llm_as_judge", {"max_cost_usd": 1.0}, "span_rule_cost_limit"),
         ("user_defined_metric_python", {"enabled": False}, "rule_type_unsupported"),
     ],

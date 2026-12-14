@@ -27,7 +27,9 @@ project:
   `trigger_scope` (`production`, `experiment`, `both`; the backend defaults to
   production), and `max_cost_usd` per judge call, which span rules refuse.
 - `filters` is an OQL string in the language and fields of
-  `list(<scope>, filters=…)`, so a filter tried on `list` works on the rule.
+  `list(<scope>, filters=…)`, so a filter tried on `list` works on a trace or
+  span rule. A thread rule takes filters on `id`, `status`, `created_at` and
+  `last_updated_at` only, and refuses the rest.
 
 Everything above is checked before anything is sent: an OQL mistake comes
 back with every issue at once, as on `list`. The answer carries the rule's
@@ -85,7 +87,15 @@ write -> writes/registry.py ("online_rule.create", "online_rule.update")
   reason.
 - An update is read, merge, send rather than a partial body: the backend has
   no partial update for rules, and a partial body would wipe the prompt and
-  filters (OPIK-9725).
+  filters (OPIK-9725). The projects come from the stored `projects` list, so a
+  rule on several projects keeps them all.
+- A thread rule refuses filters on fields other than `id`, `status`,
+  `created_at` and `last_updated_at`. Opik checks a new thread when its first
+  trace arrives, before its tags, duration, scores and messages exist, so such
+  a filter never matches (comet-ml/opik#9098). The list goes when that is fixed.
+- The `initialize` instructions ask the agent to check with the user before
+  `online_rule.create`, naming the model and sampling rate: a rule is a
+  standing LLM spend, as `agent_insights_job.enable` is a standing scan.
 
 ## Proven by
 
@@ -97,3 +107,4 @@ write -> writes/registry.py ("online_rule.create", "online_rule.update")
 ## Log
 
 - 2026-12-11: `online_rule.create` and `online_rule.update`, so an MCP-only agent can take a judge live and tune it (OPIK-9725).
+- 2026-12-14: thread rules refuse filters that never match, an update keeps every project, and creating a rule asks the user first (OPIK-9725 review).

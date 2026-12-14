@@ -462,6 +462,7 @@ _REGISTRY: dict[str, WriteOperation] = {
         failure_modes=(
             "project_scope_missing",
             "filters_invalid",
+            "thread_rule_filter_unsupported",
             "variables_missing",
             "thread_rule_variables",
             "span_rule_cost_limit",
@@ -485,6 +486,7 @@ _REGISTRY: dict[str, WriteOperation] = {
             "rule_not_found",
             "rule_type_unsupported",
             "filters_invalid",
+            "thread_rule_filter_unsupported",
             "thread_rule_variables",
             "span_rule_cost_limit",
         ),

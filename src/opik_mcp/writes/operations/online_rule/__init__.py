@@ -66,6 +66,10 @@ ONLINE_RULE_UPDATE_EXAMPLE: Final[dict[str, object]] = {
     "filters": 'name = "support_turn" AND tags contains "prod"',
 }
 _SCOPE_OF_TYPE: Final = {rule_type: scope for scope, rule_type in _RULE_TYPE.items()}
+# The backend checks a thread rule's filters when the thread's first trace
+# arrives, on a model that carries only these fields; a filter on any other
+# field never matches (comet-ml/opik#9098).
+_THREAD_RULE_FILTER_FIELDS: Final = ("id", "status", "created_at", "last_updated_at")
 
 
 def _rule(items: list[BaseModel]) -> models.OnlineRuleCreate:
@@ -79,6 +83,22 @@ def _compiled_filters(rule: models.OnlineRuleCreate) -> list[dict[str, str]]:
     return compile_filters(_VOCABULARY[rule.scope], rule.filters) if rule.filters else []
 
 
+def _refuse_filters_a_thread_rule_never_matches(
+    op: WriteOperation, compiled: list[dict[str, str]]
+) -> None:
+    dead_fields = sorted({f["field"] for f in compiled} - set(_THREAD_RULE_FILTER_FIELDS))
+    if dead_fields:
+        raise refuse(
+            op,
+            "filters",
+            f"A thread rule filter on {', '.join(dead_fields)} never matches: Opik checks a "
+            "new thread before its tags, duration, scores and messages exist "
+            "(comet-ml/opik#9098). Thread rules can filter on "
+            f"{', '.join(_THREAD_RULE_FILTER_FIELDS)}; drop the rest, or score traces instead.",
+            "thread_rule_filter_unsupported",
+        )
+
+
 def validate_filters(
     op: WriteOperation, items: list[BaseModel], *, is_batch: bool, example: dict[str, object]
 ) -> None:
@@ -86,9 +106,11 @@ def validate_filters(
     del is_batch, example
     rule = _rule(items)
     try:
-        _compiled_filters(rule)
+        compiled = _compiled_filters(rule)
     except OQLError as e:
         raise refuse(op, "filters", str(e), "filters_invalid") from e
+    if rule.scope == "thread":
+        _refuse_filters_a_thread_rule_never_matches(op, compiled)
 
 
 async def prepare(op: WriteOperation, items: list[BaseModel], client: OpikClient) -> str | None:
@@ -210,14 +232,14 @@ async def prepare_update(
         raise refuse(
             op, "max_cost_usd", "Span rules take no max_cost_usd; drop it.", "span_rule_cost_limit"
         )
+    if change.filters is None:
+        return json.dumps(_merged(stored, change, filters=stored.get("filters", [])))
     try:
-        filters = (
-            compile_filters(_VOCABULARY[scope], change.filters)
-            if change.filters is not None
-            else stored.get("filters", [])
-        )
+        filters = compile_filters(_VOCABULARY[scope], change.filters)
     except OQLError as e:
         raise refuse(op, "filters", f"This is a {scope} rule. {e}", "filters_invalid") from e
+    if scope == "thread":
+        _refuse_filters_a_thread_rule_never_matches(op, filters)
     return json.dumps(_merged(stored, change, filters=filters))
 
 
@@ -245,9 +267,9 @@ def _merged(
         code["max_cost_usd"] = change.max_cost_usd
     projects = stored.get("projects")
     project_ids = [
-        str(project["id"])
+        str(project["project_id"])
         for project in (projects if isinstance(projects, list) else [])
-        if isinstance(project, dict) and project.get("id")
+        if isinstance(project, dict) and project.get("project_id")
     ] or ([str(stored["project_id"])] if stored.get("project_id") else [])
     body: dict[str, object] = {
         "type": stored.get("type"),

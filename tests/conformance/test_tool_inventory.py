@@ -403,6 +403,9 @@ def test_budget_report_names_the_biggest_tool_first() -> None:
 # 5,300. A host that defers tools learns the tool only from this text.
 # 2026-12-01, OPIK-9240: the line names a 5xx and asks for the report without
 # asking the user, +75 bytes: 4,978 by default and 5,164 in an AI Spend workspace.
+# 2026-12-14, OPIK-9725: the two online_rule operations are named and one line
+# asks the user before a rule starts LLM spend, +132 bytes: 5,110 by default
+# and 5,296 in an AI Spend workspace.
 INSTRUCTIONS_BUDGET_BYTES = 5_300
 
 
