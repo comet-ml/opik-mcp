@@ -213,8 +213,8 @@ next. The installer in step 3 does the whole setup in one run, so settle steps
      and workspace)?"
 3. **Run the installer** for the client you run in. It installs the Opik
    skill pack with the server, with or without `--skills`; keep the flag in a
-   command you give the user to run later. On Opik Cloud it opens the browser
-   sign-in and waits a minute for it, so tell the user first.
+   command you give the user to run later. For a hosted server it opens the
+   browser sign-in and waits a minute for it, so tell the user first.
 
    ```bash
    uvx opik@latest mcp configure --ai-client claude-code --skills
@@ -259,8 +259,8 @@ On every path:
   the command to run (in Claude Code, `!` before it runs it from the prompt).
 
 For a client the installer doesn't know, register by hand with the commands in
-[Set it up by hand](#set-it-up-by-hand-no-opik-check-no-skill-pack): the hosted server for Opik Cloud, the
-local server for the rest.
+[Set it up by hand](#set-it-up-by-hand-no-opik-check-no-skill-pack): the hosted server for Opik Cloud or a
+deployment that runs one, the local server for the rest.
 
 - Before registering the local server, run it with the env you will pass and
   `--check`, with `OPIK_API_KEY` exported in the shell rather than written on
