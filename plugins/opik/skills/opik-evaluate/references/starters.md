@@ -29,7 +29,8 @@ dataset or test suite yet, or the user asks to set evaluation up. It needs the O
 Offer by name and reason, never by id, and let the user pick one. They can also ask for cases from the code at any
 time (section 2), whatever the state.
 
-No block means this Opik has no starters: follow `SKILL.md` from step 2.
+No block means this Opik has no starters, or the user may not create datasets in this workspace: follow `SKILL.md`
+from step 2.
 
 ## 2. Start from the code
 

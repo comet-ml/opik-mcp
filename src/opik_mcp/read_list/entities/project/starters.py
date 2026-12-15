@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Final
 
-from opik_mcp.client.errors import OpikNotFoundError
+from opik_mcp.client.errors import OpikNotFoundError, OpikPermissionError
 from opik_mcp.client.protocols import OpikReadClient
 from opik_mcp.read_list.decorations import block
 
@@ -60,7 +60,7 @@ def distil(body: dict[str, object]) -> dict[str, object] | None:
 
 
 async def project_starters(client: OpikReadClient, project_id: str) -> dict[str, object] | None:
-    """The block for a project read, or ``None`` on an Opik without starters."""
+    """The block for a project read, or ``None`` when Opik offers this caller no starters."""
 
     async def load() -> dict[str, object] | None:
         try:
@@ -68,6 +68,10 @@ async def project_starters(client: OpikReadClient, project_id: str) -> dict[str,
         except OpikNotFoundError:
             # The project itself was read a moment ago, so a 404 here is the
             # route: an Opik from before starters.
+            return None
+        except OpikPermissionError:
+            # Starters are for a user who may create datasets. One who may not
+            # is offered nothing, so the project reads as it did before them.
             return None
 
     return await block("the project's evaluation starters", load)

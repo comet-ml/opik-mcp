@@ -411,7 +411,7 @@ _REGISTRY: dict[str, WriteOperation] = {
         pydantic_model=starters.models.EvaluationStarterDismiss,
         endpoint="/v1/private/evaluation-starters/dismissal",
         method="PUT",
-        oauth_scope=SCOPE_PROJECT_DATA_VIEW,
+        oauth_scope=SCOPE_DATASET_CREATE,
         supports_batch=False,
         description=("Stop offering evaluation starters for a project, or offer them again."),
         example=starters.EVALUATION_STARTER_DISMISS_EXAMPLE,
@@ -426,7 +426,7 @@ _REGISTRY: dict[str, WriteOperation] = {
         pydantic_model=starters.models.EvaluationStarterBuildStart,
         endpoint="/v1/private/evaluation-starters/builds",
         method="POST",
-        oauth_scope=SCOPE_PROJECT_DATA_VIEW,
+        oauth_scope=SCOPE_DATASET_CREATE,
         supports_batch=False,
         description=(
             "Build a starter from the project's traces, for a starter_id or a goal. Wait "

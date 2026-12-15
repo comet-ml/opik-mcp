@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from opik_mcp.client.errors import OpikServerError
+from opik_mcp.client.errors import OpikPermissionError, OpikServerError
 from opik_mcp.read_list.read_tool import run_read
 from opik_mcp.skills_catalog import resolve
 
@@ -146,6 +146,14 @@ async def test_a_dismissed_project_still_lists_every_starter_for_a_user_who_asks
 @pytest.mark.anyio
 async def test_an_opik_without_the_starters_endpoint_leaves_the_block_out() -> None:
     body = await _read(None)
+
+    assert "evaluation_starters" not in body
+    assert body["project"] == {"id": PROJECT, "name": "demo"}
+
+
+@pytest.mark.anyio
+async def test_a_user_who_may_not_create_datasets_is_offered_no_starters() -> None:
+    body = await _read(None, failing_with=OpikPermissionError("starters 403"))
 
     assert "evaluation_starters" not in body
     assert body["project"] == {"id": PROJECT, "name": "demo"}
