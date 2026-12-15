@@ -124,19 +124,21 @@ from opik_mcp.server import mcp
 #   25,040  OPIK-9240 — the sentence asking the agent to get the user's yes
 #           first leaves the `send_feedback` description: reports go without
 #           asking. -72 bytes.
-#   25,246  measured at the head of the evaluation starters change, before it
-#           (23,437 without `send_feedback`). Nothing in this table accounts
-#           for the 206 bytes above 25,040.
-#   25,906  2026-12-15, evaluation starters. +660 bytes: three operations on
-#           `write` and `schema` (`evaluation_starter_build.start`,
-#           `evaluation_starter.create`, `evaluation_starter.dismiss`; `write`
-#           5,765 → 6,282, `schema` 1,359 → 1,449) and
-#           `evaluation_starter_build` on the `read` enum (+53). Their three
-#           description lines were cut from 941 to 331 characters to stay
-#           under the ceiling: the flow is in `opik-evaluate`'s
+#   23,437  measured at the head of main (db4ef04) on 2026-12-11, analytics
+#           off, before the change below.
+#   23,474  OPIK-9726 — `automation` on `annotation_queue.create` and
+#           `.update`. +37 bytes, all on the `write` description's queue
+#           line; the fields sit behind `schema('annotation_queue.*')`.
+#   24,134  2026-12-15, evaluation starters (OPIK-9738). +660 bytes: three
+#           operations on `write` and `schema`
+#           (`evaluation_starter_build.start`, `evaluation_starter.create`,
+#           `evaluation_starter.dismiss`; +517 on `write`, +90 on `schema`)
+#           and `evaluation_starter_build` on the `read` enum (+53). Their
+#           three description lines were cut from 941 to 331 characters to
+#           stay under the ceiling: the flow is in `opik-evaluate`'s
 #           references/starters.md, the field rules in schema(), and each
-#           answer names its next call. 24,097 without `send_feedback`; 94
-#           bytes of headroom are left.
+#           answer names its next call. With `send_feedback` advertised the
+#           surface is 25,943: 57 bytes of headroom are left.
 #
 # The ceiling used to sit ~400 bytes above the measurement. That proved to be
 # the wrong slack: it was hit three times inside one ticket, and each time the

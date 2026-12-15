@@ -1,7 +1,7 @@
 name: Record shapes
 run-name: "Record shapes from opik ${{ inputs.ref || 'main' }}"
 
-# CI does not start on a PR that GITHUB_TOKEN opens, hence the comet-ci App token.
+# CI does not start on a PR that GITHUB_TOKEN opens, hence the comet-public-ci App token.
 
 on:
   schedule:
@@ -53,12 +53,12 @@ jobs:
             uv run python scripts/generate_record_shapes.py --ref "$REF"
             echo "$delimiter"
           } >> "$GITHUB_OUTPUT"
-      - name: Mint comet-ci App token
+      - name: Mint comet-public-ci App token
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ vars.COMET_CI_APP_CLIENT_ID }}
-          private-key: ${{ secrets.COMET_CI_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.COMET_PUBLIC_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.COMET_PUBLIC_CI_APP_PRIVATE_KEY }}
           owner: comet-ml
           repositories: opik-mcp
           permission-contents: write
