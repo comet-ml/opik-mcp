@@ -21,6 +21,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from opik_mcp.client.dataset import TEST_SUITE_ON_WIRE
 from opik_mcp.client.protocols import OpikListClient, OpikReadClient
 from opik_mcp.config import Settings
 from opik_mcp.read_list.decorations import block
@@ -33,10 +34,6 @@ from opik_mcp.read_list.ui_links import scoped_entity_links
 from opik_mcp.read_list.uri import opik_uri
 
 __all__ = ["HANDLER", "ITEM_HANDLER", "dataset_links", "fetch_item", "list_items", "project_items"]
-
-
-#: The backend's ``DatasetType`` still spells a test suite ``evaluation_suite``.
-TEST_SUITE_ON_WIRE = "evaluation_suite"
 
 
 def stored_assertions(version: Mapping[str, object] | None) -> list[str]:

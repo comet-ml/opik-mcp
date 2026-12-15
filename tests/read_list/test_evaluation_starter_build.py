@@ -16,6 +16,7 @@ from opik_mcp.writes.registry import WRITE_REGISTRY
 from .test_read_tool import FakeOpikClient
 
 BUILD = "0193a300-0000-7000-8000-00000000e001"
+PROJECT = "11111111-2222-3333-4444-555555555555"
 TRACE = "0193a300-0000-7000-8000-00000000e002"
 SUITE = "0193a300-0000-7000-8000-00000000e003"
 PROPOSAL: dict[str, object] = {
@@ -77,8 +78,30 @@ async def test_a_failed_build_keeps_the_backends_reason() -> None:
 
 
 @pytest.mark.anyio
-async def test_an_accepted_build_names_the_set_it_became() -> None:
-    assert (await _read(_build("accepted", dataset_id=SUITE)))["dataset_id"] == SUITE
+async def test_an_accepted_build_names_the_set_it_became_and_where_it_opens() -> None:
+    body = await _read(_build("accepted", dataset_id=SUITE, project_id=PROJECT))
+
+    assert body["dataset_id"] == SUITE
+    assert str(body["url"]).endswith(f"/projects/{PROJECT}/datasets/{SUITE}")
+
+
+@pytest.mark.anyio
+async def test_a_ready_build_says_where_any_proposed_trace_opens() -> None:
+    """One template for every case: the trace ids in a proposal are not left bare."""
+    body = await _read(_build("ready", proposal=PROPOSAL, project_id=PROJECT))
+
+    assert "{trace_id}" in str(body["trace_url"])
+    assert "url" not in body
+
+
+@pytest.mark.anyio
+async def test_a_build_with_no_proposal_carries_no_trace_link() -> None:
+    assert "trace_url" not in await _read(_build("building", project_id=PROJECT))
+
+
+@pytest.mark.anyio
+async def test_a_goal_that_fits_no_starter_says_where_the_starters_are() -> None:
+    assert "read('project'" in str((await _read(_build("too_broad")))["next"])
 
 
 @pytest.mark.anyio

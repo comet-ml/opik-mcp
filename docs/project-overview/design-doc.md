@@ -41,7 +41,8 @@ The answer is one JSON object:
   `min_traces` behind it. `suggested` lists the starters the backend flags,
   in its order, each with `id`, `name`, `type` and `reason`; `more` lists the
   rest without a reason. A starter that already has a set is in neither: it
-  is under `created` with its `dataset_id`. `type` says "test_suite" where the
+  is under `created` with its `dataset_id` and the set's `url`. A `dismissed` project's block carries only
+  `state`, `how` and `created`. `type` says "test_suite" where the
   backend says `evaluation_suite`. `how` names the skill file with the steps.
   An Opik without the endpoint (a 404) gets no block.
   What the starters lead to is in

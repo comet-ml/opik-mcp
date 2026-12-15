@@ -188,7 +188,9 @@ async def test_the_overview_offers_the_projects_evaluation_starters(backend: Stu
     ]
     assert starters["suggested"][1]["type"] == "test_suite"
     assert [starter["id"] for starter in starters["more"]] == ["right_tools"]
-    assert starters["created"] == [{"id": "grounded", "dataset_id": SUITE_ID}]
+    created = starters["created"]
+    assert (created[0]["id"], created[0]["dataset_id"]) == ("grounded", SUITE_ID)
+    assert created[0]["url"].endswith(f"/projects/{PROJECT_ID}/datasets/{SUITE_ID}")
     assert backend.one("/v1/private/evaluation-starters").query == {"project_id": [PROJECT_ID]}
 
 

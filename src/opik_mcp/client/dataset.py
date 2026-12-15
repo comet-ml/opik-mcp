@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Final
 
 from opik_mcp.client.base import OpikClientBase, _ids_param, _search_params
+
+#: The backend's ``DatasetType`` still spells a test suite ``evaluation_suite``.
+TEST_SUITE_ON_WIRE: Final = "evaluation_suite"
+
+
+def dataset_type_from_wire(wire_type: object) -> object:
+    """The type in this server's words: the backend's name for a test suite is its old one."""
+    return "test_suite" if wire_type == TEST_SUITE_ON_WIRE else wire_type
 
 
 class DatasetEndpoints(OpikClientBase):

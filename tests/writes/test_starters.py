@@ -12,6 +12,7 @@ from opik_mcp.client.opik import OpikClient
 from opik_mcp.config import Settings
 from opik_mcp.writes.dispatch import run_write
 from opik_mcp.writes.errors import BackendError, ValidationFailedError
+from opik_mcp.writes.registry import WRITE_REGISTRY
 
 OPIK_BASE = "https://opik.test"
 STARTERS = "/v1/private/evaluation-starters"
@@ -479,3 +480,39 @@ async def test_a_missing_build_on_an_opik_with_starters_stays_a_plain_not_found(
             )
 
     assert refused.value.to_dict()["backend_error"] == {"status": 404}
+
+
+@pytest.mark.anyio
+async def test_a_blank_goal_next_to_a_starter_is_not_sent() -> None:
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        post = mock.post(f"{STARTERS}/builds").mock(
+            return_value=httpx.Response(201, json={"id": BUILD_ID, "status": "building"})
+        )
+        await _write(
+            "evaluation_starter_build.start",
+            {
+                "project_id": PROJECT_ID,
+                "starter_id": "grounded",
+                "goal": "   ",
+                "harness": "cursor",
+            },
+        )
+
+    assert "goal" not in json.loads(post.calls.last.request.content)
+
+
+@pytest.mark.anyio
+async def test_a_created_answer_whose_proposal_is_in_another_shape_still_names_the_set() -> None:
+    """The summary is read before the answer is changed: another shape costs nothing."""
+    odd = {"dataset_id": SET_ID, "dataset_type": "evaluation_suite", "proposal": "not an object"}
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        mock.post(f"{STARTERS}/proposals").mock(return_value=httpx.Response(201, json=odd))
+        out = await _write("evaluation_starter.create", _create())
+
+    assert out["id"] == SET_ID
+    assert out["stored_checks"] == []
+
+
+@pytest.mark.parametrize("operation", sorted(_NO_ROUTE))
+def test_every_starter_write_declares_that_starters_may_be_unavailable(operation: str) -> None:
+    assert "starters_unavailable" in WRITE_REGISTRY[operation].failure_modes

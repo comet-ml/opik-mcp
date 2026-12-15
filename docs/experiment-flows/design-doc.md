@@ -228,6 +228,7 @@ write → writes/registry.py → writes/operations/evaluation.py build hooks
 
 - 2026-12-15: evaluation starters: a build to read until ready, one write that creates the set with its cases and checks, a dismissal that the same operation undoes; `read('dataset')` shows a test suite's assertions.
 - 2026-12-15: a starters write on an Opik without starters (turned off, or from before them) is refused with one sentence that points to the SDK path, told apart from an unknown project by reading the offer and the project.
+- 2026-12-15: review follow-ups. A build read links the set it became and gives one trace link template for its proposal; a set a starter already has is linked in the project read. A dismissed project's block names no starter, which keeps about nine entries out of every read of that project. The starter ids are a fixed list here, so `schema()` can name them: a starter the backend adds is offered by the project read but refused by the writes until this server ships it. That is accepted; the alternative, a free string, would leave the agent to guess the ids.
 - 2026-09-23: experiment rows and dataset reads carry a working UI link (#201).
 - 2026-09-21: `direction unknown` marker and `errored` cells, so the table does not mislead (#195).
 - 2026-09-21: full experiment record in `list('experiment')`, so no read per row is needed (#192).

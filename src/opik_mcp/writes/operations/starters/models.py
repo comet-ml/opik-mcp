@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import ClassVar, Literal
 from uuid import UUID
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from opik_mcp.writes.models import InputOutput, _RequiredProjectMixin, _StrictBase
 
@@ -141,9 +141,14 @@ class EvaluationStarterBuildStart(_StrictBase, _RequiredProjectMixin):
         "identify the project to build from."
     )
 
+    @field_validator("goal", mode="before")
+    @classmethod
+    def _blank_goal_is_no_goal(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
+
     @model_validator(mode="after")
     def _require_one_subject(self) -> EvaluationStarterBuildStart:
-        if (self.starter_id is None) == (self.goal is None or not self.goal.strip()):
+        if (self.starter_id is None) == (self.goal is None):
             raise ValueError("build_subject_invalid: pass exactly one of `starter_id` and `goal`.")
         return self
 

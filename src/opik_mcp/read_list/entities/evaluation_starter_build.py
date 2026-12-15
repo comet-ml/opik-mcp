@@ -8,11 +8,11 @@ from __future__ import annotations
 
 from typing import Final
 
+from opik_mcp.client.dataset import dataset_type_from_wire
 from opik_mcp.client.protocols import OpikReadClient
+from opik_mcp.config import Settings
 from opik_mcp.read_list.handler import EntityHandler
-
-#: The backend's ``DatasetType`` still spells a test suite ``evaluation_suite``.
-TYPE_FROM_WIRE: Final[dict[str, str]] = {"evaluation_suite": "test_suite"}
+from opik_mcp.read_list.ui_links import project_page_url, trace_link_template
 
 NEXT: Final[dict[str, str]] = {
     "building": (
@@ -28,7 +28,8 @@ NEXT: Final[dict[str, str]] = {
     ),
     "too_few": "Too few traces fit. Offer to write the cases from the code instead.",
     "too_broad": (
-        "The goal fits no single starter. Ask the user to pick one of the project's starters."
+        "The goal fits no single starter. read('project', …) again for its starters and ask the "
+        "user to pick one."
     ),
     "failed": (
         "The build did not finish. Say so with the failure_reason, and offer to try again or "
@@ -42,16 +43,34 @@ async def fetch_build(client: OpikReadClient, entity_id: str) -> dict[str, objec
     build = await client.get_evaluation_starter_build(entity_id)
     wire_type = build.get("dataset_type")
     if isinstance(wire_type, str):
-        build["dataset_type"] = TYPE_FROM_WIRE.get(wire_type, wire_type)
+        build["dataset_type"] = dataset_type_from_wire(wire_type)
     status = build.get("status")
     if isinstance(status, str) and status in NEXT:
         build["next"] = NEXT[status]
     return build
 
 
+def build_links(settings: Settings, data: dict[str, object]) -> dict[str, str]:
+    """Where the build's ids open: the set it became, and any trace it proposes."""
+    links: dict[str, str] = {}
+    project_id, dataset_id = data.get("project_id"), data.get("dataset_id")
+    if isinstance(project_id, str) and isinstance(dataset_id, str):
+        dataset_page = project_page_url(settings, project_id, "datasets", subpath=dataset_id)
+        if dataset_page is not None:
+            links["url"] = dataset_page
+    proposal = data.get("proposal")
+    if isinstance(proposal, dict) and proposal.get("cases"):
+        # One template for every case, not a link on each: a proposal holds up to a hundred.
+        trace_link = trace_link_template(settings)
+        if trace_link is not None:
+            links["trace_url"] = trace_link
+    return links
+
+
 HANDLER = EntityHandler(
     entity_type="evaluation_starter_build",
     fetch_fn=fetch_build,
+    link_fn=build_links,
     is_read_to_wait=True,
     description=(
         "A build of an evaluation starter: its status and, once ready, the proposed cases "

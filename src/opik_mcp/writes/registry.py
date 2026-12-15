@@ -415,7 +415,7 @@ _REGISTRY: dict[str, WriteOperation] = {
         supports_batch=False,
         description=("Stop offering evaluation starters for a project, or offer them again."),
         example=starters.EVALUATION_STARTER_DISMISS_EXAMPLE,
-        failure_modes=("project_scope_missing",),
+        failure_modes=("project_scope_missing", "starters_unavailable"),
     ),
     "evaluation_starter_build.start": WriteOperation(
         name="evaluation_starter_build.start",
@@ -433,7 +433,7 @@ _REGISTRY: dict[str, WriteOperation] = {
             "with read('evaluation_starter_build', id). Uses Ollie credits."
         ),
         example=starters.EVALUATION_STARTER_BUILD_START_EXAMPLE,
-        failure_modes=("project_scope_missing", "build_subject_invalid"),
+        failure_modes=("project_scope_missing", "build_subject_invalid", "starters_unavailable"),
     ),
     "evaluation_starter.create": WriteOperation(
         name="evaluation_starter.create",
@@ -456,6 +456,7 @@ _REGISTRY: dict[str, WriteOperation] = {
             "check_text_missing",
             "check_name_missing",
             "case_source_invalid",
+            "starters_unavailable",
         ),
         envelope_items_key="cases",
     ),

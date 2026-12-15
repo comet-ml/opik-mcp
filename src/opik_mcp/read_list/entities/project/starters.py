@@ -10,12 +10,15 @@ from __future__ import annotations
 
 from typing import Final
 
+from opik_mcp.client.dataset import dataset_type_from_wire
 from opik_mcp.client.errors import OpikNotFoundError, OpikPermissionError
 from opik_mcp.client.protocols import OpikReadClient
+from opik_mcp.config import Settings
 from opik_mcp.read_list.decorations import block
+from opik_mcp.read_list.ui_links import project_page_url
 
-#: The backend's ``DatasetType`` still spells a test suite ``evaluation_suite``.
-TYPE_FROM_WIRE: Final[dict[str, str]] = {"evaluation_suite": "test_suite"}
+#: The state of a project whose user said no: the block then names no starter to offer.
+DISMISSED: Final = "dismissed"
 
 HOW: Final = "read_skill('opik-evaluate'), then its references/starters.md"
 
@@ -36,9 +39,7 @@ def distil(body: dict[str, object]) -> dict[str, object] | None:
             created.append({"id": row["id"], "dataset_id": dataset_id})
             continue
         wire_type = row.get("type")
-        starter_type = (
-            TYPE_FROM_WIRE.get(wire_type, wire_type) if isinstance(wire_type, str) else None
-        )
+        starter_type = dataset_type_from_wire(wire_type) if isinstance(wire_type, str) else None
         entry: dict[str, object] = {"id": row["id"], "name": row.get("name"), "type": starter_type}
         if row.get("suggested") is True:
             # The order is the backend's ranking, most pressing first.
@@ -46,14 +47,20 @@ def distil(body: dict[str, object]) -> dict[str, object] | None:
             suggested.append(entry)
         else:
             more.append(entry)
-    block_out: dict[str, object] = {
-        "state": body.get("state"),
-        "trace_count": body.get("trace_count"),
-        "min_traces": body.get("min_traces"),
-        "suggested": suggested,
-        "more": more,
-        "how": HOW,
-    }
+    block_out: dict[str, object]
+    if body.get("state") == DISMISSED:
+        # Nothing is offered, so the list is left out of every read of the project. The skill
+        # names the starters for a user who asks for one all the same.
+        block_out = {"state": DISMISSED, "how": HOW}
+    else:
+        block_out = {
+            "state": body.get("state"),
+            "trace_count": body.get("trace_count"),
+            "min_traces": body.get("min_traces"),
+            "suggested": suggested,
+            "more": more,
+            "how": HOW,
+        }
     if created:
         block_out["created"] = created
     return block_out
@@ -77,4 +84,23 @@ async def project_starters(client: OpikReadClient, project_id: str) -> dict[str,
     return await block("the project's evaluation starters", load)
 
 
-__all__ = ["distil", "project_starters"]
+def with_set_links(
+    settings: Settings, project_id: str, starters: dict[str, object]
+) -> dict[str, object]:
+    """The block with a page for each set a starter already has, as a copy."""
+    created = starters.get("created")
+    if not isinstance(created, list):
+        return starters
+    linked: list[object] = []
+    for entry in created:
+        dataset_id = entry.get("dataset_id") if isinstance(entry, dict) else None
+        page = (
+            project_page_url(settings, project_id, "datasets", subpath=dataset_id)
+            if isinstance(dataset_id, str)
+            else None
+        )
+        linked.append({**entry, "url": page} if isinstance(entry, dict) and page else entry)
+    return {**starters, "created": linked}
+
+
+__all__ = ["distil", "project_starters", "with_set_links"]

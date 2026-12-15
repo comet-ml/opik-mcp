@@ -23,7 +23,7 @@ from opik_mcp.client.protocols import OpikReadClient
 from opik_mcp.config import Settings
 from opik_mcp.read_list.entities.project import vocabulary as project_vocabulary
 from opik_mcp.read_list.entities.project.contents import UI_PAGE, project_contents
-from opik_mcp.read_list.entities.project.starters import project_starters
+from opik_mcp.read_list.entities.project.starters import project_starters, with_set_links
 from opik_mcp.read_list.entities.project.summary import trace_summary
 from opik_mcp.read_list.ui_links import project_page_url
 
@@ -60,6 +60,8 @@ async def fetch_project(
     for leg in legs:
         if isinstance(leg, BaseException):
             raise leg
+    # No exception is left among them: the filter only tells the type checker so. `gather` types
+    # this many results as a union, and a cast would have to name `Any`.
     blocks = [leg for leg in legs if not isinstance(leg, BaseException)]
     summary, scores, usage, rules, metadata_keys, contents, starters = blocks
 
@@ -96,6 +98,12 @@ def project_links(settings: Settings, data: dict[str, Any]) -> dict[str, Any]:
     page = project_page_url(settings, project_id, "logs")
     if page is not None:
         links["url"] = page
+
+    starters = data.get("evaluation_starters")
+    if isinstance(starters, dict):
+        linked = with_set_links(settings, project_id, starters)
+        if linked != starters:
+            links["evaluation_starters"] = linked
 
     contains = data.get("contains")
     if not isinstance(contains, dict):

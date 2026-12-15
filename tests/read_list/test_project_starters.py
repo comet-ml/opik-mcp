@@ -65,7 +65,7 @@ async def _block(offer: dict[str, object] | None) -> dict[str, object]:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("state", ["few_traces", "starters", "unavailable", "dismissed"])
+@pytest.mark.parametrize("state", ["few_traces", "starters", "unavailable"])
 async def test_the_block_carries_the_backends_state_and_the_counts_behind_it(state: str) -> None:
     block = await _block(_offer(_starter("find_and_fix"), state=state))
 
@@ -120,7 +120,14 @@ async def test_a_starter_that_already_has_a_set_is_listed_as_created_and_not_off
         )
     )
 
-    assert block["created"] == [{"id": "grounded", "dataset_id": SUITE}]
+    created = block["created"]
+    assert isinstance(created, list)
+    assert {key: created[0][key] for key in ("id", "dataset_id")} == {
+        "id": "grounded",
+        "dataset_id": SUITE,
+    }
+    # An id resolves to a page: the set's, under its project.
+    assert created[0]["url"].endswith(f"/projects/{PROJECT}/datasets/{SUITE}")
     assert block["suggested"] == []
     assert block["more"] == [
         {"id": "right_tools", "name": "name of right_tools", "type": "dataset"}
@@ -133,14 +140,21 @@ async def test_a_project_with_no_set_from_a_starter_has_no_created_list() -> Non
 
 
 @pytest.mark.anyio
-async def test_a_dismissed_project_still_lists_every_starter_for_a_user_who_asks() -> None:
-    block = await _block(_offer(_starter("find_and_fix"), _starter("grounded"), state="dismissed"))
+async def test_a_dismissed_project_names_no_starter_and_keeps_the_sets_it_has() -> None:
+    """Nothing is offered there, so the list is not carried on every read of the project."""
+    block = await _block(
+        _offer(
+            _starter("find_and_fix"),
+            _starter("grounded", dataset_id=SUITE),
+            state="dismissed",
+        )
+    )
 
-    assert block["suggested"] == []
-    assert block["more"] == [
-        {"id": "find_and_fix", "name": "name of find_and_fix", "type": "dataset"},
-        {"id": "grounded", "name": "name of grounded", "type": "dataset"},
-    ]
+    assert set(block) == {"state", "how", "created"}
+    assert block["state"] == "dismissed"
+    created = block["created"]
+    assert isinstance(created, list)
+    assert created[0]["dataset_id"] == SUITE
 
 
 @pytest.mark.anyio

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Final
 import httpx
 from pydantic import BaseModel
 
+from opik_mcp.client.dataset import TEST_SUITE_ON_WIRE
 from opik_mcp.client.errors import (
     OpikAuthError,
     OpikNotFoundError,
@@ -40,10 +41,6 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 #: How the cases were produced. This operation carries cases written from the
 #: user's code; the trace-based flows go through a build on the backend.
 FLOW_FROM_CODE: Final = "code"
-
-
-#: The backend's ``DatasetType`` still spells a test suite ``evaluation_suite``.
-TEST_SUITE_ON_WIRE: Final = "evaluation_suite"
 
 
 EVALUATION_STARTER_DISMISS_EXAMPLE: Final[dict[str, str]] = {"project_name": "demo"}
@@ -187,25 +184,28 @@ async def confirm(
     dataset_id = created.get("dataset_id") if isinstance(created, dict) else None
     if not isinstance(dataset_id, str):
         return
+    item = items[0]
+    # Only a test suite keeps checks, and only its assertions.
+    stored_assertions = created.get("dataset_type") == TEST_SUITE_ON_WIRE
+    # Read from the backend's record of what it created, not from the request, and before
+    # the answer is touched: a body in another shape leaves the answer as it was.
+    proposal = created.get("proposal")
+    checks = proposal.get("checks") if isinstance(proposal, dict) else None
+    stored_checks = [
+        check["text"]
+        for check in (checks if isinstance(checks, list) else [])
+        if isinstance(check, dict) and check.get("kind") == "assertion" and check.get("text")
+    ]
     # The body is the proposal the caller just sent; what it needs is below.
     out.pop("backend_body", None)
-    item = items[0]
     out["id"] = dataset_id
     out["name"] = getattr(item, "name", None)
     if project_id is not None:
         url = project_page_url(settings, project_id, "datasets", subpath=dataset_id)
         if url is not None:
             out["url"] = url
-    # Only a test suite keeps checks, and only its assertions.
-    stored_assertions = created.get("dataset_type") == TEST_SUITE_ON_WIRE
     if stored_assertions:
-        # From the backend's record of what it created, not from the request.
-        checks = (created.get("proposal") or {}).get("checks") or []
-        out["stored_checks"] = [
-            check["text"]
-            for check in checks
-            if check.get("kind") == "assertion" and check.get("text")
-        ]
+        out["stored_checks"] = stored_checks
         own = sum(1 for case in getattr(item, "cases", []) if case.assertions)
         if own:
             out["cases_with_own_assertions"] = own
