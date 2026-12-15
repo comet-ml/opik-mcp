@@ -64,7 +64,7 @@ machine can't tell you, one question per message:
    network). Neither: ask, and don't pick one yourself: Opik Cloud, an
    open-source Opik (URL), or a self-hosted Comet (URL and workspace)?
 3. Run the installer above for your client (or codex, cursor, vscode,
-   opencode). On Opik Cloud it opens a browser sign-in and waits a minute:
+   opencode). For a hosted server it opens a browser sign-in and waits a minute:
    tell the user first. In ~/.opik.config or on localhost: run it as is
    (--deployment drops the saved config and its key). Neither: add
    --deployment for the user's answer:
