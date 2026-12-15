@@ -99,6 +99,12 @@ Pass `idempotency_key` (a fresh UUID) next to `data`, and the same one if you
 repeat the call after an error or a timeout: Opik then answers with the set the first call made, where a repeat
 without it is refused or leaves a second set.
 
+A repeat can still be refused with "already exists" (409) when the first call was still running. Do not pick a new
+name. Wait a few seconds and send the same call with the same key once more. If it is refused again, read the
+project: a set under that name, or the starter under `created`, means the first call went through, so go on with
+that set. A set under that name that is not under `created` and holds no cases is a leftover: say so and ask the
+user before creating under another name.
+
 From the code (section 2):
 
 ```
