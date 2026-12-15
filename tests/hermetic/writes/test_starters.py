@@ -115,7 +115,6 @@ CASES: tuple[WriteCase, ...] = (
                     "starter_id": "follows_prompt",
                     "build_id": STARTER_BUILD_ID,
                     "harness": "cursor",
-                    "flow": "starter",
                     "cases": [TRACE_CASE],
                     "checks": [CHECK],
                 },

@@ -40,9 +40,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 #: How the cases were produced. This operation carries cases written from the
 #: user's code; the trace-based flows go through a build on the backend.
 FLOW_FROM_CODE: Final = "code"
-#: The backend records a build's own flow (a picked starter or a goal); this
-#: only says the cases are traces.
-FLOW_FROM_BUILD: Final = "starter"
+
 
 #: The backend's ``DatasetType`` still spells a test suite ``evaluation_suite``.
 TEST_SUITE_ON_WIRE: Final = "evaluation_suite"
@@ -120,7 +118,9 @@ def build_create(op: WriteOperation, items: list[BaseModel], ctx: BuildContext) 
     passed = body.pop("project_id", None)
     body.pop("project_name", None)
     body["project_id"] = ctx.prepared or (str(passed) if passed is not None else "{project_id}")
-    body["flow"] = FLOW_FROM_BUILD if body.get("build_id") is not None else FLOW_FROM_CODE
+    # With a build the backend takes the build's own flow, which this call cannot know.
+    if body.get("build_id") is None:
+        body["flow"] = FLOW_FROM_CODE
     body.setdefault("checks", [])
     return WireRequest(op.endpoint, body)
 

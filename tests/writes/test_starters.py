@@ -218,7 +218,9 @@ async def test_a_confirmed_build_is_sent_with_its_id_and_its_traces_as_the_cases
         await _write("evaluation_starter.create", _create(build_id=BUILD_ID, cases=[case]))
 
     sent = json.loads(post.calls.last.request.content)
-    assert (sent["flow"], sent["build_id"]) == ("starter", BUILD_ID)
+    # The backend takes the build's own flow; this call cannot know whether it was a goal.
+    assert "flow" not in sent
+    assert sent["build_id"] == BUILD_ID
     assert sent["cases"] == [case]
 
 
