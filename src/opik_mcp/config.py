@@ -195,7 +195,7 @@ class Settings(BaseSettings):
 
     @field_validator("opik_mcp_http_path", mode="before")
     @classmethod
-    def _require_leading_slash(cls, v: Any) -> Any:
+    def _require_leading_slash(cls, v: object) -> object:
         # Starlette routes must be absolute; fail loudly at startup rather than
         # mount the transport at a path no client can reach.
         if isinstance(v, str) and v and not v.startswith("/"):
