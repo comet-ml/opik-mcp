@@ -27,7 +27,8 @@ service:
 terminationGracePeriodSeconds: 60
 
 # /health = liveness (process only, no upstream calls);
-# /health/ready = readiness + startup (probes comet-backend reachability).
+# /health/ready = readiness + startup (probes comet-backend,
+# or the Opik backend with OPIK_MCP_AUTH=none).
 livenessProbe:
   httpGet:
     path: /health

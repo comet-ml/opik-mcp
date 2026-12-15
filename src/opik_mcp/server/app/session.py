@@ -10,8 +10,14 @@ from mcp.server.lowlevel.server import request_ctx
 from mcp.types import CallToolRequest
 from starlette.requests import Request
 
-from opik_mcp.identity.context import inbound_authorization, inbound_workspace
+from opik_mcp.config import get_settings
+from opik_mcp.identity.context import (
+    inbound_authorization,
+    inbound_ui_base,
+    inbound_workspace,
+)
 from opik_mcp.instructions import render_instructions
+from opik_mcp.server.http.middleware import link_base, request_bearer
 
 logger = logging.getLogger("opik_mcp")
 
@@ -88,17 +94,16 @@ def install_request_auth_rebinding(server: FastMCP) -> None:
         request = _current_http_request()
         if request is None:
             return await original(req)
-        auth = request.headers.get("authorization")
-        if not auth:
-            # Cannot happen behind BearerAuthMiddleware (it 401s first); if it
-            # ever does, leave the vars as the middleware set them.
-            return await original(req)
-        auth_token = inbound_authorization.set(auth)
+        # No bearer means no credentials (``OPIK_MCP_AUTH=none``), even when the
+        # handshake carried one.
+        auth_token = inbound_authorization.set(request_bearer(request))
+        ui_base_token = inbound_ui_base.set(link_base(request, get_settings()))
         workspace_token = inbound_workspace.set(request.headers.get("comet-workspace"))
         try:
             return await original(req)
         finally:
             inbound_workspace.reset(workspace_token)
+            inbound_ui_base.reset(ui_base_token)
             inbound_authorization.reset(auth_token)
 
     lowlevel.request_handlers[CallToolRequest] = wrapped

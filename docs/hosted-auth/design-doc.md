@@ -29,7 +29,7 @@ question in [runtime](../runtime/design-doc.md#credential-and-workspace).
 
 - Health, discovery and OAuth-flow paths need no auth, including anything
   under `/.well-known/` or `/mcp/.well-known/` (`_is_unauth_path`).
-- A missing header, a scheme other than `Bearer` or an empty token gets 401
+- Unless `OPIK_MCP_AUTH=none`, a missing header, a scheme other than `Bearer` or an empty token gets 401
   `{"error": "unauthorized"}`.
 - An OAuth token that opik-backend calls dead gets 401 `invalid_token`, and
   nothing is forwarded. Hosts run the `refresh_token` grant on this code.
@@ -43,13 +43,16 @@ question in [runtime](../runtime/design-doc.md#credential-and-workspace).
   paths in `_PROXIED_OAUTH_PATHS` are proxied to `OPIK_MCP_AS_URL`. Both
   answer 503 when that setting is unset.
 - `/health/ready` sends a HEAD to `COMET_URL_OVERRIDE` (the default Comet URL if empty).
+  With `OPIK_MCP_AUTH=none` it asks the Opik backend instead.
   A 5xx, a timeout or a network error is not ready; a malformed URL is a 500 on purpose.
 
 ### No auth, for open-source Opik
 
 `OPIK_MCP_AUTH=none` is the mode the open-source Opik stack runs. Its backend
 has no auth, so a request without `Authorization` is served and forwarded
-without one; a request that carries one takes the usual path.
+without one; a request that carries a bearer takes the usual path. Any other
+scheme, such as Basic from a proxy in front of Opik, counts as no credentials.
+Each tool call uses the credentials of its own request, never the handshake's.
 
 - Access is the same as the open-source REST API: anyone who can reach the
   server reaches the data.
@@ -62,9 +65,8 @@ without one; a request that carries one takes the usual path.
   and `X-Forwarded-Prefix` for a Helm `rootPath` (`request_ui_base`). A value
   that is not a plain host or path is dropped. `OPIK_URL` is an in-cluster
   address no user can open.
-- The Host check is off unless `OPIK_MCP_PUBLIC_UI_URL` is set, because users
-  reach an install on addresses it cannot know (a LAN IP, any domain). Set, it
-  allows that host and origin.
+- The Host check is off unless `OPIK_MCP_ALLOWED_HOSTS` is set, because users
+  reach an install on addresses it cannot know (a LAN IP, any domain).
 
 ### OAuth validation and refresh
 

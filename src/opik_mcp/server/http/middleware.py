@@ -52,7 +52,8 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
     the backend enforces auth are protected end-to-end; OSS installs without
     backend auth are as open via MCP as via their own REST API.
 
-    Missing/empty ``Authorization`` returns 401 with a ``WWW-Authenticate``
+    Under ``OPIK_MCP_AUTH=none`` a request without a bearer is served with no
+    credentials. Otherwise missing/empty ``Authorization`` returns 401 with a ``WWW-Authenticate``
     header that points MCP hosts at
     ``/.well-known/oauth-protected-resource`` so they can bootstrap the
     OAuth dance per RFC 6750 + RFC 9728. Health probes and the metadata
@@ -82,10 +83,9 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
         settings = get_settings()
         if settings.opik_mcp_auth == "required":
             return await self._authenticate_and_forward(request, call_next)
-        derived_ui_base = None if settings.opik_mcp_public_ui_url else request_ui_base(request)
-        ui_base_token = inbound_ui_base.set(derived_ui_base)
+        ui_base_token = inbound_ui_base.set(link_base(request, settings))
         try:
-            if request.headers.get("authorization"):
+            if request_bearer(request):
                 return await self._authenticate_and_forward(request, call_next)
             return await self._forward_without_credentials(request, call_next)
         finally:
@@ -266,6 +266,22 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
         parts.extend(f'{key}="{value}"' for key, value in params.items())
         parts.append(f'resource_metadata="{self._resource_metadata_url}"')
         return {"WWW-Authenticate": "Bearer " + ", ".join(parts)}
+
+
+def request_bearer(request: Request) -> str | None:
+    """The ``Authorization`` value when it is a bearer.
+
+    Any other scheme belongs to a proxy in front of Opik, not to Opik.
+    """
+    auth = request.headers.get("authorization", "")
+    return auth if auth.lower().startswith("bearer ") else None
+
+
+def link_base(request: Request, settings: Settings) -> str | None:
+    """The UI address links take from the request, ``None`` when the settings name it."""
+    if settings.opik_mcp_auth == "required" or settings.opik_mcp_public_ui_url:
+        return None
+    return request_ui_base(request)
 
 
 def request_ui_base(request: Request) -> str | None:

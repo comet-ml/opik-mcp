@@ -6,12 +6,15 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
+import httpx
 import pytest
+import respx
 from pydantic import ValidationError
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.types import Receive, Scope, Send
 
+from opik_mcp.analytics import boot_props
 from opik_mcp.config import Settings, get_settings
 from opik_mcp.identity.context import inbound_authorization, inbound_workspace
 from opik_mcp.read_list.ui_links import opik_ui_base
@@ -126,14 +129,63 @@ def test_without_a_public_url_the_host_check_is_off_so_any_address_works() -> No
 
 
 @pytest.mark.usefixtures("no_auth")
-def test_a_public_url_turns_the_host_check_on_for_its_host(
+def test_a_public_url_leaves_the_host_check_off_for_agents_on_another_address(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("OPIK_MCP_PUBLIC_UI_URL", "https://opik.example.com/opik")
-    settings = Settings()
-    assert settings.dns_rebinding_protection_enabled is True
-    assert "opik.example.com" in settings.allowed_hosts_list
-    assert "https://opik.example.com" in settings.allowed_origins_list
+    assert Settings().dns_rebinding_protection_enabled is False
+
+
+@pytest.mark.usefixtures("no_auth")
+def test_a_written_host_list_turns_the_host_check_on_unless_it_is_switched_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OPIK_MCP_ALLOWED_HOSTS", "opik.example.com")
+    assert Settings().dns_rebinding_protection_enabled is True
+    assert boot_props.dns_rebinding_protection(Settings()) == "true"
+    monkeypatch.setenv("OPIK_MCP_DNS_REBINDING_PROTECTION", "false")
+    assert Settings().dns_rebinding_protection_enabled is False
+
+
+@pytest.mark.parametrize("value", ["opik.example.com", "ftp://opik.example.com", "https://"])
+def test_a_public_url_no_browser_can_open_is_refused_at_startup(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("OPIK_MCP_PUBLIC_UI_URL", value)
+    with pytest.raises(ValidationError, match="OPIK_MCP_PUBLIC_UI_URL"):
+        Settings()
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("no_auth")
+async def test_a_caller_with_a_key_has_that_key_sent_on() -> None:
+    response, seen = await _dispatch(
+        {"host": "localhost:5173", "authorization": "Bearer their-key"}
+    )
+    assert response.status_code == 200
+    assert seen["auth"] == "Bearer their-key"
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("no_auth")
+async def test_a_proxys_basic_auth_counts_as_no_credentials() -> None:
+    response, seen = await _dispatch({"host": "localhost:5173", "authorization": "Basic dTpw"})
+    assert response.status_code == 200
+    assert seen["auth"] is None
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("no_auth")
+async def test_readiness_asks_the_opik_backend_and_not_comet(
+    http_client: httpx.AsyncClient,
+) -> None:
+    with respx.mock(assert_all_called=False) as mock:
+        mock.head("https://www.comet.com").mock(side_effect=httpx.ConnectError("air-gapped"))
+        backend = mock.head(OSS_IN_CLUSTER_API).mock(return_value=httpx.Response(404))
+        ready = await http_client.get("/health/ready")
+        backend.mock(side_effect=httpx.ConnectError("down"))
+        not_ready = await http_client.get("/health/ready")
+    assert (ready.status_code, not_ready.status_code) == (200, 503)
 
 
 def test_no_auth_refuses_to_start_next_to_an_authorization_server(
@@ -150,5 +202,6 @@ def test_no_auth_refuses_to_start_with_a_server_api_key(
 ) -> None:
     monkeypatch.setenv("OPIK_MCP_AUTH", "none")
     monkeypatch.setenv("OPIK_API_KEY", "not-a-real-key")
-    with pytest.raises(ValidationError, match="OPIK_API_KEY"):
+    with pytest.raises(ValidationError, match="OPIK_API_KEY") as refused:
         Settings()
+    assert "not-a" not in str(refused.value), "the refusal is logged and must not show the key"

@@ -90,7 +90,13 @@ class MissingConfigError(RuntimeError):
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(extra="ignore", case_sensitive=False, populate_by_name=True)
+    model_config = SettingsConfigDict(
+        extra="ignore",
+        case_sensitive=False,
+        populate_by_name=True,
+        # A refused config is logged; its values include the API key.
+        hide_input_in_errors=True,
+    )
 
     opik_api_key: str | None = None
     # Workspace name. OPIK_WORKSPACE is the primary env var (matches the Opik
@@ -184,13 +190,12 @@ class Settings(BaseSettings):
     # auth: anyone who can reach the server reaches the data, as with its REST API.
     opik_mcp_auth: Literal["required", "none"] = "required"
 
-    # The Opik UI address users open, such as https://opik.example.com. Links use
-    # it, and with OPIK_MCP_AUTH=none it also turns the Host check on for its host.
+    # The Opik UI address users open, such as https://opik.example.com, for links.
     # Unset with OPIK_MCP_AUTH=none, links follow the address each request came in on.
     opik_mcp_public_ui_url: str | None = None
 
-    # Stamped on every analytics event as ``deployment`` when set, so a packaged
-    # install (the open-source Opik stack sets "oss-hosted") is counted exactly.
+    # Stamped on every analytics event as ``deployment`` when set, to tell events of
+    # a packaged install apart (the open-source Opik stack sets "oss-hosted").
     opik_mcp_deployment: str | None = None
 
     @field_validator("opik_mcp_http_path", mode="before")
@@ -201,6 +206,16 @@ class Settings(BaseSettings):
         if isinstance(v, str) and v and not v.startswith("/"):
             raise ValueError(f"OPIK_MCP_HTTP_PATH must start with '/': got {v!r}")
         return v
+
+    @field_validator("opik_mcp_public_ui_url")
+    @classmethod
+    def _require_absolute_ui_url(cls, value: str | None) -> str | None:
+        if not value:
+            return None
+        parsed = urlparse(value)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise ValueError("OPIK_MCP_PUBLIC_UI_URL must start with http:// or https://")
+        return value
 
     @model_validator(mode="after")
     def _no_auth_excludes_oauth(self) -> Self:
@@ -219,27 +234,19 @@ class Settings(BaseSettings):
 
     @property
     def dns_rebinding_protection_enabled(self) -> bool:
-        # With no auth and no public URL, the server cannot know the host users
-        # reach it by (a server IP, any domain), so a Host check would reject them.
-        if self.opik_mcp_auth == "none" and not self.opik_mcp_public_ui_url:
+        # With no auth, the server cannot know the hosts users reach it by (a server
+        # IP, any domain), so it checks Host only against a list someone wrote.
+        if self.opik_mcp_auth == "none" and "opik_mcp_allowed_hosts" not in self.model_fields_set:
             return False
         return self.opik_mcp_dns_rebinding_protection
 
     @property
     def allowed_hosts_list(self) -> list[str]:
-        hosts = [h.strip() for h in self.opik_mcp_allowed_hosts.split(",") if h.strip()]
-        public = urlparse(self.opik_mcp_public_ui_url or "")
-        if public.netloc:
-            hosts.append(public.netloc)
-        return hosts
+        return [h.strip() for h in self.opik_mcp_allowed_hosts.split(",") if h.strip()]
 
     @property
     def allowed_origins_list(self) -> list[str]:
-        origins = [o.strip() for o in self.opik_mcp_allowed_origins.split(",") if o.strip()]
-        public = urlparse(self.opik_mcp_public_ui_url or "")
-        if public.scheme and public.netloc:
-            origins.append(f"{public.scheme}://{public.netloc}")
-        return origins
+        return [o.strip() for o in self.opik_mcp_allowed_origins.split(",") if o.strip()]
 
     @field_validator("comet_workspace_id", mode="before")
     @classmethod
