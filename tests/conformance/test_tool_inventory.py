@@ -126,7 +126,10 @@ from opik_mcp.server import mcp
 #           asking. -72 bytes.
 #   23,437  measured at the head of main (db4ef04) on 2026-12-11, analytics
 #           off, before the change below.
-#   23,755  OPIK-9725 — `online_rule.create` and `online_rule.update`.
+#   23,474  OPIK-9726 — `automation` on `annotation_queue.create` and
+#           `.update`. +37 bytes, all on the `write` description's queue
+#           line; the fields sit behind `schema('annotation_queue.*')`.
+#   23,792  OPIK-9725 — `online_rule.create` and `online_rule.update`.
 #           +318 bytes: `write` +276 (two operation lines and enum entries),
 #           `schema` +42 (the enum entries). The fields sit behind
 #           `schema('online_rule.*')`. Without them an MCP-only agent cannot

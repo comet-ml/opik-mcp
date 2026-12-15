@@ -52,7 +52,8 @@ and the skill pack, so it is for clients the installer doesn't support.
 | Your Opik | Server | Transport | Sign-in |
 |---|---|---|---|
 | Opik Cloud (`www.comet.com`) | [the hosted server](#opik-cloud-the-hosted-server), run by Comet | Streamable HTTP | in the browser (OAuth); no API key |
-| Self-hosted Comet, open-source Opik | [the local server](#self-hosted-and-open-source-opik-the-local-server), this package | stdio | env vars; an API key only where the deployment needs one |
+| Self-hosted Comet that runs the MCP server (off by default) | the hosted server at `https://<host>/opik/api/v1/mcp`, run by the deployment | Streamable HTTP | in the browser (OAuth); no API key |
+| Any other self-hosted Comet, open-source Opik | [the local server](#self-hosted-and-open-source-opik-the-local-server), this package | stdio | env vars; an API key only where the deployment needs one |
 
 Clients load MCP servers when a session starts, so start a new session
 afterwards.
@@ -189,8 +190,9 @@ next. The installer in step 3 does the whole setup in one run, so settle steps
    `claude mcp list`: it shows claude.ai connectors and entries under other
    names. It also prints each entry's command, which for an old npx entry can
    hold an API key: don't repeat it.
-   - A server for `https://www.comet.com/opik/api/v1/mcp` under any name, such
-     as a claude.ai connector, means it is registered: don't add a second one.
+   - A server for `https://<host>/opik/api/v1/mcp` on the user's Opik host
+     (`www.comet.com` for Opik Cloud) under any name, such as a claude.ai
+     connector, means it is registered: don't add a second one.
      Install the skill pack on its own with
      `npx skills add comet-ml/opik-skills -g --all`. Go to step 4 if the
      server shows `! Needs authentication`.
@@ -211,8 +213,8 @@ next. The installer in step 3 does the whole setup in one run, so settle steps
      and workspace)?"
 3. **Run the installer** for the client you run in. It installs the Opik
    skill pack with the server, with or without `--skills`; keep the flag in a
-   command you give the user to run later. On Opik Cloud it opens the browser
-   sign-in and waits a minute for it, so tell the user first.
+   command you give the user to run later. For a hosted server it opens the
+   browser sign-in and waits a minute for it, so tell the user first.
 
    ```bash
    uvx opik@latest mcp configure --ai-client claude-code --skills
@@ -227,11 +229,11 @@ next. The installer in step 3 does the whole setup in one run, so settle steps
    |---|---|
    | Opik Cloud, `www.comet.com` | `--deployment cloud` |
    | Open-source Opik | `--deployment local`, and `--url <url>` when it is not on localhost |
-   | A self-hosted Comet platform, `/opik/` in its URL | `--deployment self-hosted --url <url> --workspace <workspace>`, with `OPIK_API_KEY` in the shell |
+   | A self-hosted Comet platform, `/opik/` in its URL | `--deployment self-hosted --url <url>`. If the deployment runs no MCP server of its own, the installer sets up the local server: add `--workspace <workspace>` and have `OPIK_API_KEY` in the shell |
 
    If it fails, as when the Opik doesn't answer, tell the user what it printed
    and what to check, such as a VPN or the URL. Don't switch to another Opik.
-4. **Sign-in, for Opik Cloud.** If the installer reports the server as not
+4. **Sign-in, for a hosted server.** If the installer reports the server as not
    signed in yet, give the user `claude mcp login opik-mcp` to run, or `/mcp`
    in a Claude Code session, rather than running it yourself: it waits on the
    browser. A claude.ai connector signs in from `/mcp`. The sign-in asks for a
@@ -257,8 +259,8 @@ On every path:
   the command to run (in Claude Code, `!` before it runs it from the prompt).
 
 For a client the installer doesn't know, register by hand with the commands in
-[Set it up by hand](#set-it-up-by-hand-no-opik-check-no-skill-pack): the hosted server for Opik Cloud, the
-local server for the rest.
+[Set it up by hand](#set-it-up-by-hand-no-opik-check-no-skill-pack): the hosted server for Opik Cloud or a
+deployment that runs one, the local server for the rest.
 
 - Before registering the local server, run it with the env you will pass and
   `--check`, with `OPIK_API_KEY` exported in the shell rather than written on
@@ -868,8 +870,8 @@ backend response.
 | `agent_insights_issue.resolve` | Mark a Diagnostics issue dealt with (ask the user first). |
 | `agent_insights_issue.close` | Mark a Diagnostics issue not worth acting on (ask the user first). |
 | `agent_insights_issue.reopen` | Put a resolved or closed Diagnostics issue back on the open list. |
-| `annotation_queue.create` | Create a project's annotation queue, optionally with a custom annotator view. |
-| `annotation_queue.update` | Change an annotation queue; set, replace or clear its annotator view. |
+| `annotation_queue.create` | Create a project's annotation queue, optionally with a custom annotator view and an automation that routes matching traces or threads in. |
+| `annotation_queue.update` | Change an annotation queue; set, replace or clear its annotator view; replace, stop or restart its automation. |
 | `online_rule.create` | Score a project's new traces, threads or spans with an LLM judge (online evaluation rule). |
 | `online_rule.update` | Change an online evaluation rule; only the fields passed change. |
 
