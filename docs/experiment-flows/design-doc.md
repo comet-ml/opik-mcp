@@ -3,9 +3,11 @@
 ## Purpose
 
 This feature lists and reads experiments and datasets, finds a case in a
-dataset, compares experiments case by case, and sends the writes an
-evaluation needs. Open it to learn what a comparison page promises, how a
-case is found, or what the evaluation writes send to the backend.
+dataset, compares experiments case by case, sends the writes an evaluation
+needs, and creates a project's first dataset or test suite from an evaluation
+starter. Open it to learn what a comparison page promises, how a case is
+found, what the evaluation writes send to the backend, or how a starter
+becomes a set.
 
 ## What it does now
 
@@ -27,6 +29,9 @@ case is found, or what the evaluation writes send to the backend.
 
 - `read('dataset')` returns the record without items. A dataset created at
   workspace level has no UI page, and the answer says so (`dataset_links`).
+  A test suite also gets `assertions`: the sentences its newest version
+  stores, read with one more call. If that call fails, `assertions` is
+  `{"error": …}` and the record still arrives.
 - `list('dataset_item', dataset_id=…)` lists the dataset's cases. Columns
   are the `data` keys found on the page, capped, with omitted keys named.
   Cells share a page budget and every cut is stated.
@@ -90,9 +95,50 @@ case is found, or what the evaluation writes send to the backend.
 - The rest use the generic [writes](../writes/design-doc.md) pipeline. The
   [skills](../skills/design-doc.md) run evaluations; this server does not.
 
+### Evaluation starters
+
+A starter is a goal for a first dataset or test suite, from a fixed list
+opik-backend keeps. The backend decides what a project is offered and whether
+a starter makes a dataset or a test suite; this server passes that on and
+sends the user's choice back. The steps an agent follows are in the
+`opik-evaluate` skill, `references/starters.md`.
+
+- `read('project')` carries the offer as `evaluation_starters`
+  ([project-overview](../project-overview/design-doc.md)).
+- `write('evaluation_starter_build.start', …)` asks Opik to pick traces and
+  draft checks, for one `starter_id` or one `goal`, never both. It answers
+  with the build's `id` and `next`, the read that waits for it. A build that
+  fails at once says why instead.
+- `read('evaluation_starter_build', id)` returns the build record: `status`,
+  the `proposal` (cases and checks) once ready, `failure_reason` when it
+  failed, `dataset_id` once accepted. `dataset_type` is "test_suite" where
+  the backend says `evaluation_suite`. `next` says what each status calls
+  for; a status this server does not know gets none. The read is never
+  answered from the session's repeat-read cache
+  ([runtime](../runtime/design-doc.md#repeated-reads)), because the caller
+  reads it again to see it change. It has no list and no UI page.
+- `write('evaluation_starter.create', …)` creates the set with its cases and
+  checks in one backend call. Cases are written from the code (`input`) or
+  are the traces a build proposed (`trace_id`, with the build's `build_id`);
+  mixing the two is `case_source_invalid`. The body carries `flow`: `code`
+  without a `build_id`, `starter` with one. A case may carry its own
+  `assertions`, which the backend stores on that case of a test suite.
+- The create answer does not echo the proposal. It has the set's `id`, `name`
+  and `url`; for a test suite `stored_checks`, the assertion sentences the
+  backend kept, and `cases_with_own_assertions`; and `run_yourself`, the
+  checks the set does not store (every check of a dataset, the metric checks
+  of a test suite).
+- `write('evaluation_starter.dismiss', …)` records that the user wants no
+  starters offered for the project. The project is sent as a query parameter.
+- All three take `project_id` or `project_name`; a name is resolved to the id
+  the backend requires, and an unknown one is refused before any write.
+
 ## How it works
 
 ```
+read('evaluation_starter_build') → entities/evaluation_starter_build.py fetch_build
+write evaluation_starter*.* → writes/operations/starters/ (models.py, hooks in __init__.py)
+    prepare_scope (project name → id) → build_* → backend → confirm / confirm_start
 list/read → read_list/registry.py → entities/experiment.py
                                    → entities/dataset/__init__.py
   dataset_item, no experiment_ids → items.py (list_items, fetch_item)
@@ -131,6 +177,15 @@ write → writes/registry.py → writes/operations/evaluation.py build hooks
 - Filters and sorts the backend accepts and then ignores are refused, or the
   page would look filtered or sorted when it is not (#190, #196).
 
+- A starter's set is created by one backend route, not by `dataset.create`
+  plus `dataset_item.upsert`, so the backend picks the type and a failed
+  create leaves no half-made set.
+- `stored_checks` is read from the backend's answer, not from the request, so
+  it says what was stored.
+- The three starter description lines on `write` are short on purpose: the
+  surface budget in `tests/conformance/test_tool_inventory.py` had no room
+  for more, and the flow is in the skill.
+
 ### Traps
 
 - An experiment run with no scorers, compared with one that has scorers,
@@ -159,8 +214,20 @@ write → writes/registry.py → writes/operations/evaluation.py build hooks
   `tests/writes/test_dispatch.py`, `tests/writes/test_models.py`; over stdio and
   HTTP: `tests/hermetic/writes/test_evaluation.py`.
 
+- Starter writes, their bodies, the trimmed answer, validation codes and
+  backend errors: `tests/writes/test_starters.py`; over stdio and HTTP:
+  `tests/hermetic/writes/test_starters.py`.
+- The build read, every status and the proposal:
+  `tests/read_list/test_evaluation_starter_build.py`; over stdio, with a
+  status that changes between two reads:
+  `tests/hermetic/reads/test_evaluation_starter_build.py`.
+- A test suite's `assertions`: `tests/read_list/test_test_suite_assertions.py`,
+  `tests/hermetic/reads/test_dataset.py`.
+
 ## Log
 
+- 2026-12-15: evaluation starters: a build to read until ready, one write that creates the set with its cases and checks, a dismissal that the same operation undoes; `read('dataset')` shows a test suite's assertions.
+- 2026-12-15: a starters write on an Opik without starters (turned off, or from before them) is refused with one sentence that points to the SDK path, told apart from an unknown project by reading the offer and the project.
 - 2026-09-23: experiment rows and dataset reads carry a working UI link (#201).
 - 2026-09-21: `direction unknown` marker and `errored` cells, so the table does not mislead (#195).
 - 2026-09-21: full experiment record in `list('experiment')`, so no read per row is needed (#192).

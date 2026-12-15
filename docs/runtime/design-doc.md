@@ -187,6 +187,10 @@ session:
 - Any `write` call, dry runs included, drops every answer kept for its
   session before and after it runs, and a read that ran alongside a write is
   not kept. A write always reaches Opik.
+- A read of an entity whose handler sets `is_read_to_wait` always reaches
+  Opik and is not kept: the caller reads it again to see it change, as with
+  a starter build that is still running
+  ([experiment-flows](../experiment-flows/design-doc.md#evaluation-starters)).
 - `read_skill` and `schema` serve local text and are not kept.
 - Memory: capped in answers and characters for the process, oldest first
   out; a very long answer is not kept. Expired answers go on the next read,
@@ -277,7 +281,7 @@ write     -> writes/dispatch.py -> make_opik_client -> OpikClient.write_json
 - Settings and alias precedence: `tests/server/test_config.py`.
 - Read paths, queries and the error mapping: `tests/client/test_read.py`, `tests/client/test_search.py`.
 - One connection per call: `tests/client/test_connection_per_tool_call.py`.
-- Repeated reads, the window, session and caller isolation, partial answers and writes: `tests/server/test_repeat_reads.py`.
+- Repeated reads, the window, session and caller isolation, partial answers, writes and the read-to-wait exception: `tests/server/test_repeat_reads.py`.
 - Timeout and unreachable messages in `list`: `tests/read_list/test_list_filters.py`.
 - The decoration deadline: `test_a_slow_decoration_does_not_hold_up_the_answer`.
 - Startup refusals: `tests/analytics/test_server_startup.py`, `tests/analytics/test_subprocess.py`.
@@ -296,6 +300,7 @@ write     -> writes/dispatch.py -> make_opik_client -> OpikClient.write_json
 
 ## Log
 
+- 2026-12-15: a read of a record the caller reads to wait on (`EntityHandler.is_read_to_wait`) always reaches Opik; a kept answer would hide the change being waited for.
 - 2026-12-09: a repeated identical `read` or `list` in one session within 60 s gets the earlier answer with a repeat note, without calling Opik; any write drops the session's kept answers (OPIK-9623).
 - 2026-10-08: `--help` names the installer command, and the two rules agents broke most (printing config files, running the sign-in), before the steps, so `--help | head -30` shows them even after uv's download lines (#251).
 - 2026-10-08: one-off commands (`opik mcp configure`, `opik mcp status`, `--help`, `--check`) carry `@latest`, since uvx otherwise runs the copy it cached first (#250).

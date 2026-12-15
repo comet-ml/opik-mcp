@@ -70,6 +70,7 @@ from tests.hermetic.stub_records import (
     ANNOTATION_QUEUE_ID,
     ANNOTATION_QUEUE_NAME,
     ANNOTATOR_VIEW_HTML,
+    STARTER_BUILD_ID,
 )
 
 _TIMEOUT_S = 90
@@ -446,6 +447,13 @@ CLAIMS: tuple[Claim, ...] = (
         "spend_agent",
         "how much of the window carries an agent label",
         "spend_agent_states_its_label_coverage",
+    ),
+    # -- evaluation_starter_build ---------------------------------------------------- #
+    Claim("evaluation_starter_build", "its status", "starter_build_reports_its_status"),
+    Claim(
+        "evaluation_starter_build",
+        "once ready, the proposed cases and checks",
+        "starter_build_carries_its_proposal_once_ready",
     ),
 )
 
@@ -1005,6 +1013,25 @@ async def _issue_window(drive: Driver) -> None:
     # silently drops rows, which is the defect the truncation exists to stop.
     assert windowed.query["from_date"] == ["2026-09-08"]
     assert windowed.query["to_date"] == ["2026-09-09"]
+
+
+@probe("starter_build_reports_its_status")
+async def _starter_build_status(drive: Driver) -> None:
+    for status in ("building", "too_few", "failed"):
+        drive.backend.starter_build_status = status
+        build = await drive.read_json(entity_type="evaluation_starter_build", id=STARTER_BUILD_ID)
+        assert build["status"] == status
+
+
+@probe("starter_build_carries_its_proposal_once_ready")
+async def _starter_build_proposal(drive: Driver) -> None:
+    drive.backend.starter_build_status = "building"
+    build = await drive.read_json(entity_type="evaluation_starter_build", id=STARTER_BUILD_ID)
+    assert "proposal" not in build
+    drive.backend.starter_build_status = "ready"
+    build = await drive.read_json(entity_type="evaluation_starter_build", id=STARTER_BUILD_ID)
+    assert build["proposal"]["cases"][0]["trace_id"] == TRACE_ID
+    assert build["proposal"]["checks"][0]["kind"] == "assertion"
 
 
 # --- the coverage guard (runs in `make check`) ------------------------------- #

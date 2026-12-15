@@ -36,6 +36,17 @@ class DatasetEndpoints(OpikClientBase):
             entity_hint=f"dataset {dataset_id!r}",
         )
 
+    async def get_dataset_latest_version(self, dataset_id: str) -> dict[str, Any] | None:
+        """``GET /v1/private/datasets/{id}/versions`` — the newest version, which
+        is where a test suite keeps its assertions."""
+        page = await self._get_json(
+            f"/v1/private/datasets/{dataset_id}/versions",
+            params={"page": 1, "size": 1},
+            entity_hint=f"dataset {dataset_id!r} versions",
+        )
+        content = page.get("content") or []
+        return content[0] if content else None
+
     async def list_dataset_items(
         self,
         dataset_id: str,

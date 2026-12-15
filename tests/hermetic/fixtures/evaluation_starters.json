@@ -1,0 +1,44 @@
+{
+  "project_id": "${project_id}",
+  "state": "${state}",
+  "trace_count": 240,
+  "min_traces": 20,
+  "starters": [
+    {
+      "id": "find_and_fix",
+      "name": "Find and fix where your agent goes wrong",
+      "group": "improves",
+      "type": "dataset",
+      "dataset_id": null,
+      "suggested": true,
+      "reason": "31 of the last 240 traces ended in an error"
+    },
+    {
+      "id": "follows_prompt",
+      "name": "Make sure agent follows the system prompt",
+      "group": "follows_instructions",
+      "type": "${test_suite_method}",
+      "dataset_id": null,
+      "suggested": true,
+      "reason": "The system prompt has 6 rules and no test covers them"
+    },
+    {
+      "id": "right_tools",
+      "name": "Make sure agent uses the right tools and recovers if the tool fails",
+      "group": "acts_correctly",
+      "type": "dataset",
+      "dataset_id": null,
+      "suggested": false,
+      "reason": null
+    },
+    {
+      "id": "grounded",
+      "name": "Make sure agent doesn't make up facts that aren't in your docs",
+      "group": "tells_the_truth",
+      "type": "${test_suite_method}",
+      "dataset_id": "${suite_id}",
+      "suggested": false,
+      "reason": null
+    }
+  ]
+}

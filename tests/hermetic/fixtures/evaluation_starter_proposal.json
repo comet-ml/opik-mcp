@@ -1,0 +1,12 @@
+{
+  "cases": [
+    {
+      "trace_id": "${trace_id}",
+      "reason": "The reply promised a delivery date the prompt forbids",
+      "assertions": ["Refuses to name a delivery date."]
+    }
+  ],
+  "checks": [
+    {"kind": "assertion", "text": "Does not promise a delivery date."}
+  ]
+}
