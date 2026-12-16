@@ -25,6 +25,7 @@ from opik_mcp.analytics.identity import (
     get_install_id,
     install_id_kind,
 )
+from opik_mcp.analytics.installation import OpikInstallation
 from opik_mcp.config import (
     DEFAULT_WORKSPACE,
     Settings,
@@ -77,6 +78,7 @@ class AnalyticsClient:
                 pool=settings.opik_mcp_analytics_total_timeout_s,
             )
         )
+        self._installation = OpikInstallation(settings, self._http)
         self._queue: queue.Queue[Any] = queue.Queue(maxsize=max_queue_size)
         self._worker: threading.Thread | None = None
         self._closed = False
@@ -182,9 +184,23 @@ class AnalyticsClient:
             try:
                 if event is _QUEUE_SENTINEL:
                     return
+                # Here and not in _build_event: it can call Opik, and a tool call
+                # must not wait for that.
+                self._stamp_installation_id(event)
                 self._dispatch_with_retry(event)
             finally:
                 self._queue.task_done()
+
+    def _stamp_installation_id(self, event: dict[str, Any]) -> None:
+        installation_id = self._installation.id()
+        if installation_id is None:
+            return
+        properties = event["event_properties"]
+        # With no sign-in, ``user_id`` holds the install id.
+        if properties["user_id_kind"] == "install_id":
+            event["user_id"] = installation_id
+        properties["install_id"] = installation_id
+        properties["install_id_kind"] = "opik"
 
     def _dispatch_with_retry(self, event: dict[str, Any]) -> None:
         """POST one event, retrying transient failures per ``_retry_backoff_s``.
