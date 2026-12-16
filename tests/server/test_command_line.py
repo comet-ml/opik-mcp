@@ -266,6 +266,22 @@ def test_check__a_setting_that_fails_validation_is_named(
     assert out == "An opik-mcp setting is invalid: COMET_WORKSPACE_ID.\n"
 
 
+def test_check__settings_that_conflict_are_named(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out = _check(
+        monkeypatch,
+        capsys,
+        httpx.Response(200),
+        OPIK_MCP_AUTH="none",
+        OPIK_API_KEY="sk-canary-key",
+    )
+
+    assert code == 1
+    assert "OPIK_MCP_AUTH=none cannot be combined with OPIK_API_KEY" in out
+    assert "sk-canary-key" not in out
+
+
 def test_check__an_unset_workspace_on_a_comet_platform_is_named(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

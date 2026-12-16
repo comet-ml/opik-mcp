@@ -142,7 +142,11 @@ def run_check() -> int:
         client = make_opik_client(settings, timeout=CHECK_TIMEOUT_SECONDS)
         page = asyncio.run(client.list_projects(size=1))
     except ValidationError as err:
-        invalid = ", ".join(str(error["loc"][0]).upper() for error in err.errors())
+        invalid = ", ".join(
+            # Two settings that conflict have no location; the message names them.
+            str(error["loc"][0]).upper() if error["loc"] else error["msg"]
+            for error in err.errors()
+        )
         return _report(f"An opik-mcp setting is invalid: {invalid}.", status=1)
     except (
         MissingConfigError,

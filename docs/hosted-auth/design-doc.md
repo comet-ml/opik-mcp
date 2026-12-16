@@ -66,7 +66,8 @@ Each tool call uses the credentials of its own request, never the handshake's.
   that is not a plain host or path is dropped. `OPIK_URL` is an in-cluster
   address no user can open.
 - The Host check is off unless `OPIK_MCP_ALLOWED_HOSTS` is set, because users
-  reach an install on addresses it cannot know (a LAN IP, any domain).
+  reach an install on addresses it cannot know (a LAN IP, any domain). The
+  Origin check (`OPIK_MCP_ALLOWED_ORIGINS`) turns on and off with it.
 
 ### OAuth validation and refresh
 
