@@ -46,7 +46,7 @@ Write the names to check in a JSON file in the temporary folder, `[{"model": "gp
 - When the sheet lists a dated model and the spans send the plain name (or the reverse), use the name the spans send.
 - A row for a dated name (`gpt-4o-mini-2024-07-18`) takes those spans from a saved row for the plain name (`gpt-4o-mini`): they lose that row's prices and rates. The preview warns; put what should stay in the new row.
 - For a model only this organization uses (a fine-tune, a self-hosted model, a gateway name), `NO PRICE` is expected. The provider is what its spans send, or empty to match any provider.
-- For a custom rate, use the usage key spans report, not the sheet's name for it: an LLM span's usage in Opik shows them (`web_search_requests`, or `server_tool_use.web_search_requests` for Anthropic). `show` lists the fields the organization has. A rate on a key spans don't send charges nothing, silently.
+- For a custom rate, use the usage key spans report, not the sheet's name for it. Each provider names it differently: web searches are `tool_usage.web_search.num_requests` from OpenAI's Responses API and `server_tool_use.web_search_requests` from Anthropic. Check a real LLM span's usage in Opik before writing the key. `show` lists the fields the organization has. A rate on a key spans don't send charges nothing, silently.
 
 ### 4. Write the rows file
 Write it in a temporary folder, never in the user's repository:
@@ -57,11 +57,11 @@ Write it in a temporary folder, never in the user's repository:
     {"ref": "Prices!A4", "model": "gpt-4o", "provider": "openai", "input": 2, "output": 8, "cache_read": 1, "note": "Contract 2026, page 3"},
     {"ref": "Prices!A7", "model": "acme-chat-large", "provider": "acme", "input": "0.005", "output": "0.015", "unit": "per_1k"},
     {"ref": "Prices!A9", "model": "gateway-4o", "provider": "bifrost", "same_as": {"model": "gpt-4o", "provider": "openai"}},
-    {"ref": "Prices!A10", "model": "gpt-4o", "provider": "openai", "rates": {"web_search_requests": {"price": 10, "per": 1000}}},
+    {"ref": "Prices!A10", "model": "gpt-4.1", "provider": "openai", "rates": {"tool_usage.web_search.num_requests": {"price": 10, "per": 1000}}},
     {"ref": "Prices!A12", "skip": "batch price; Opik prices regular calls only"}
   ],
   "fields": [
-    {"key": "web_search_requests", "label": "Web searches", "unit": "request", "per": 1000}
+    {"key": "tool_usage.web_search.num_requests", "label": "Web searches", "unit": "request", "per": 1000}
   ]
 }
 ```
