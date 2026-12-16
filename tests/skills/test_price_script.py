@@ -1428,8 +1428,8 @@ def test_a_rate_with_no_exact_quote_is_rounded_and_the_preview_says_so(
         {"field_key": "web_search_requests", "rate": "8.3333333333"}
     ]
     assert (
-        "[Video!A2] acme-video · any provider: web_search_requests $0.5 per 60 is rounded to "
-        "$8.3333333333 per 1K requests"
+        "[Video!A2] acme-video · any provider: web_search_requests $0.5 per 60 requests is "
+        "rounded to $8.3333333333 per 1K requests"
     ) in out
 
 
@@ -1486,7 +1486,7 @@ def test_a_price_with_more_digits_than_decimal_keeps_is_still_rounded_with_a_not
     assert code == 0, out
     rows = _put_rows(opik.sent(method="PUT", path=f"{PRICES}?dry_run=true")[0])
     assert rows[-1]["custom_rates"] == [{"field_key": "web_search_requests", "rate": "1"}]
-    assert f"web_search_requests ${price} per 1,000 is rounded to $1 per 1K requests" in out
+    assert f"web_search_requests ${price} per 1K requests is rounded to $1 per 1K requests" in out
 
 
 def test_a_row_for_a_dated_name_warns_that_it_takes_those_spans_from_the_plain_names_row(
@@ -1679,3 +1679,98 @@ def test_the_read_back_of_an_alias_lists_the_custom_rates_it_bills_through_its_t
         "gw-4o · bifrost: input 2 (yours) · custom rates: web_search_requests $8 per 1K requests"
         in out
     )
+
+
+def test_a_failing_row_or_field_reports_its_own_error_and_not_the_others(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    opik.answer(method="GET", path=PRICES, status=200, body=RATED)
+    sheet = _sheet(
+        tmp_path,
+        {
+            "fields": [
+                {"key": "image_count", "label": "Images", "unit": "image", "per": 1},
+                {"key": "clip_seconds", "label": "", "unit": "second", "per": 1},
+            ],
+            "rows": [
+                {
+                    "ref": "r1",
+                    "model": "acme-x",
+                    "provider": "acme",
+                    "rates": {
+                        "image_count": {"price": 1, "per": 1},
+                        "web_search_requests": {"price": "2000000", "per": 1},
+                    },
+                },
+                {
+                    "ref": "r2",
+                    "model": "acme-y",
+                    "provider": "acme",
+                    "rates": {"clip_seconds": {"price": 1, "per": 1}},
+                },
+            ],
+        },
+    )
+
+    code, out = run("preview", sheet)
+
+    assert code == 2, out
+    assert "web_search_requests is over $1,000,000 per 1K requests" in out
+    assert "ERROR    [field clip_seconds]\n         no label" in out
+    assert "no row rates image_count" not in out, "r1 rates it, and r1's own error is shown"
+    assert "no field reads clip_seconds" not in out, "the field's own error is shown"
+    assert "(no model)" not in out
+    assert "Token prices are dollars per 1M tokens." in out
+
+
+def test_the_preview_says_when_a_fields_label_or_key_prefix_is_not_saved_as_written(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    images = {"field_key": "image_count", "label": "Images", "unit": "image", "rate_per": 1}
+    after = {**ACME_X, "custom_rates": [{"field_key": "image_count", "rate": "0.04"}]}
+    opik.answer(method="GET", path=PRICES, status=200, body=RATED)
+    opik.answer(
+        method="PUT",
+        path=f"{PRICES}?dry_run=true",
+        status=200,
+        body={
+            **NOTHING_CHANGED,
+            "updated": [{"before": ACME_X, "after": after}],
+            "unchanged": 1,
+            "fields_created": [{**images, "category": "image"}],
+        },
+    )
+    sheet = _sheet(
+        tmp_path,
+        {
+            "fields": [
+                {"key": "web_search_requests", "label": "Searches", "unit": "request", "per": 1000},
+                {"key": "original_usage.image_count", "label": "Images", "unit": "image", "per": 1},
+            ],
+            "rows": [
+                {
+                    "ref": "B3",
+                    "model": "acme-x",
+                    "provider": "acme",
+                    "rates": {"image_count": {"price": "0.04", "per": 1}},
+                }
+            ],
+        },
+    )
+
+    code, out = run("preview", sheet)
+
+    assert code == 0, out
+    body = _put_body(opik.sent(method="PUT", path=f"{PRICES}?dry_run=true")[0])
+    fields = body["fields"]
+    assert isinstance(fields, list)
+    assert [(item["field_key"], item["label"]) for item in fields] == [
+        ("web_search_requests", "Web searches"),
+        ("image_count", "Images"),
+    ]
+    warnings = out.split("Warnings")[1]
+    assert (
+        '[field web_search_requests] web_search_requests is already a field, labelled "Web '
+        'searches". The label "Searches" is ignored: change it in the Cost center.'
+    ) in warnings
+    assert "[field image_count] original_usage.image_count is saved as image_count" in warnings

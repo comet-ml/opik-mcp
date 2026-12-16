@@ -41,7 +41,7 @@ LABELS = {
 }
 LINE_LABELS = {field.removesuffix("_price"): label for field, label in LABELS.items()}
 UNITS = {"per_1m": Decimal(1), "per_1k": Decimal(1000), "per_token": Decimal(1_000_000)}
-UNIT_NOTE = "Prices are dollars per 1M tokens."
+UNIT_NOTE = "Token prices are dollars per 1M tokens."
 WHOSE = {"organization": "yours", "built_in": "built-in"}
 # Opik answers 503 both when the prices toggle is off and when it can't ask Comet whether the
 # caller is an organization admin; only this message means the toggle.
@@ -403,6 +403,7 @@ class FieldBook:
     own: list[Json] = field(default_factory=list)
     built_in: list[Json] = field(default_factory=list)
     new: list[Json] = field(default_factory=list)
+    refused_keys: set[str] = field(default_factory=set)
 
     @classmethod
     def of(cls, current: Json, new: Sequence[Json] = ()) -> FieldBook:
@@ -468,13 +469,16 @@ class SheetRow:
     errors: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     custom_rates: list[Json] | None = None
+    is_sheet_row: bool = True
 
     @property
     def key(self) -> Key:
         return key_of(self.model, self.provider)
 
     def label(self) -> str:
-        return describe(self.model, self.provider) if self.model else "(no model)"
+        if self.model:
+            return describe(self.model, self.provider)
+        return "(no model)" if self.is_sheet_row else ""
 
     def to_api(self) -> Json:
         row: Json = {"model": self.model, "provider": self.provider}
@@ -489,6 +493,10 @@ class SheetRow:
         if self.note:
             row["note"] = self.note
         return row
+
+
+def problem_at(ref: str, errors: list[str]) -> SheetRow:
+    return SheetRow(ref=ref, errors=errors, is_sheet_row=False)
 
 
 def parse_row(raw: object, position: int, default_unit: str) -> SheetRow:
@@ -626,6 +634,7 @@ class FileField:
     ref: str
     spec: Json | None
     errors: list[str]
+    sent_key: str = ""
 
 
 def parse_fields(raw: object) -> list[FileField]:
@@ -638,7 +647,8 @@ def parse_fields(raw: object) -> list[FileField]:
 
 def parse_field(raw: object, position: int) -> FileField:
     data = as_dict(raw)
-    key = usage_key(as_str(data.get("key")))
+    sent_key = as_str(data.get("key")).strip()
+    key = usage_key(sent_key)
     ref = f"field {key}" if key else f"field {position}"
     errors: list[str] = []
     if not data:
@@ -684,7 +694,7 @@ def parse_field(raw: object, position: int) -> FileField:
     note = as_str(data.get("note")).strip()
     if note:
         spec["note"] = note
-    return FileField(ref=ref, spec=spec, errors=errors)
+    return FileField(ref=ref, spec=spec, errors=errors, sent_key=sent_key)
 
 
 @dataclass(frozen=True)
@@ -734,6 +744,7 @@ class Plan:
     book: FieldBook = field(default_factory=lambda: FieldBook(is_enabled=None))
     fields: list[Json] | None = None
     field_refs: dict[str, str] = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
 
     @property
     def errors(self) -> list[SheetRow]:
@@ -759,16 +770,18 @@ def rates_unavailable(book: FieldBook) -> str | None:
 
 def accept_fields(
     book: FieldBook, file_fields: Sequence[FileField]
-) -> tuple[list[Json], list[SheetRow]]:
+) -> tuple[list[Json], list[SheetRow], list[str]]:
     accepted: list[Json] = []
     problems: list[SheetRow] = []
+    warnings: list[str] = []
     for item in file_fields:
         errors = list(item.errors)
         spec = item.spec
+        key = as_str((spec or {}).get("field_key"))
         if spec is None or errors:
-            problems.append(SheetRow(ref=item.ref, errors=errors))
+            book.refused_keys.add(key.lower())
+            problems.append(problem_at(item.ref, errors))
             continue
-        key = as_str(spec.get("field_key"))
         unavailable = rates_unavailable(book)
         known = book.find(key)
         if unavailable:
@@ -788,23 +801,35 @@ def accept_fields(
                     "price another key"
                 )
             else:
+                saved_label, file_label = as_str(known.get("label")), as_str(spec["label"])
+                if saved_label != file_label:
+                    warnings.append(
+                        f'  [{item.ref}] {key} is already a field, labelled "{saved_label}". The '
+                        f'label "{file_label}" is ignored: change it in the Cost center.'
+                    )
                 continue
         if errors:
-            problems.append(SheetRow(ref=item.ref, errors=errors))
+            book.refused_keys.add(key.lower())
+            problems.append(problem_at(item.ref, errors))
             continue
         accepted.append(spec)
         book.new.append(spec)
+        if item.sent_key != key:
+            warnings.append(
+                f"  [{item.ref}] {item.sent_key} is saved as {key}: Opik stores span usage "
+                f"without the {ORIGINAL_USAGE} prefix."
+            )
     if len(book.own) + len(accepted) > MAX_FIELDS:
         problems.append(
-            SheetRow(
-                ref="fields",
-                errors=[
+            problem_at(
+                "fields",
+                [
                     f"an organization has at most {MAX_FIELDS} fields of its own: it has "
                     f"{len(book.own)}, and the file adds {len(accepted)}"
                 ],
             )
         )
-    return accepted, problems
+    return accepted, problems, warnings
 
 
 def sheet_rates(sheet: SheetRow, book: FieldBook, saved: Json | None) -> list[Json] | None:
@@ -818,14 +843,17 @@ def sheet_rates(sheet: SheetRow, book: FieldBook, saved: Json | None) -> list[Js
     for rate in sheet.rates:
         known = book.find(rate.key)
         if known is None:
-            sheet.errors.append(
-                f"no field reads {rate.key}: add it to the file's fields with its label, unit and "
-                "per, or use a key Opik already prices"
-            )
+            if rate.key.lower() not in book.refused_keys:
+                sheet.errors.append(
+                    f"no field reads {rate.key}: add it to the file's fields with its label, unit "
+                    "and per, or use a key Opik already prices"
+                )
             continue
         key = as_str(known.get("field_key"))
         rate_per = as_int(known.get("rate_per")) or 1
-        per = describe_per(rate_per, as_str(known.get("unit")))
+        unit = as_str(known.get("unit"))
+        per = describe_per(rate_per, unit)
+        sheet_per = describe_per(rate.per, unit)
         value, is_exact = quoted_rate(rate.price, per=rate.per, rate_per=rate_per)
         if value > MAX_RATE:
             sheet.errors.append(f"{key} is over ${MAX_RATE:,} {per}")
@@ -833,12 +861,12 @@ def sheet_rates(sheet: SheetRow, book: FieldBook, saved: Json | None) -> list[Js
         if value == 0:
             smallest = plain(SMALLEST_RATE)
             sheet.errors.append(
-                f"{key}: ${plain(rate.price)} per {rate.per:,} is under ${smallest} {per}"
+                f"{key}: ${plain(rate.price)} {sheet_per} is under ${smallest} {per}"
             )
             continue
         if not is_exact:
             sheet.notes.append(
-                f"{key} ${plain(rate.price)} per {rate.per:,} is rounded to ${plain(value)} {per}"
+                f"{key} ${plain(rate.price)} {sheet_per} is rounded to ${plain(value)} {per}"
             )
         existing = next(
             (item for item in merged if as_str(item.get("field_key")).lower() == key.lower()), None
@@ -863,7 +891,7 @@ def build_plan(
     current: Json, sheet_rows: list[SheetRow], file_fields: Sequence[FileField] = ()
 ) -> Plan:
     book = FieldBook.of(current)
-    new_fields, field_problems = accept_fields(book, file_fields)
+    new_fields, field_problems, field_warnings = accept_fields(book, file_fields)
     rows = [
         {k: v for k, v in as_dict(row).items() if k not in READ_ONLY_FIELDS}
         for row in as_list(current.get("rows"))
@@ -890,20 +918,13 @@ def build_plan(
         else:
             rows[index] = merge(rows[index], sheet)
         sheet_by_index[index] = sheet
-    rated = {
-        as_str(rate.get("field_key")).lower()
-        for sheet in sheet_by_index.values()
-        for rate in sheet.custom_rates or []
-    }
+    rated = {rate.key.lower() for sheet in sheet_rows for rate in sheet.rates}
     refs = {usage_key(as_str((item.spec or {}).get("field_key"))): item.ref for item in file_fields}
     for spec in new_fields:
         key = as_str(spec.get("field_key"))
         if key.lower() not in rated:
             field_problems.append(
-                SheetRow(
-                    ref=refs.get(key, "fields"),
-                    errors=[f"no row rates {key}: rate it, or remove it"],
-                )
+                problem_at(refs.get(key, "fields"), [f"no row rates {key}: rate it, or remove it"])
             )
     plan = Plan(
         as_int(current.get("version")),
@@ -912,6 +933,7 @@ def build_plan(
         [*sheet_rows, *field_problems],
         book=book,
         field_refs=refs,
+        warnings=field_warnings,
     )
     if new_fields:
         plan.fields = [*(editable_field(item) for item in book.own), *new_fields]
@@ -953,8 +975,7 @@ def attach_problems(plan: Plan, problems: list[object]) -> None:
             where = _saved_row_label(plan, index)
         else:
             where = _field_label(plan, as_str(problem.get("field")))
-        orphan = SheetRow(ref=where, errors=[message])
-        plan.sheet_rows.append(orphan)
+        plan.sheet_rows.append(problem_at(where, [message]))
 
 
 def _field_label(plan: Plan, path: str) -> str:
@@ -1294,7 +1315,7 @@ def preview(connection: Connection, path: str) -> Plan:
         )
     outcome = classify(plan, result, current_pricing(connection, result))
     say("\n".join(outcome.lines + skipped_lines(plan)))
-    warnings = [*outcome.warnings, *warnings_for(plan, result)]
+    warnings = [*plan.warnings, *outcome.warnings, *warnings_for(plan, result)]
     if warnings:
         say("\nWarnings (the rows save, but check them):")
         say("\n".join(warnings))
@@ -1445,7 +1466,7 @@ def save(connection: Connection, path: str, expected_version: int, rows_sha256: 
     say(f"Checked: all {len(plan.sheet_by_index)} rows read back as sent.")
     effective = effective_rates(connection, plan)
     if effective.lines:
-        say("New spans of these models are now priced at (dollars per 1M tokens):")
+        say("New spans of these models are now priced at (token prices in dollars per 1M tokens):")
         say("\n".join(effective.lines))
     if effective.unread:
         say(
