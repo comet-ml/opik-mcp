@@ -81,7 +81,7 @@ Host cancellation is `cancelled`. The classifier never reads `str(exc)` or
 
 `instrument_tool` sends a failure to Sentry unless its kind is in
 `_USER_SIDE_ERROR_KINDS` or the cause is a `MissingConfigError`. Sentry sends
-no PII, and `before_send` caps events per process at `_MAX_EVENTS`
+no PII and no local variables, which can hold trace text, and `before_send` caps events per process at `_MAX_EVENTS`
 (`src/opik_mcp/error_tracking.py`).
 
 ## How it works

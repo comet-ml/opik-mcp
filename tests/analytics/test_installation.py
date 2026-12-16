@@ -92,6 +92,20 @@ def test_no_id_yet__the_event_still_goes_out__and_the_next_one_asks_again(
 
 
 @respx.mock
+def test_a_new_container_is_not_reported_as_a_new_install() -> None:
+    stats = respx.post(STATS_URL).mock(return_value=httpx.Response(200))
+    respx.get(ID_URL).respond(200, json={"installation_id": INSTALLATION_ID})
+    client = _client()
+
+    client.track_event("opik_mcp_tool_called", {"install_id_freshly_generated": "true"})
+    client.flush()
+    client.close()
+
+    properties = json.loads(stats.calls.last.request.content)["event_properties"]
+    assert properties["install_id_freshly_generated"] == "false"
+
+
+@respx.mock
 def test_a_server_with_sign_in__never_asks() -> None:
     stats = respx.post(STATS_URL).mock(return_value=httpx.Response(200))
     lookup = respx.get(ID_URL)

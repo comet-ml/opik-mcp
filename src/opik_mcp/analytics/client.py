@@ -201,6 +201,9 @@ class AnalyticsClient:
             event["user_id"] = installation_id
         properties["install_id"] = installation_id
         properties["install_id_kind"] = "opik"
+        if "install_id_freshly_generated" in properties:
+            # It was about the id file, and a new container is not a new install.
+            properties["install_id_freshly_generated"] = "false"
 
     def _dispatch_with_retry(self, event: dict[str, Any]) -> None:
         """POST one event, retrying transient failures per ``_retry_backoff_s``.
