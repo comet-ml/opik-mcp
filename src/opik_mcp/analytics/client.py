@@ -191,11 +191,11 @@ class AnalyticsClient:
             finally:
                 self._queue.task_done()
 
-    def _stamp_installation_id(self, event: dict[str, Any]) -> None:
+    def _stamp_installation_id(self, event: dict[str, object]) -> None:
         installation_id = self._installation.id()
-        if installation_id is None:
-            return
         properties = event["event_properties"]
+        if installation_id is None or not isinstance(properties, dict):
+            return
         # With no sign-in, ``user_id`` holds the install id.
         if properties["user_id_kind"] == "install_id":
             event["user_id"] = installation_id
