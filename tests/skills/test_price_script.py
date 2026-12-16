@@ -1487,3 +1487,195 @@ def test_a_price_with_more_digits_than_decimal_keeps_is_still_rounded_with_a_not
     rows = _put_rows(opik.sent(method="PUT", path=f"{PRICES}?dry_run=true")[0])
     assert rows[-1]["custom_rates"] == [{"field_key": "web_search_requests", "rate": "1"}]
     assert f"web_search_requests ${price} per 1,000 is rounded to $1 per 1K requests" in out
+
+
+def test_a_row_for_a_dated_name_warns_that_it_takes_those_spans_from_the_plain_names_row(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    mini = {
+        "id": "3",
+        "model": "gpt-4o-mini",
+        "provider": "openai",
+        "kind": "fixed",
+        "input_price": "0.3",
+        "output_price": "1.2",
+        "custom_rates": [{"field_key": "web_search_requests", "rate": "20"}],
+    }
+    dated = {
+        "model": "gpt-4o-mini-2024-07-18",
+        "provider": "openai",
+        "kind": "fixed",
+        "custom_rates": [{"field_key": "web_search_requests", "rate": "25"}],
+    }
+    nano = {"model": "gpt-4.1-nano", "provider": "openai", "kind": "fixed", "input_price": "0.05"}
+    opik.answer(
+        method="GET", path=PRICES, status=200, body={**RATED, "rows": [RATED_GPT_4O, ACME_X, mini]}
+    )
+    opik.answer(
+        method="PUT",
+        path=f"{PRICES}?dry_run=true",
+        status=200,
+        body={**NOTHING_CHANGED, "created": [dated, nano], "unchanged": 3},
+    )
+    opik.answer(
+        method="POST",
+        path=f"{PRICES}/resolve",
+        status=200,
+        body={
+            "match": {"provider": "openai", "name_form": "date_stripped", "row": mini},
+            "lines": [{"name": "input", "rate_per_million": "0.3", "source": "organization"}],
+        },
+    )
+    opik.answer(
+        method="POST",
+        path=f"{PRICES}/resolve",
+        status=200,
+        body={
+            "match": {"provider": "openai", "name_form": "exact"},
+            "lines": [{"name": "input", "rate_per_million": "0.1", "source": "built_in"}],
+        },
+    )
+    sheet = _sheet(
+        tmp_path,
+        {
+            "rows": [
+                {
+                    "ref": "B9",
+                    "model": "gpt-4o-mini-2024-07-18",
+                    "provider": "openai",
+                    "rates": {"web_search_requests": {"price": 25, "per": 1000}},
+                },
+                {"ref": "B10", "model": "gpt-4.1-nano", "provider": "openai", "input": "0.05"},
+            ]
+        },
+    )
+
+    code, out = run("preview", sheet)
+
+    assert code == 0, out
+    assert [call.body for call in opik.sent(method="POST", path=f"{PRICES}/resolve")] == [
+        {"model": "gpt-4o-mini-2024-07-18", "provider": "openai"},
+        {"model": "gpt-4.1-nano", "provider": "openai"},
+    ], "each new row is looked up once, before the save"
+    warnings = out.split("Warnings")[1]
+    assert (
+        "[B9] gpt-4o-mini-2024-07-18 · openai: spans with this name are priced now by your row "
+        "gpt-4o-mini · openai, matched by its name without the date: input 0.3 · output 1.2 · "
+        "rates: web_search_requests $20 per 1K requests. After the save they use this row, plus "
+        "the built-in prices for anything it leaves out."
+    ) in warnings
+    assert "[B10]" not in warnings
+    assert (
+        "gpt-4.1-nano · openai (replaces the built-in price)   [B10]\n         input 0.1 → 0.05"
+        in out
+    )
+
+
+def test_an_alias_turned_into_a_fixed_row_says_what_it_stops_inheriting(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    target = {
+        "model": "acme-plus",
+        "provider": "acme",
+        "kind": "fixed",
+        "input_price": "2.5",
+        "output_price": "10",
+        "custom_rates": [{"field_key": "web_search_requests", "rate": "10"}],
+    }
+    alias = {
+        "model": "acme-alias",
+        "provider": "acme",
+        "kind": "alias",
+        "alias_of": {"model": "acme-plus", "provider": "acme"},
+    }
+    fixed = {"model": "acme-alias", "provider": "acme", "kind": "fixed", "input_price": "3"}
+    opik.answer(method="GET", path=PRICES, status=200, body={**RATED, "rows": [target, alias]})
+    opik.answer(
+        method="PUT",
+        path=f"{PRICES}?dry_run=true",
+        status=200,
+        body={**NOTHING_CHANGED, "updated": [{"before": alias, "after": fixed}], "unchanged": 1},
+    )
+    opik.answer(
+        method="POST",
+        path=f"{PRICES}/resolve",
+        status=200,
+        body={
+            "match": {"provider": "acme", "name_form": "exact", "row": alias, "target_row": target},
+            "lines": [
+                {"name": "input", "rate_per_million": "2.5", "source": "organization"},
+                {"name": "output", "rate_per_million": "10", "source": "organization"},
+                {"name": "cache_read", "rate_per_million": "0", "source": "none"},
+            ],
+        },
+    )
+    sheet = _sheet(
+        tmp_path, {"rows": [{"ref": "C2", "model": "acme-alias", "provider": "acme", "input": 3}]}
+    )
+
+    code, out = run("preview", sheet)
+
+    assert code == 0, out
+    assert (
+        "UPDATE   acme-alias · acme   [C2]\n         input — → 3 · kind alias → fixed · no longer "
+        "priced like acme-plus · acme, so it stops inheriting output 10 and the rates "
+        "web_search_requests $10 per 1K requests\n"
+    ) in out
+
+
+def test_the_read_back_of_an_alias_lists_the_custom_rates_it_bills_through_its_target(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    gateway = {
+        "model": "gw-4o",
+        "provider": "bifrost",
+        "kind": "alias",
+        "alias_of": {"model": "gpt-4o", "provider": "openai"},
+    }
+    opik.answer(method="GET", path=PRICES, status=200, body=RATED)
+    opik.answer(
+        method="GET",
+        path=PRICES,
+        status=200,
+        body={**RATED, "version": 7, "rows": [RATED_GPT_4O, ACME_X, gateway]},
+    )
+    opik.answer(
+        method="PUT",
+        path=PRICES,
+        status=200,
+        body={**NOTHING_CHANGED, "version": 7, "saved": True, "created": [gateway]},
+    )
+    opik.answer(
+        method="POST",
+        path=f"{PRICES}/resolve",
+        status=200,
+        body={
+            "match": {
+                "provider": "bifrost",
+                "name_form": "exact",
+                "row": gateway,
+                "target_row": RATED_GPT_4O,
+            },
+            "lines": [{"name": "input", "rate_per_million": "2", "source": "organization"}],
+        },
+    )
+    sheet = _sheet(
+        tmp_path,
+        {
+            "rows": [
+                {
+                    "model": "gw-4o",
+                    "provider": "bifrost",
+                    "same_as": {"model": "gpt-4o", "provider": "openai"},
+                }
+            ]
+        },
+    )
+
+    code, out = run("save", sheet, "--expected-version", "6", "--rows-sha256", _sha256(sheet))
+
+    assert code == 0, out
+    assert (
+        "gw-4o · bifrost: input 2 (yours) · custom rates: web_search_requests $8 per 1K requests"
+        in out
+    )

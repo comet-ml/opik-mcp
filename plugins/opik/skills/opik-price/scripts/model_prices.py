@@ -977,12 +977,21 @@ def resolve(connection: Connection, model: str, provider: str) -> Json:
     return as_dict(call(connection, "POST", "/resolve", {"model": model, "provider": provider}))
 
 
-def resolve_rates(connection: Connection, model: str, provider: str) -> list[Json] | None:
+def resolve_quietly(connection: Connection, model: str, provider: str) -> Json | None:
     try:
-        answer = resolve(connection, model, provider)
+        return resolve(connection, model, provider)
     except (OpikError, Stop):
         return None
+
+
+def lines_of(answer: Json) -> list[Json]:
     return [as_dict(line) for line in as_list(answer.get("lines"))]
+
+
+def row_whose_rates_apply(answer: Json) -> Json:
+    match = as_dict(answer.get("match"))
+    row = as_dict(match.get("row"))
+    return row if row.get("kind") == "fixed" else as_dict(match.get("target_row"))
 
 
 def rates_of(lines: list[Json]) -> str:
@@ -1021,20 +1030,55 @@ def rates_of_row(row: Json, book: FieldBook) -> str:
     )
 
 
-def changes_between(before: Json, after: Json, book: FieldBook | None = None) -> str:
+def changes_between(before: Json, after: Json, book: FieldBook, *, priced_now: Json | None) -> str:
     parts = []
     for name in FIELDS:
         old, new = as_str(before.get(name)), as_str(after.get(name))
         if old != new:
             parts.append(f"{LABELS[name]} {old or '—'} → {new or '—'}")
-    parts.extend(rate_changes(before=before, after=after, book=book or FieldBook(is_enabled=None)))
+    parts.extend(rate_changes(before=before, after=after, book=book))
     if before.get("kind") != after.get("kind"):
         parts.append(f"kind {as_str(before.get('kind'))} → {as_str(after.get('kind'))}")
-    if as_dict(before.get("alias_of")) != as_dict(after.get("alias_of")):
-        parts.append(f"priced like {name_of(as_dict(after.get('alias_of')))}")
+    target = target_change(before=before, after=after, book=book, priced_now=priced_now)
+    if target:
+        parts.append(target)
     if as_str(before.get("note")) != as_str(after.get("note")):
         parts.append("note changed")
     return " · ".join(parts)
+
+
+def target_change(*, before: Json, after: Json, book: FieldBook, priced_now: Json | None) -> str:
+    old, new = as_dict(before.get("alias_of")), as_dict(after.get("alias_of"))
+    if old == new:
+        return ""
+    if not old:
+        return f"priced like {name_of(new)}"
+    if new:
+        return f"priced like {name_of(old)} → {name_of(new)}"
+    stopped = f"no longer priced like {name_of(old)}"
+    if priced_now is None:
+        return f"{stopped}, so it stops inheriting that model's other prices and its custom rates"
+    lost = no_longer_inherited(after, priced_now, book)
+    return f"{stopped}, so it stops inheriting {lost}" if lost else stopped
+
+
+def no_longer_inherited(row: Json, priced_now: Json, book: FieldBook) -> str:
+    prices = [
+        f"{LINE_LABELS.get(name, name)} {as_str(line.get('rate_per_million'))}"
+        for line in lines_of(priced_now)
+        for name in [as_str(line.get("name"))]
+        if as_str(line.get("source")) in WHOSE and not as_str(row.get(f"{name}_price"))
+    ]
+    kept = {key.lower() for key in rates_by_key(row)}
+    rates = [
+        f"{key} {book.rate_text(key=key, rate=rate)}"
+        for key, rate in rates_by_key(row_whose_rates_apply(priced_now)).items()
+        if key.lower() not in kept
+    ]
+    lost = [", ".join(prices)] if prices else []
+    if rates:
+        lost.append(f"the rates {', '.join(rates)}")
+    return " and ".join(lost)
 
 
 def prices_of(row: Json, book: FieldBook | None = None) -> str:
@@ -1047,8 +1091,7 @@ def prices_of(row: Json, book: FieldBook | None = None) -> str:
     return " · ".join(parts)
 
 
-def over_built_in(connection: Connection, row: Json, book: FieldBook) -> str:
-    lines = resolve_rates(connection, as_str(row.get("model")), as_str(row.get("provider"))) or []
+def over_built_in(row: Json, lines: list[Json], book: FieldBook) -> str:
     rates = {as_str(line.get("name")): line for line in lines}
     parts = []
     for name in FIELDS:
@@ -1064,6 +1107,23 @@ def over_built_in(connection: Connection, row: Json, book: FieldBook) -> str:
     return " · ".join(parts)
 
 
+def takeover_warning(sheet: SheetRow, row: Json, priced_now: Json, book: FieldBook) -> str | None:
+    taken_from = as_dict(as_dict(priced_now.get("match")).get("row"))
+    if not taken_from or row_key(taken_from) == row_key(row):
+        return None
+    now = how_priced(priced_now, as_str(row.get("provider")))
+    if taken_from.get("kind") == "fixed":
+        now = f"{now}: {prices_of(taken_from, book)}"
+    if row.get("kind") == "alias":
+        then = f"they are priced like {name_of(as_dict(row.get('alias_of')))}"
+    else:
+        then = "they use this row, plus the built-in prices for anything it leaves out"
+    return (
+        f"  [{sheet.ref}] {sheet.label()}: spans with this name are priced now by {now}. "
+        f"After the save {then}."
+    )
+
+
 @dataclass
 class Outcome:
     updated: int = 0
@@ -1071,9 +1131,24 @@ class Outcome:
     unchanged: int = 0
     new_fields: int = 0
     lines: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
 
-def classify(connection: Connection, plan: Plan, result: Json) -> Outcome:
+def current_pricing(connection: Connection, result: Json) -> dict[Key, Json]:
+    rows = [as_dict(row) for row in as_list(result.get("created"))]
+    for change in map(as_dict, as_list(result.get("updated"))):
+        before = as_dict(change.get("before"))
+        if before.get("kind") == "alias" and as_dict(change.get("after")).get("kind") == "fixed":
+            rows.append(before)
+    pricing: dict[Key, Json] = {}
+    for row in rows:
+        answer = resolve_quietly(connection, as_str(row.get("model")), as_str(row.get("provider")))
+        if answer is not None:
+            pricing[row_key(row)] = answer
+    return pricing
+
+
+def classify(plan: Plan, result: Json, priced_now: dict[Key, Json]) -> Outcome:
     created = {row_key(row): row for row in map(as_dict, as_list(result.get("created")))}
     updated = {
         row_key(as_dict(change.get("after"))): (
@@ -1110,12 +1185,14 @@ def classify(connection: Connection, plan: Plan, result: Json) -> Outcome:
         if key in updated:
             before, after = updated[key]
             outcome.updated += 1
-            outcome.lines.append(
-                entry("UPDATE", sheet.label(), sheet.ref, changes_between(before, after, book))
-            )
+            detail = changes_between(before, after, book, priced_now=priced_now.get(key))
+            outcome.lines.append(entry("UPDATE", sheet.label(), sheet.ref, detail))
         elif key in created:
             row = created[key]
             outcome.added += 1
+            takeover = takeover_warning(sheet, row, priced_now.get(key, {}), book)
+            if takeover:
+                outcome.warnings.append(takeover)
             if row.get("kind") == "alias":
                 outcome.lines.append(entry("NEW", name_of(row), sheet.ref, prices_of(row, book)))
             elif index in custom:
@@ -1126,8 +1203,9 @@ def classify(connection: Connection, plan: Plan, result: Json) -> Outcome:
                 outcome.lines.append(entry("NEW", label, sheet.ref, prices_of(row, book)))
             else:
                 label = f"{name_of(row)} (replaces the built-in price)"
+                lines = lines_of(priced_now.get(key, {}))
                 outcome.lines.append(
-                    entry("NEW", label, sheet.ref, over_built_in(connection, row, book))
+                    entry("NEW", label, sheet.ref, over_built_in(row, lines, book))
                 )
         else:
             outcome.unchanged += 1
@@ -1214,9 +1292,9 @@ def preview(connection: Connection, path: str) -> Plan:
             "was saved.",
             EXIT_FAILED,
         )
-    outcome = classify(connection, plan, result)
+    outcome = classify(plan, result, current_pricing(connection, result))
     say("\n".join(outcome.lines + skipped_lines(plan)))
-    warnings = warnings_for(plan, result)
+    warnings = [*outcome.warnings, *warnings_for(plan, result)]
     if warnings:
         say("\nWarnings (the rows save, but check them):")
         say("\n".join(warnings))
@@ -1298,12 +1376,13 @@ def effective_rates(connection: Connection, plan: Plan) -> EffectiveRates:
     effective = EffectiveRates()
     for index in plan.sheet_by_index:
         row = plan.rows[index]
-        lines = resolve_rates(connection, as_str(row.get("model")), as_str(row.get("provider")))
-        if lines is None:
+        answer = resolve_quietly(connection, as_str(row.get("model")), as_str(row.get("provider")))
+        if answer is None:
             effective.unread.append(name_of(row))
             continue
-        rates = rates_of(lines)
-        custom = rates_of_row(row, plan.book)
+        rates = rates_of(lines_of(answer))
+        rated_by = row if row.get("kind") == "fixed" else row_whose_rates_apply(answer)
+        custom = rates_of_row(rated_by, plan.book)
         if custom:
             rates = f"{rates} · custom rates: {custom}" if rates else f"custom rates: {custom}"
         if rates:
@@ -1344,7 +1423,7 @@ def save(connection: Connection, path: str, expected_version: int, rows_sha256: 
     if not result.get("saved"):
         say("Nothing saved: every row already matches the saved prices.")
         return
-    outcome = classify(connection, plan, result)
+    outcome = classify(plan, result, {})
     skipped = sum(1 for sheet in plan.sheet_rows if sheet.skip)
     fields = new_fields_text(outcome.new_fields)
     say(
@@ -1459,15 +1538,12 @@ def check(connection: Connection, path: str) -> None:
             answer = resolve(connection, name.model, name.provider)
         except OpikError as error:
             raise stop_for(error, connection) from None
-        rates = rates_of([as_dict(line) for line in as_list(answer.get("lines"))])
+        rates = rates_of(lines_of(answer))
         span = f"{name.model} · {name.provider or 'no provider'}"
         say(f"  {span}: {how_priced(answer, name.provider)}")
         if rates:
             say(f"      {rates}")
-        match = as_dict(answer.get("match"))
-        priced_by = as_dict(match.get("row"))
-        if priced_by.get("kind") != "fixed":
-            priced_by = as_dict(match.get("target_row"))
+        priced_by = row_whose_rates_apply(answer)
         if rates_by_key(priced_by):
             book = book or FieldBook.of(fetch_list(connection))
             say(f"      custom rates: {rates_of_row(priced_by, book)}")
