@@ -15,7 +15,8 @@ import urllib.parse
 import urllib.request
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 from pathlib import Path
 
 Json = dict[str, object]
@@ -66,6 +67,7 @@ MAX_FIELDS = 50
 MAX_RATES_PER_ROW = 20
 MAX_RATE = Decimal(1_000_000)
 MAX_RATE_DECIMALS = 10
+SMALLEST_RATE = Decimal(1).scaleb(-MAX_RATE_DECIMALS)
 MAX_RATE_PER = 1_000_000_000
 MAX_FIELD_KEY_LENGTH = 100
 MAX_LABEL_LENGTH = 100
@@ -330,8 +332,11 @@ def parse_price(value: object) -> Decimal:
     return price
 
 
+# Trailing zeros come off as text: Decimal.normalize() would round to the context's 28 digits.
 def plain(value: Decimal) -> str:
-    text = format(value.normalize(), "f")
+    text = format(value, "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
     return "0" if text in ("-0", "") else text
 
 
@@ -394,7 +399,7 @@ def describe_per(rate_per: int, unit: str) -> str:
 
 @dataclass
 class FieldBook:
-    enabled: bool | None
+    is_enabled: bool | None
     own: list[Json] = field(default_factory=list)
     built_in: list[Json] = field(default_factory=list)
     new: list[Json] = field(default_factory=list)
@@ -403,7 +408,7 @@ class FieldBook:
     def of(cls, current: Json, new: Sequence[Json] = ()) -> FieldBook:
         flag = current.get("custom_rates_enabled")
         return cls(
-            enabled=flag if isinstance(flag, bool) else None,
+            is_enabled=flag if isinstance(flag, bool) else None,
             own=[as_dict(item) for item in as_list(current.get("fields"))],
             built_in=[as_dict(item) for item in as_list(current.get("built_in_fields"))],
             new=list(new),
@@ -426,7 +431,7 @@ class FieldBook:
             return ""
         return describe_per(as_int(item.get("rate_per")) or 1, as_str(item.get("unit")))
 
-    def rate_text(self, key: str, rate: str) -> str:
+    def rate_text(self, *, key: str, rate: str) -> str:
         per = self.per(key)
         return f"${rate} {per}" if per else f"${rate}"
 
@@ -438,10 +443,16 @@ class SheetRate:
     per: int
 
 
-def quoted_rate(price: Decimal, per: int, rate_per: int) -> tuple[Decimal, bool]:
-    exact = price * rate_per / per
-    rate = exact.quantize(Decimal(1).scaleb(-MAX_RATE_DECIMALS), rounding=ROUND_HALF_EVEN)
-    return rate, rate * per == price * rate_per
+def quoted_rate(price: Decimal, *, per: int, rate_per: int) -> tuple[Decimal, bool]:
+    # Bounded by comparisons alone first: Fraction would expand a price like 1e999999 digit by
+    # digit, and multiplying it would overflow Decimal.
+    if price > MAX_RATE * per:
+        return price, False
+    if price < SMALLEST_RATE / 2 * per / rate_per:
+        return Decimal(0), False
+    exact = Fraction(price) * rate_per / per
+    rate = Decimal(round(exact / Fraction(SMALLEST_RATE))) * SMALLEST_RATE
+    return rate, Fraction(rate) == exact
 
 
 @dataclass
@@ -720,7 +731,7 @@ class Plan:
     rows: list[Json]
     sheet_by_index: dict[int, SheetRow]
     sheet_rows: list[SheetRow]
-    book: FieldBook = field(default_factory=lambda: FieldBook(enabled=None))
+    book: FieldBook = field(default_factory=lambda: FieldBook(is_enabled=None))
     fields: list[Json] | None = None
     field_refs: dict[str, str] = field(default_factory=dict)
 
@@ -741,9 +752,9 @@ def merge(saved: Json, sheet: SheetRow) -> Json:
 
 
 def rates_unavailable(book: FieldBook) -> str | None:
-    if book.enabled is None:
+    if book.is_enabled is None:
         return RATES_TOO_OLD
-    return None if book.enabled else RATES_OFF
+    return None if book.is_enabled else RATES_OFF
 
 
 def accept_fields(
@@ -815,19 +826,20 @@ def sheet_rates(sheet: SheetRow, book: FieldBook, saved: Json | None) -> list[Js
         key = as_str(known.get("field_key"))
         rate_per = as_int(known.get("rate_per")) or 1
         per = describe_per(rate_per, as_str(known.get("unit")))
-        value, exact = quoted_rate(rate.price, rate.per, rate_per)
+        value, is_exact = quoted_rate(rate.price, per=rate.per, rate_per=rate_per)
+        if value > MAX_RATE:
+            sheet.errors.append(f"{key} is over ${MAX_RATE:,} {per}")
+            continue
         if value == 0:
+            smallest = plain(SMALLEST_RATE)
             sheet.errors.append(
-                f"{key}: ${plain(rate.price)} per {rate.per:,} is under $0.0000000001 {per}"
+                f"{key}: ${plain(rate.price)} per {rate.per:,} is under ${smallest} {per}"
             )
             continue
-        if not exact:
+        if not is_exact:
             sheet.notes.append(
                 f"{key} ${plain(rate.price)} per {rate.per:,} is rounded to ${plain(value)} {per}"
             )
-        if value > MAX_RATE:
-            sheet.errors.append(f"{key} is ${plain(value)} {per}: at most {MAX_RATE:,}")
-            continue
         existing = next(
             (item for item in merged if as_str(item.get("field_key")).lower() == key.lower()), None
         )
@@ -990,7 +1002,7 @@ def rates_by_key(row: Json) -> dict[str, str]:
     }
 
 
-def rate_changes(before: Json, after: Json, book: FieldBook) -> list[str]:
+def rate_changes(*, before: Json, after: Json, book: FieldBook) -> list[str]:
     old, new = rates_by_key(before), rates_by_key(after)
     parts = []
     for key in [*old, *(key for key in new if key not in old)]:
@@ -1005,7 +1017,7 @@ def rate_changes(before: Json, after: Json, book: FieldBook) -> list[str]:
 
 def rates_of_row(row: Json, book: FieldBook) -> str:
     return ", ".join(
-        f"{key} {book.rate_text(key, rate)}" for key, rate in rates_by_key(row).items()
+        f"{key} {book.rate_text(key=key, rate=rate)}" for key, rate in rates_by_key(row).items()
     )
 
 
@@ -1015,7 +1027,7 @@ def changes_between(before: Json, after: Json, book: FieldBook | None = None) ->
         old, new = as_str(before.get(name)), as_str(after.get(name))
         if old != new:
             parts.append(f"{LABELS[name]} {old or '—'} → {new or '—'}")
-    parts.extend(rate_changes(before, after, book or FieldBook(enabled=None)))
+    parts.extend(rate_changes(before=before, after=after, book=book or FieldBook(is_enabled=None)))
     if before.get("kind") != after.get("kind"):
         parts.append(f"kind {as_str(before.get('kind'))} → {as_str(after.get('kind'))}")
     if as_dict(before.get("alias_of")) != as_dict(after.get("alias_of")):
@@ -1029,7 +1041,7 @@ def prices_of(row: Json, book: FieldBook | None = None) -> str:
     if row.get("kind") == "alias":
         return f"priced like {name_of(as_dict(row.get('alias_of')))}"
     parts = [f"{LABELS[name]} {as_str(row[name])}" for name in FIELDS if as_str(row.get(name))]
-    rates = rates_of_row(row, book or FieldBook(enabled=None))
+    rates = rates_of_row(row, book or FieldBook(is_enabled=None))
     if rates:
         parts.append(f"rates: {rates}")
     return " · ".join(parts)
@@ -1381,9 +1393,9 @@ def show(connection: Connection) -> None:
     book = FieldBook.of(current)
     say(connection.describe())
     say(f"Price list version {as_int(current.get('version'))}, {len(rows)} rows. {UNIT_NOTE}")
-    if book.enabled is False:
+    if book.is_enabled is False:
         say("Custom rates: off for this organization.")
-    elif book.enabled:
+    elif book.is_enabled:
         say(f"Your fields: {describe_fields(book.own) or 'none yet'}")
         say(f"Built-in fields: {describe_fields(book.built_in)}")
     for row in rows:
@@ -1437,13 +1449,6 @@ def read_names_file(path: str) -> list[SpanName]:
     return names
 
 
-def fields_for_check(connection: Connection) -> FieldBook:
-    try:
-        return FieldBook.of(as_dict(call(connection, "GET", "")))
-    except (OpikError, Stop):
-        return FieldBook(enabled=None)
-
-
 def check(connection: Connection, path: str) -> None:
     book: FieldBook | None = None
     names = read_names_file(path)
@@ -1464,7 +1469,7 @@ def check(connection: Connection, path: str) -> None:
         if priced_by.get("kind") != "fixed":
             priced_by = as_dict(match.get("target_row"))
         if rates_by_key(priced_by):
-            book = book or fields_for_check(connection)
+            book = book or FieldBook.of(fetch_list(connection))
             say(f"      custom rates: {rates_of_row(priced_by, book)}")
 
 

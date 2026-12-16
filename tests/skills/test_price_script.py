@@ -1431,3 +1431,59 @@ def test_a_rate_with_no_exact_quote_is_rounded_and_the_preview_says_so(
         "[Video!A2] acme-video · any provider: web_search_requests $0.5 per 60 is rounded to "
         "$8.3333333333 per 1K requests"
     ) in out
+
+
+def test_a_price_far_out_of_range_is_refused_without_crashing(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    opik.answer(method="GET", path=PRICES, status=200, body=RATED)
+    sheet = _sheet(
+        tmp_path,
+        {
+            "rows": [
+                {
+                    "ref": "huge",
+                    "model": "acme-a",
+                    "rates": {"web_search_requests": {"price": "1e999999", "per": 1}},
+                },
+                {
+                    "ref": "tiny",
+                    "model": "acme-b",
+                    "rates": {"web_search_requests": {"price": "1e-999999", "per": 1}},
+                },
+            ]
+        },
+    )
+
+    code, out = run("preview", sheet)
+
+    assert code == 2, out
+    assert "web_search_requests is over $1,000,000 per 1K requests" in out
+    assert "is under $0.0000000001 per 1K requests" in out
+
+
+def test_a_price_with_more_digits_than_decimal_keeps_is_still_rounded_with_a_note(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    opik.answer(method="GET", path=PRICES, status=200, body=RATED)
+    opik.answer(method="PUT", path=f"{PRICES}?dry_run=true", status=200, body=NOTHING_CHANGED)
+    price = "1.000000000000000000000000000001"
+    sheet = _sheet(
+        tmp_path,
+        {
+            "rows": [
+                {
+                    "ref": "long",
+                    "model": "acme-c",
+                    "rates": {"web_search_requests": {"price": price, "per": 1000}},
+                }
+            ]
+        },
+    )
+
+    code, out = run("preview", sheet)
+
+    assert code == 0, out
+    rows = _put_rows(opik.sent(method="PUT", path=f"{PRICES}?dry_run=true")[0])
+    assert rows[-1]["custom_rates"] == [{"field_key": "web_search_requests", "rate": "1"}]
+    assert f"web_search_requests ${price} per 1,000 is rounded to $1 per 1K requests" in out
