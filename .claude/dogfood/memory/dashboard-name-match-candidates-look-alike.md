@@ -1,8 +1,8 @@
 ---
 kind: backlog
 flow: read-dashboard
-symptom: "read('dashboard', <name>) with several matches lists candidates by id and the same name only, so they cannot be told apart"
+symptom: "read('dashboard', <name>) candidates give their place as a project id, not the project's name, and two in the same project still look identical"
 decided: 2026-12-17, found by /dogfood, OPIK-9266
-recheck_when: src/opik_mcp/read_list/entities/dashboard/__init__.py
+recheck_when: src/opik_mcp/read_list/entities/dashboard/listing.py
 ---
-A widget count or last_updated_at per candidate would tell them apart.
+The project's name, or a widget count or last_updated_at, would tell them apart.

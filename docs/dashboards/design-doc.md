@@ -413,7 +413,9 @@ tools: find or decide the dashboard, look up the score names, usage keys and
 experiments a widget will name, write, and hand over the link and what
 changed from the write's answer (only the SDK path reads the dashboard back).
 Without the MCP it falls back to the Opik SDK (`opik>=2.0.67`), as the other
-skills do, and says which path it used. Its `references/sdk.md` states what
+skills do, and says which path it used. With the MCP connected but no `write`
+offered (a read-only session) it stops and says so rather than writing through
+the SDK. Its `references/sdk.md` states what
 that path cannot do: the SDK reaches workspace dashboards only, places widgets
 itself, and makes none of the checks above.
 Its `references/widgets.md` says which widget answers which question, each

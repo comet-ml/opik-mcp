@@ -4,9 +4,9 @@
 
 User: "make a dashboard for the support bot showing traffic, latency and cost".
 
-1. The project read gives the usage keys (`total_tokens`) and no score names asked for.
+1. No widget names a score, usage key or experiment, so nothing is looked up first.
 2. `write('dashboard.create', {name: "Support bot", project_name: "support-bot", sections: [{title: "Traffic"}, {title: "Latency"}, {title: "Cost"}], widgets: [...]})` with a `project_stats_card` (`trace_count`) and a `project_metrics` (`TRACE_COUNT`) in Traffic, a `DURATION` chart with `durationMetrics: ["p50", "p99"]` in Latency, and a `COST` chart plus a `SPAN_COST` chart broken down by `model` in Cost.
-3. Answer: the link, then `changed`: "widget 'Traces' (project_stats_card) added to 'Traffic' at x 0, y 0", …
+3. Answer: the link, then `changed`: "widget 'Traces' (project_stats_card, id <id>) added to 'Traffic' at x 0, y 0", …
 
 ## An edit
 

@@ -145,10 +145,10 @@ from opik_mcp.server import mcp
 #           +35 bytes. The `write` description's dashboard lines start past
 #           the 2,048-character cut some hosts apply, so those hosts see the
 #           `read_skill` line for `opik-build-dashboards` instead.
-#   23,993  OPIK-9266 PR 5, the skill: `opik-build-dashboards` and its
+#   23,934  OPIK-9266 PR 5, the skill: `opik-build-dashboards` and its
 #           routing line join `read_skill`, whose intro says the same in
-#           fewer words so the line fits the host's cut. -20 bytes; 25,802
-#           with send_feedback, 198 under the ceiling.
+#           fewer words so the line fits the host's cut. -20 bytes; 25,743
+#           with send_feedback, 257 under the ceiling.
 #
 # The ceiling used to sit ~400 bytes above the measurement. That proved to be
 # the wrong slack: it was hit three times inside one ticket, and each time the

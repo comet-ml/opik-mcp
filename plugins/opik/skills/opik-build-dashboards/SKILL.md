@@ -3,7 +3,7 @@ name: opik-build-dashboards
 description: Build and change Opik dashboards — a project's dashboard or the workspace's — with sections and the built-in widgets (trace, thread and span metrics over time, stat cards, markdown notes, experiment score charts and leaderboards), placed on the dashboard grid. Writes through the Opik MCP when connected, the Opik SDK otherwise. Returns the dashboard's link and what changed. Use for "make a dashboard for this project", "add a cost chart to my dashboard", "put latency and errors side by side", "add an experiment leaderboard", "reorganise this dashboard into sections", "remove this widget". Not for a one-off question about a project's numbers or why one moved (use diagnose or explain), or for comparing two runs (use compare); custom HTML charts are built with Ollie in Opik.
 compatibility: Tested with Claude Code; works with any Agent Skills-compatible host (Cursor, VS Code Copilot, Codex). Requires Opik configured and a project with traces. Without the MCP, it needs the Opik SDK `opik>=2.0.67`, which reaches workspace dashboards only.
 metadata:
-  last_updated: "2026-12-16"
+  last_updated: "2026-12-17"
   source_commit: "a2c480f8b6d0579119db5653d71020137804a8bd"
   argument-hint: "[what the dashboard should show, or a dashboard name or link; optional project]"
 ---
@@ -23,41 +23,44 @@ With the Opik MCP connected, use the calls below. Without it, use the Opik SDK a
 ## Activation — the only in-scope work
 
 ### 1. Find or decide the dashboard
-- An existing one: `list('dashboard', project_name=…)` lists a project's, `list('dashboard')` the workspace's; `read('dashboard', name_or_id_or_link, project_name=…)` returns its sections and each widget's type, settings and place.
+- An existing one: `list('dashboard', project_name=…)` lists a project's, `list('dashboard')` the workspace's; `read('dashboard', name_or_id_or_link, project_name=…)` returns its sections and each widget's id, type, title, settings and place.
 - A new one belongs to a project unless the user asked for several projects together; if it is not clear which, ask.
 
 ### 2. Look up what the widgets will name
-Read the project as the `opik` skill's **How a project is doing** describes (`../opik/SKILL.md`): it returns the score names and usage keys the project records. `list('score_name', project_name=…)` has the names the overview does not list; `list('experiment', …)` the experiments, with their ids. Then choose the widgets with `references/widgets.md`.
+When a widget names a score, a usage key or an experiment, or a workspace widget needs a project id, look it up first: `read('project', <name>)` returns the project's id, score names and usage keys; `list('score_name', project_name=…)` has the names it does not list; `list('experiment', …)` the experiments, with their ids. A plain cost or latency chart needs none of this. Then choose the widgets with `references/widgets.md`.
 
 ### 3. Write
 - New: `write('dashboard.create', {name, description?, project_name | workspace: true, sections?: [{title}], widgets?: [...]})`.
-- Change: `write('dashboard.update', {id, name?, description?, sections?, widgets?, remove_widgets?, remove_sections?})`. `id` is the UUID a read or list returns; for a name or link, `read('dashboard', …)` first. In `widgets`, an entry with an `id` changes that widget (its `section`, `size`, `position`, `title`, `subtitle`, or the `config` fields sent); an entry without one is a new widget `{type, title, section?, size?, position?, config}`. A widget's `section` names a section by id or by its exact title (one added in the same call included); `remove_sections` takes ids.
-- `schema('dashboard.update')` has every field of each widget type, with an example. Leave `position` out unless the user asked for a place: the server puts a widget where the Opik UI would.
+- Change: `write('dashboard.update', {id, name?, description?, sections?, widgets?, remove_widgets?, remove_sections?})`. `id` is the UUID a read or list returns; for a name or link, `read('dashboard', …)` first. In `widgets`, an entry with an `id` changes that widget (its `section`, `size`, `position`, `title`, `subtitle`, or the `config` fields sent); an entry without one is a new widget `{type, title, section?, size?, position?, config}`. A widget's `section` is named by id or by exact title, a section added in the same call by its title; a section to rename is named by id or by its exact stored title; `remove_sections` takes ids.
+- Send every change to one dashboard in one call: two calls on the same dashboard at once overwrite each other.
+- Changing a widget's `metricType` clears its filters, picks and breakdown unless the same change sends them: send back the ones that still fit, from the widget's settings.
+- `schema('<the operation you call>')` has every field of each widget type, with an example. Leave `position` out unless the user asked for a place: the server puts a widget where the Opik UI would, and a place below the others moves up to where the grid packs it, which `changed` says.
 - Every widget moves, resizes, takes a title and subtitle and is removed the same way. Creating a custom widget (`view`, `ollie_chart`) or sending one's `config` is refused with a fixed sentence; pass it on as written.
 
 ### 4. Hand over
-The write's answer has the link and `changed`; an update's also has the full settings of anything removed and the reload note. The MCP checked the write, so no read-back is needed. On the SDK path, read the dashboard back once (`board.reload()`). Give the link, the changes, the settings of anything removed if the user may want it back, and tell the user to reload the dashboard if it is open in a browser: an open page saves its own copy over the change.
+The write's answer has the link and `changed`, each added widget with its id; an update's also has the full settings of each widget removed by id, the id, type and title of a removed section's widgets, and the reload note. The MCP checked the write, so no read-back is needed. On the SDK path, read the dashboard back once (`board.reload()`). Give the link, the changes, what was removed (with the settings the answer returned, for a widget removed by id), and tell the user to reload the dashboard if it is open in a browser: an open page saves its own copy over the change.
 
 ## Blockers
 
 Stop at the **earliest** and return **exactly one** next step:
+- The Opik MCP is connected but offers no `write` → "This session can read Opik but not change it; allow the Opik MCP's write tool, then rerun." Do not fall back to the SDK.
 - "Connect the Opik MCP or run `opik configure`, then rerun `/opik-build-dashboards`."
 - "Should this go on a project's dashboard or the workspace's? Pass the project, or say workspace." (the `place_missing` refusal)
 - `config_outdated` → "Open this dashboard in Opik once, which upgrades it, then rerun."
 - `config_unknown` → "This dashboard's format is one this server does not know; change it in Opik."
-- `last_section` → "A dashboard keeps at least one section; add the new one in the same request."
+- `last_section` → when the request makes clear which section replaces the last one, add it in the same call and retry; otherwise "A dashboard keeps at least one section; add the new one in the same request."
 - The custom-widget refusal → its sentence, as the answer gives it.
 - SDK path, a project's own dashboard asked for → "A project's dashboards need the Opik MCP; connect it, or use a workspace dashboard."
 
 ## Output
 
-**User-facing:** a short message — the dashboard as a link, what changed (one line each), anything removed with its settings, the reload note, the next edits that fit. Not JSON, not the config.
+**User-facing:** a short message — the dashboard as a link, what changed (one line each), what was removed as the answer listed it, the reload note, the next edits that fit. Not JSON, not the config.
 
 **Underneath**, one shape:
 - `status`: `saved` | `blocked`
 - `dashboard`: `id`, `name`, `kind`, `url`
 - `changed`: the lines the write returned
-- `removed`: the widgets and sections removed, with their settings
+- `removed`: the widgets and sections removed, as the write returned them
 - `source`: `mcp` | `sdk`
 - `next_step`: exactly one
 
