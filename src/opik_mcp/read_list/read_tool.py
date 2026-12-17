@@ -347,13 +347,15 @@ async def _fetch_with_name_lookup(
         # 0 candidates: fall through with the raw id; the fetch call below
         # will 404 with a clear message if it really doesn't exist.
 
-    extra = extra or {}
+    # Where the search found the record overrides the caller's scope key by key,
+    # so a key is never passed twice.
+    fetch_kwargs = (
+        {"project_id": project_id, "project_name": project_name, **(extra or {})}
+        if handler.needs_project
+        else extra or {}
+    )
     try:
-        if handler.needs_project:
-            return await handler.fetch_fn(
-                client, entity_id, project_id=project_id, project_name=project_name, **extra
-            )
-        return await handler.fetch_fn(client, entity_id, **extra)
+        return await handler.fetch_fn(client, entity_id, **fetch_kwargs)
     except EntityArgValidationError as e:
         # A fetcher may reject its own scope (e.g. a project_name that resolves
         # to no or several projects). Same typed cause as the tool's own
