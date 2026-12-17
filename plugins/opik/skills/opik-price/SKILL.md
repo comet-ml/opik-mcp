@@ -3,7 +3,7 @@ name: opik-price
 description: Upload an organization's own model prices to Opik's Cost center from a price sheet in any format (Excel, CSV, PDF, an email or a pasted rate card), so Opik estimates span costs at the prices the organization really pays (negotiated discounts, fine-tuned or self-hosted models) instead of public list prices, including custom rates for usage besides tokens (web searches, images, video seconds). Maps the sheet's columns, converts units exactly, previews what will change (updates, new models, errors, skipped rows), saves only after the user confirms, then reads the prices back. Uses its bundled script against the Opik REST API, because the Opik MCP has no price tools yet. Use for "upload our model prices", "import this rate card into Opik", "set our negotiated price for gpt-4o", "add a price for our fine-tuned model", "add our web search price", "Opik's costs are wrong, here are our real prices". Not for adding tracing (use instrument) or for explaining one trace's cost (use explain).
 compatibility: Tested with Claude Code; works with any Agent Skills-compatible host that can run Python 3.9+ in a shell. Requires Opik 2.4.4+ with custom model prices on (on a self-hosted Opik, `TOGGLE_MODEL_PRICES_ENABLED=true`), custom rates also Opik 2.4.20+ and `TOGGLE_CUSTOM_RATES_ENABLED=true`, and to preview or save, an org admin's API key. Reads the Opik URL, API key and workspace as the Opik SDK does (`opik configure`, `~/.opik.config`, or `OPIK_URL_OVERRIDE`, `OPIK_API_KEY`, `OPIK_WORKSPACE`).
 metadata:
-  last_updated: "2026-12-16"
+  last_updated: "2026-12-17"
   source_commit: "352da87de616f83d4a98a9d9ee2405e8103ee035"
   argument-hint: "[path to the price sheet, or paste the prices]"
 ---
@@ -46,7 +46,7 @@ Write the names to check in a JSON file in the temporary folder, `[{"model": "gp
 - When the sheet lists a dated model and the spans send the plain name (or the reverse), use the name the spans send.
 - A row for a dated name (`gpt-4o-mini-2024-07-18`) takes those spans from a saved row for the plain name (`gpt-4o-mini`): they lose that row's prices and rates. The preview warns; put what should stay in the new row.
 - For a model only this organization uses (a fine-tune, a self-hosted model, a gateway name), `NO PRICE` is expected. The provider is what its spans send, or empty to match any provider.
-- For a custom rate, use the usage key spans report, not the sheet's name for it. Each provider names it differently: web searches are `tool_usage.web_search.num_requests` from OpenAI's Responses API and `server_tool_use.web_search_requests` from Anthropic. Check a real LLM span's usage in Opik before writing the key. `show` lists the fields the organization has. A rate on a key spans don't send charges nothing, silently.
+- For a custom rate, use the usage key spans report, not the sheet's name for it. Anthropic reports web searches as `server_tool_use.web_search_requests`. OpenAI's API doesn't report web searches in a response's usage, so they can be priced only if the app logs its own count under a key it chooses. Check a real LLM span's usage in Opik before writing the key. `show` lists the fields the organization has. A rate on a key spans don't send charges nothing, silently.
 
 ### 4. Write the rows file
 Write it in a temporary folder, never in the user's repository:
@@ -57,11 +57,11 @@ Write it in a temporary folder, never in the user's repository:
     {"ref": "Prices!A4", "model": "gpt-4o", "provider": "openai", "input": 2, "output": 8, "cache_read": 1, "note": "Contract 2026, page 3"},
     {"ref": "Prices!A7", "model": "acme-chat-large", "provider": "acme", "input": "0.005", "output": "0.015", "unit": "per_1k"},
     {"ref": "Prices!A9", "model": "gateway-4o", "provider": "bifrost", "same_as": {"model": "gpt-4o", "provider": "openai"}},
-    {"ref": "Prices!A10", "model": "gpt-4.1", "provider": "openai", "rates": {"tool_usage.web_search.num_requests": {"price": 10, "per": 1000}}},
+    {"ref": "Prices!A10", "model": "claude-sonnet-4-5", "provider": "anthropic", "rates": {"server_tool_use.web_search_requests": {"price": 10, "per": 1000}}},
     {"ref": "Prices!A12", "skip": "batch price; Opik prices regular calls only"}
   ],
   "fields": [
-    {"key": "tool_usage.web_search.num_requests", "label": "Web searches", "unit": "request", "per": 1000}
+    {"key": "server_tool_use.web_search_requests", "label": "Web searches", "unit": "request", "per": 1000}
   ]
 }
 ```

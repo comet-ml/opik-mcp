@@ -49,9 +49,9 @@ Prices for usage besides tokens. They upload only where `show` says custom rates
 | Reasoning or thinking tokens, at their own price | `reasoning_tokens` | built in, per 1M tokens |
 | Video, per second | `video_duration_seconds` | built in, per second |
 | Speech (TTS), per character | `input_characters` | built in, per 1M characters |
-| Web or file searches, tool calls, API calls, images, audio minutes, anything else per unit | the key spans send, e.g. `tool_usage.web_search.num_requests` | the organization's own: define it in `fields` |
+| Web or file searches, tool calls, API calls, images, audio minutes, anything else per unit | the key spans send, e.g. `server_tool_use.web_search_requests` | the organization's own: define it in `fields` |
 
-- The key must be what spans report in their usage, not the sheet's words, and each provider names it differently. Web searches arrive as `tool_usage.web_search.num_requests` from OpenAI's Responses API and as `server_tool_use.web_search_requests` from Anthropic. Check a real LLM span's usage in Opik before writing the key.
+- The key must be what spans report in their usage, not the sheet's words, and each provider names it differently. Anthropic reports web searches as `server_tool_use.web_search_requests`. OpenAI's API doesn't report them in a response's usage, so they can be priced only if the app logs its own count under a key it chooses. Check a real LLM span's usage in Opik before writing the key.
 - `per` is the sheet's unit count: "$10 per 1,000 searches" is `{"price": 10, "per": 1000}`, "$0.04 per image" is `{"price": 0.04, "per": 1}`. A new field is quoted the way the sheet quotes it.
 - Span usage is whole numbers. For audio that spans report in seconds, a price per minute goes on the seconds key: $0.006 per minute is `{"price": 0.006, "per": 60}`, and the script quotes it per the field's unit.
 - A built-in field's rate replaces Opik's price for it. Any other rate bills on top of the token cost.
