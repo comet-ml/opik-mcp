@@ -8,7 +8,7 @@ import time
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import cast
+from typing import Final, cast
 
 from opik_mcp.client.protocols import DashboardKind
 from opik_mcp.read_list.entities.dashboard.structure import CURRENT_CONFIG_VERSION
@@ -22,7 +22,27 @@ from opik_mcp.writes.operations.dashboard.layout import (
     size_problem,
     size_rule,
 )
-from opik_mcp.writes.operations.dashboard.models import DashboardUpdate, WidgetChange
+from opik_mcp.writes.operations.dashboard.models import (
+    CustomWidgetRequest,
+    DashboardUpdate,
+    NewWidget,
+    WidgetChange,
+)
+from opik_mcp.writes.operations.dashboard.widgets import (
+    References,
+    changed_config_keys,
+    check_rules,
+    fit_to_change,
+    is_built_in,
+    patched_config,
+    references,
+    stored_config,
+    unused_filter_lists,
+    waits_for_a_percentile,
+)
+from opik_mcp.writes.operations.dashboard.wording import CUSTOM_WIDGETS_COMING_SOON
+
+_DECIDES_THE_WAIT: Final = ("metricType", "breakdown", "durationMetrics")
 
 
 @dataclass
@@ -33,16 +53,38 @@ class EditResult:
     changed: list[str] = field(default_factory=list)
     removed_widgets: list[Json] = field(default_factory=list)
     removed_sections: list[Json] = field(default_factory=list)
+    references: list[tuple[str, References]] = field(default_factory=list)
+    """What each new or changed config names that must exist, by its field path."""
+    resets: dict[object, list[str]] = field(default_factory=dict)
+    """Per widget id, the config fields a new metric or run pick reset, as the editor does."""
     notes: list[str] = field(default_factory=list)
     """What the call asked for that took effect differently; never a change by itself."""
+
+    def note_waiting_breakdown(
+        self,
+        title: object,
+        config: Mapping[str, object],
+        stored: Mapping[str, object] | None = None,
+    ) -> None:
+        """Said when the call makes the chart wait, not on every later edit of it."""
+        if stored is not None and all(
+            stored.get(key) == config.get(key) for key in _DECIDES_THE_WAIT
+        ):
+            return
+        if waits_for_a_percentile(config):
+            self.notes.append(
+                f"widget {title!r}: its breakdown applies once one durationMetrics percentile "
+                "is picked; until then the chart shows no breakdown"
+            )
 
 
 @dataclass(frozen=True)
 class Created:
     """What ``prepare_create`` found: the project's id (``None`` for a workspace
-    dashboard)."""
+    dashboard) and the config with every widget placed and checked."""
 
     project_id: str | None
+    built: EditResult
 
 
 @dataclass(frozen=True)
@@ -228,6 +270,8 @@ def _resolve(board: _Board, update: DashboardUpdate) -> tuple[frozenset[object],
         )
     seen: set[str] = set()
     for index, entry in enumerate(update.widgets or []):
+        if not isinstance(entry, WidgetChange):
+            continue
         where = f"widgets[{index}].id"
         if entry.id in seen or entry.id in removed_widgets:
             raise EditRefused(
@@ -306,7 +350,7 @@ class _Placement:
     position: tuple[int, int] | None
     where: str
     label: str
-    order: int
+    order: tuple[int, int]
     joining: Json | None = None
     """The widget, when it joins ``target`` with this placement."""
 
@@ -389,7 +433,8 @@ def _place_asked(board: _Board, asked: list[_Placement], placing: Mapping[str, _
 
 
 def _place_free(board: _Board, rest: list[_Placement]) -> None:
-    """Where the Opik UI adds a widget, for each, in their dashboard order."""
+    """Where the Opik UI adds a widget, for each: existing widgets in their dashboard order before
+    new ones in the order the call lists them."""
     for placement in rest:
         others = _others(placement)
         x, y = first_free_place(others, w=placement.w)
@@ -455,7 +500,49 @@ def _checked_size(widget_type: object, *, w: int, h: int, where: str, label: str
         )
 
 
-def _apply_content(widget: Json, change: WidgetChange) -> None:
+def _apply_content(
+    widget: Json, change: WidgetChange, *, kind: DashboardKind, where: str, result: EditResult
+) -> None:
+    """Title and subtitle change on any widget; a config only on a built-in one,
+    since a custom widget's config is Ollie's."""
+    if change.config is not None:
+        widget_type = widget.get("type")
+        if not is_built_in(widget_type):
+            raise EditRefused(
+                f"{where}.config", message=CUSTOM_WIDGETS_COMING_SOON, code="custom_widget_content"
+            )
+    stored = widget.get("config")
+    stored_config_ = stored if isinstance(stored, dict) else {}
+    # ``sent`` (every key the call's config carries, in any form) decides only what a
+    # reset keeps. A key sent back exactly as stored is not validated again: the UI may
+    # store a form the input models would not make (a project dashboard's projectId "").
+    sent = frozenset(change.config or {})
+    differing = {
+        key: value
+        for key, value in (change.config or {}).items()
+        if key not in stored_config_ or stored_config_[key] != value
+    }
+    if sent:
+        name = str(widget.get("type"))
+        try:
+            config = (
+                patched_config(name, stored=stored_config_, change=differing, path="config")
+                if differing
+                else dict(stored_config_)
+            )
+            resets = fit_to_change(name, config, stored_config_, sent, kind=kind)
+            check_rules(name, config, kind=kind, stored=stored_config_)
+        except EditRefused as error:
+            raise error.under(where) from error
+        widget["config"] = config
+        result.note_waiting_breakdown(
+            change.title or widget.get("title"), config, stored=stored_config_
+        )
+        if resets:
+            result.resets[widget.get("id")] = resets
+        result.references.append(
+            (f"{where}.config", references(config).without(references(stored_config_)))
+        )
     if change.title is not None:
         widget["title"] = change.title
     # A missing, null or empty subtitle all show nothing, so none of them replaces another.
@@ -476,6 +563,14 @@ def _where_it_goes(
             code="widget_not_found",
         )
     section, widget = found
+    if change.type is not None and change.type != widget.get("type"):
+        raise EditRefused(
+            f"{where}.type",
+            message=f"Widget {change.id!r} is a {widget.get('type')} widget, and a widget's type "
+            "cannot "
+            "change; send the entry without type, or add a new widget of the other type.",
+            code="widget_type_fixed",
+        )
     target = (
         board.section_for(change.section, where=f"{where}.section", removed=removed_sections)
         if change.section
@@ -508,14 +603,16 @@ def _apply_widget(
     board: _Board,
     change: WidgetChange,
     *,
+    kind: DashboardKind,
     where: str,
+    result: EditResult,
     removed_sections: frozenset[object],
-    order: int,
+    order: tuple[int, int],
 ) -> _Placement | None:
     section, widget, target = _where_it_goes(
         board, change, where=where, removed_sections=removed_sections
     )
-    _apply_content(widget, change)
+    _apply_content(widget, change, kind=kind, where=where, result=result)
     board.touch(section)
     if change.section is None and change.size is None and change.position is None:
         return None
@@ -557,6 +654,64 @@ def _apply_widget(
     )
 
 
+def _add_widget(
+    board: _Board,
+    new: NewWidget,
+    *,
+    kind: DashboardKind,
+    where: str,
+    result: EditResult,
+    order: tuple[int, int],
+    removed_sections: frozenset[object] = frozenset(),
+) -> _Placement:
+    if isinstance(new, CustomWidgetRequest):  # pragma: no cover - validate_widgets refuses it
+        raise TypeError("a custom widget reached the edit; validate_widgets refuses it first")
+    try:
+        config = stored_config(new.type, model=new.config, path="config")
+        check_rules(new.type, config, kind=kind)
+    except EditRefused as error:
+        raise error.under(where) from error
+    if new.section is not None:
+        target = board.section_for(new.section, where=f"{where}.section", removed=removed_sections)
+    else:
+        kept = [section for section in board.sections if section.get("id") not in removed_sections]
+        if not kept:
+            raise EditRefused(
+                f"{where}.section",
+                message="The dashboard keeps no section.",
+                code="section_not_found",
+            )
+        target = kept[0]
+    rule = size_rule(new.type)
+    w, h = (new.size.w, new.size.h) if new.size else (rule.w, rule.h)
+    widget_id = str(uuid.uuid4())
+    if new.size is not None:
+        _checked_size(new.type, w=w, h=h, where=where, label=new.title)
+    widget: Json = {
+        "id": widget_id,
+        "type": new.type,
+        "title": new.title,
+        "generatedTitle": "",
+        "subtitle": new.subtitle or "",
+        "config": config,
+    }
+    result.references.append((f"{where}.config", references(config)))
+    result.note_waiting_breakdown(new.title, config)
+    return _Placement(
+        target=target,
+        widget_id=widget_id,
+        widget_type=new.type,
+        entry=None,
+        w=w,
+        h=h,
+        position=(new.position.x, new.position.y) if new.position else None,
+        where=where,
+        label=new.title,
+        order=order,
+        joining=widget,
+    )
+
+
 def _compact(board: _Board) -> None:
     for section in board.sections:
         if id(section) in board.touched:
@@ -577,6 +732,8 @@ def _widget_changes(
     before: tuple[Json, Json, Json | None],
     *,
     after: tuple[Json, Json, Json | None],
+    resets: list[str],
+    kind: DashboardKind,
 ) -> list[str]:
     (old_section, old, old_place), (new_section, new, new_place) = before, after
     parts: list[str] = []
@@ -586,6 +743,21 @@ def _widget_changes(
         parts.append(f"retitled {new.get('title')!r}")
     if old.get("subtitle") != new.get("subtitle"):
         parts.append("subtitle set" if new.get("subtitle") else "subtitle cleared")
+    old_config, new_config_ = old.get("config"), new.get("config")
+    if isinstance(old_config, dict) and isinstance(new_config_, dict):
+        keys = changed_config_keys(old_config, after=new_config_)
+        sent = [key for key in keys if key not in resets]
+        reset = [key for key in keys if key in resets]
+        if sent:
+            parts.append(f"config {', '.join(sent)} changed")
+        if reset:
+            parts.append(f"config {', '.join(reset)} reset, as the Opik editor does")
+        left = sorted(
+            unused_filter_lists(new.get("type"), new_config_, kind=kind)
+            - unused_filter_lists(old.get("type"), old_config, kind=kind)
+        )
+        if left:
+            parts.append(f"config {', '.join(left)} kept but not used by the card, as in Opik")
     if new_place is not None and old_place is None:
         parts.append(
             f"given a place at x {new_place.get('x')}, y {new_place.get('y')}, "
@@ -637,6 +809,8 @@ def describe_changes(
     before: Mapping[str, object],
     *,
     after: Mapping[str, object],
+    resets: Mapping[object, list[str]] | None = None,
+    kind: DashboardKind = "project",
 ) -> list[str]:
     """Every real difference between two configs, one line per section or widget; a
     title two widgets share is followed by the widget's id."""
@@ -662,8 +836,22 @@ def describe_changes(
     old_widgets, new_widgets = _widgets_by_id(before), _widgets_by_id(after)
     shared = _shared_titles(before, after)
     for widget_id, now in new_widgets.items():
-        label = _widget_label(now[1], shared)
-        parts = _widget_changes(old_widgets[widget_id], after=now)
+        section, widget, place = now
+        label = _widget_label(widget, shared)
+        if widget_id not in old_widgets:
+            at = f" at x {place.get('x')}, y {place.get('y')}" if place else ""
+            named_by_id = label.endswith(f"{widget_id})") or label == repr(widget_id)
+            kind_and_id = (
+                widget.get("type") if named_by_id else f"{widget.get('type')}, id {widget_id}"
+            )
+            lines.append(f"widget {label} ({kind_and_id}) added to {section.get('title')!r}{at}")
+            continue
+        parts = _widget_changes(
+            old_widgets[widget_id],
+            after=now,
+            resets=list((resets or {}).get(widget_id, [])),
+            kind=kind,
+        )
         if parts:
             lines.append(f"widget {label}: {', '.join(parts)}")
     lines += [
@@ -688,7 +876,9 @@ def _sections_by_id(board: _Board, update: DashboardUpdate) -> DashboardUpdate:
     return update.model_copy(update={"sections": changes})
 
 
-def apply_update(config: Mapping[str, object], update: DashboardUpdate) -> EditResult:
+def apply_update(
+    config: Mapping[str, object], update: DashboardUpdate, *, kind: DashboardKind
+) -> EditResult:
     """The config this update makes of ``config``, resolved against the state the call ends in,
     or ``EditRefused``."""
     board = _Board(config)
@@ -699,34 +889,69 @@ def apply_update(config: Mapping[str, object], update: DashboardUpdate) -> EditR
     _apply_sections(board, update)
     stored_order = {widget_id: index for index, widget_id in enumerate(_widgets_by_id(config))}
     placements: list[_Placement] = []
+    new_count = 0
     for index, entry in enumerate(update.widgets or []):
-        placement = _apply_widget(
-            board,
-            entry,
-            where=f"widgets[{index}]",
-            removed_sections=removed_sections,
-            order=stored_order.get(entry.id, 0),
-        )
+        where = f"widgets[{index}]"
+        placement: _Placement | None
+        if isinstance(entry, WidgetChange):
+            placement = _apply_widget(
+                board,
+                entry,
+                kind=kind,
+                where=where,
+                result=result,
+                removed_sections=removed_sections,
+                order=(0, stored_order.get(entry.id, 0)),
+            )
+        else:
+            placement = _add_widget(
+                board,
+                entry,
+                kind=kind,
+                where=where,
+                result=result,
+                order=(1, new_count),
+                removed_sections=removed_sections,
+            )
+            new_count += 1
         if placement is not None:
             placements.append(placement)
     _remove_sections(board, list(update.remove_sections or []), result)
     _settle(board, placements)
-    result.changed.extend(describe_changes(config, after=board.config))
+    result.changed.extend(
+        describe_changes(config, after=board.config, resets=result.resets, kind=kind)
+    )
     result.notes.extend(_packed_up_lines(board, config, board.config))
     board.config["lastModified"] = int(time.time() * 1000)
     return result
 
 
-def new_config(section_titles: list[str]) -> Json:
-    """A new dashboard's config: its sections in order, each empty."""
-    return {
+def new_config(
+    section_titles: list[str], widgets: list[NewWidget], *, kind: DashboardKind
+) -> EditResult:
+    """A new dashboard's config: the sections in order, then the widgets placed in them."""
+    empty: Json = {
         "version": CURRENT_CONFIG_VERSION,
         "sections": [
             {"id": str(uuid.uuid4()), "title": title, "widgets": [], "layout": []}
             for title in section_titles
         ],
-        "lastModified": int(time.time() * 1000),
     }
+    board = _Board(empty)
+    result = EditResult(config=board.config)
+    _settle(
+        board,
+        [
+            _add_widget(
+                board, widget, kind=kind, where=f"widgets[{index}]", result=result, order=(1, index)
+            )
+            for index, widget in enumerate(widgets)
+        ],
+    )
+    result.changed.extend(describe_changes(empty, after=board.config, kind=kind))
+    result.notes.extend(_packed_up_lines(board, empty, board.config))
+    board.config["lastModified"] = int(time.time() * 1000)
+    return result
 
 
 __all__ = [

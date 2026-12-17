@@ -140,11 +140,11 @@ CASES: tuple[WriteCase, ...] = (
         url_suffix=WORKSPACE_PAGE,
     ),
     WriteCase(
-        case_id="dashboard.update-retitles-a-workspace-note",
+        case_id="dashboard.update-edits-a-workspace-note",
         operation="dashboard.update",
         data={
             "id": WORKSPACE_DASHBOARD_ID,
-            "widgets": [{"id": "widget-notes", "title": "Read first"}],
+            "widgets": [{"id": "widget-notes", "config": {"content": "Cost is in EUR."}}],
         },
         sent=(
             Sent(
@@ -168,8 +168,8 @@ CASES: tuple[WriteCase, ...] = (
                                     {
                                         "id": "widget-notes",
                                         "type": "text_markdown",
-                                        "title": "Read first",
-                                        "config": {"content": "Cost is in USD."},
+                                        "title": "Notes",
+                                        "config": {"content": "Cost is in EUR."},
                                     },
                                 ],
                                 "layout": [

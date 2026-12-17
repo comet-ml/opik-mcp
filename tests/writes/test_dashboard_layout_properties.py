@@ -3,8 +3,8 @@
 Seeded, so a failure names the seed that reproduces it. After every edit: no
 two widgets overlap, no id is used twice, every widget has one layout entry
 inside the grid, and a widget the edit did not name is unchanged. Any order of
-a call's entries gives the same config or the same refusal, and every
-asked-for place holds.
+a call's entries that keeps its new widgets in their listed order gives the
+same config or the same refusal, and every asked-for place holds.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from opik_mcp.writes.operations.dashboard.models import DashboardUpdate
 
 Json = dict[str, object]
 DASHBOARD_ID = "0193a300-0000-7000-8000-00000000d001"
+TYPES = ("project_metrics", "project_stats_card", "text_markdown", "view")
 STEPS = 40
 
 
@@ -33,12 +34,7 @@ def _items(section: Json, key: str) -> list[Json]:
     return cast("list[Json]", section[key])
 
 
-def _widget(widget_id: str, widget_type: str) -> Json:
-    return {"id": widget_id, "type": widget_type, "title": widget_id.upper(), "config": {}}
-
-
 def _start() -> Json:
-    """Built-in and custom widgets in two sections, the second with room below."""
     return {
         "version": 4,
         "sections": [
@@ -48,28 +44,25 @@ def _start() -> Json:
                 "widgets": [
                     {"id": "c-view", "type": "view", "title": "V", "config": {"view_id": "v"}},
                     {"id": "c-ollie", "type": "ollie_chart", "title": "O", "config": {"q": 1}},
-                    _widget("m1", "project_metrics"),
-                    _widget("k1", "project_stats_card"),
-                    _widget("t1", "text_markdown"),
                 ],
                 "layout": [
                     {"i": "c-view", "x": 0, "y": 0, "w": 2, "h": 4},
                     {"i": "c-ollie", "x": 2, "y": 0, "w": 2, "h": 4},
-                    {"i": "m1", "x": 4, "y": 0, "w": 2, "h": 4},
-                    {"i": "k1", "x": 0, "y": 4, "w": 1, "h": 2},
-                    {"i": "t1", "x": 1, "y": 4, "w": 2, "h": 4},
                 ],
             },
-            {
-                "id": "s-1",
-                "title": "B",
-                "widgets": [_widget("m2", "project_metrics"), _widget("t2", "text_markdown")],
-                "layout": [
-                    {"i": "m2", "x": 0, "y": 0, "w": 3, "h": 4},
-                    {"i": "t2", "x": 3, "y": 0, "w": 2, "h": 4},
-                ],
-            },
+            {"id": "s-1", "title": "B", "widgets": [], "layout": []},
         ],
+    }
+
+
+def _new_widget(rng: random.Random, sections: list[Json]) -> Json:
+    widget_type = rng.choice(TYPES[:3])
+    config: Json = {"content": "x"} if widget_type == "text_markdown" else {}
+    return {
+        "type": widget_type,
+        "title": f"w{rng.randrange(10_000)}",
+        "section": rng.choice(sections)["id"],
+        "config": config,
     }
 
 
@@ -85,17 +78,21 @@ def _one_change(rng: random.Random, widget_id: object, sections: list[Json]) -> 
 
 
 def _random_update(rng: random.Random, config: Json) -> Json:
-    """One to three operations in one call: changes, removals and section edits mixed."""
+    """One to three operations in one call: adds, changes, removals and section edits mixed."""
     sections = _sections(config)
     widgets = [w["id"] for s in sections for w in _items(s, "widgets")]
     update: Json = {}
     for _ in range(rng.randint(1, 3)):
         choice = rng.random()
-        if widgets and choice < 0.15:
+        if not widgets or choice < 0.25:
+            cast("list[object]", update.setdefault("widgets", [])).append(
+                _new_widget(rng, sections)
+            )
+        elif choice < 0.45:
             cast("list[object]", update.setdefault("remove_widgets", [])).append(
                 rng.choice(widgets)
             )
-        elif widgets and choice < 0.75:
+        elif choice < 0.75:
             cast("list[object]", update.setdefault("widgets", [])).append(
                 _one_change(rng, rng.choice(widgets), sections)
             )
@@ -164,7 +161,9 @@ def test_random_edits_keep_the_grid_valid_and_untouched_widgets_unchanged(seed: 
         before = copy.deepcopy(config)
         try:
             config = apply_update(
-                config, DashboardUpdate.model_validate({"id": DASHBOARD_ID, **update})
+                config,
+                DashboardUpdate.model_validate({"id": DASHBOARD_ID, **update}),
+                kind="project",
             ).config
         except EditRefused:
             assert config == before, f"seed {seed}, step {step}: a refusal changed the config"
@@ -180,18 +179,38 @@ def test_random_edits_keep_the_grid_valid_and_untouched_widgets_unchanged(seed: 
 
 
 def _widget_entries(rng: random.Random, config: Json) -> list[Json]:
-    """Two to four widget entries for one call, each changing a different widget."""
+    """Two to four widget entries for one call: changes to distinct widgets, and new widgets."""
     sections = _sections(config)
     widgets = [w["id"] for s in sections for w in _items(s, "widgets")]
     rng.shuffle(widgets)
-    return [_one_change(rng, widget_id, sections) for widget_id in widgets[: rng.randint(2, 4)]]
+    entries: list[Json] = []
+    for _ in range(rng.randint(2, 4)):
+        if widgets and rng.random() < 0.7:
+            entries.append(_one_change(rng, widgets.pop(), sections))
+        else:
+            entries.append(_new_widget(rng, sections))
+    return entries
 
 
-def _outcome(config: Json, entries: list[Json]) -> object:
-    """The config the call makes, or its refusal code."""
+def _keeps_new_widgets_in_order(entries: tuple[Json, ...], listed: list[Json]) -> bool:
+    new = [e for e in listed if "id" not in e]
+    return [e for e in entries if "id" not in e] == new
+
+
+def _outcome(
+    config: Json, entries: list[Json], monkeypatch: pytest.MonkeyPatch, *, prefix: str
+) -> object:
+    """The config the call makes, with new ids numbered in creation order, or its refusal code."""
+    counter = itertools.count()
+    monkeypatch.setattr(
+        "opik_mcp.writes.operations.dashboard.edit.uuid.uuid4",
+        lambda: f"{prefix}-{next(counter)}",
+    )
     try:
         result = apply_update(
-            config, DashboardUpdate.model_validate({"id": DASHBOARD_ID, "widgets": entries})
+            config,
+            DashboardUpdate.model_validate({"id": DASHBOARD_ID, "widgets": entries}),
+            kind="project",
         )
     except EditRefused as refusal:
         return refusal.code
@@ -216,14 +235,26 @@ def _outcome(config: Json, entries: list[Json]) -> object:
 
 
 @pytest.mark.parametrize("seed", range(20))
-def test_the_order_of_a_calls_entries_does_not_change_its_result(seed: int) -> None:
+def test_the_order_of_a_calls_entries_does_not_change_its_result(
+    seed: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
     rng = random.Random(seed)
     config = _start()
     for step in range(12):
         entries = _widget_entries(rng, config)
-        outcomes = [_outcome(config, list(order)) for order in itertools.permutations(entries)]
+        outcomes = [
+            _outcome(config, list(order), monkeypatch, prefix=f"s{step}")
+            for order in itertools.permutations(entries)
+            if _keeps_new_widgets_in_order(order, entries)
+        ]
         assert all(o == outcomes[0] for o in outcomes), (
             f"seed {seed}, step {step}: the entries' order changed the result of {entries}"
         )
         made = outcomes[0]
-        config = made if isinstance(made, dict) else config
+        config = made if isinstance(made, dict) else _grow(rng, config, monkeypatch, step=step)
+
+
+def _grow(rng: random.Random, config: Json, monkeypatch: pytest.MonkeyPatch, *, step: int) -> Json:
+    """The board with one more widget, so a run of refusals still moves on."""
+    made = _outcome(config, [_new_widget(rng, _sections(config))], monkeypatch, prefix=f"g{step}")
+    return made if isinstance(made, dict) else config

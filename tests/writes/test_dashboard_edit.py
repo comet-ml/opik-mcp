@@ -47,7 +47,7 @@ def _place(config: dict[str, object], widget_id: str) -> dict[str, object]:
 
 def test_unknown_fields_and_untouched_sections_come_back_exactly() -> None:
     stored = _config()
-    result = apply_update(stored, _update(remove_widgets=["w-card"]))
+    result = apply_update(stored, _update(remove_widgets=["w-card"]), kind="project")
 
     assert result.config["futureField"] == {"kept": True}
     assert _section(result.config, "s-2") == _section(stored, "s-2")
@@ -56,7 +56,7 @@ def test_unknown_fields_and_untouched_sections_come_back_exactly() -> None:
 
 
 def test_a_removed_widget_comes_back_with_its_full_settings() -> None:
-    result = apply_update(_config(), _update(remove_widgets=["w-cost"]))
+    result = apply_update(_config(), _update(remove_widgets=["w-cost"]), kind="project")
 
     assert result.removed_widgets == [
         {
@@ -74,7 +74,7 @@ def test_a_removed_widget_comes_back_with_its_full_settings() -> None:
 
 
 def test_removing_a_section_lists_its_widgets_by_id_type_and_title() -> None:
-    result = apply_update(_config(), _update(remove_sections=["s-2"]))
+    result = apply_update(_config(), _update(remove_sections=["s-2"]), kind="project")
 
     assert result.removed_widgets == [
         {"section": "Notes", "id": "w-text", "type": "text_markdown", "title": "Notes"}
@@ -86,6 +86,7 @@ def test_a_custom_widget_can_be_moved_into_a_new_section_by_its_title() -> None:
     result = apply_update(
         _config(),
         _update(sections=[{"title": "Custom"}], widgets=[{"id": "w-view", "section": "Custom"}]),
+        kind="project",
     )
 
     sections = result.config["sections"]
@@ -98,7 +99,9 @@ def test_a_custom_widget_can_be_moved_into_a_new_section_by_its_title() -> None:
 
 
 def test_a_resize_keeps_the_place_and_pushes_a_covered_neighbour_down() -> None:
-    result = apply_update(_config(), _update(widgets=[{"id": "w-cost", "size": {"w": 3, "h": 4}}]))
+    result = apply_update(
+        _config(), _update(widgets=[{"id": "w-cost", "size": {"w": 3, "h": 4}}]), kind="project"
+    )
 
     assert _place(result.config, "w-cost") == {
         "i": "w-cost",
@@ -113,7 +116,9 @@ def test_a_resize_keeps_the_place_and_pushes_a_covered_neighbour_down() -> None:
 
 def test_a_size_below_the_widgets_minimum_is_refused_with_its_limits() -> None:
     with pytest.raises(EditRefused) as refusal:
-        apply_update(_config(), _update(widgets=[{"id": "w-cost", "size": {"w": 1, "h": 4}}]))
+        apply_update(
+            _config(), _update(widgets=[{"id": "w-cost", "size": {"w": 1, "h": 4}}]), kind="project"
+        )
 
     assert refusal.value.code == "size_out_of_range"
     assert "w 2-6" in refusal.value.message
@@ -121,7 +126,11 @@ def test_a_size_below_the_widgets_minimum_is_refused_with_its_limits() -> None:
 
 def test_an_exact_place_over_another_widget_is_refused_and_names_it() -> None:
     with pytest.raises(EditRefused) as refusal:
-        apply_update(_config(), _update(widgets=[{"id": "w-card", "position": {"x": 4, "y": 0}}]))
+        apply_update(
+            _config(),
+            _update(widgets=[{"id": "w-card", "position": {"x": 4, "y": 0}}]),
+            kind="project",
+        )
 
     assert refusal.value.code == "widgets_overlap"
     assert "w-view" in refusal.value.message
@@ -151,7 +160,7 @@ def test_an_update_that_cannot_apply_is_refused_with_its_code(
     update: dict[str, object], code: str
 ) -> None:
     with pytest.raises(EditRefused) as refusal:
-        apply_update(_config(), _update(**update))
+        apply_update(_config(), _update(**update), kind="project")
 
     assert refusal.value.code == code
 
@@ -161,7 +170,9 @@ def test_a_section_title_two_sections_share_must_be_named_by_id() -> None:
     _section(stored, "s-2")["title"] = "Overview"
 
     with pytest.raises(EditRefused) as refusal:
-        apply_update(stored, _update(widgets=[{"id": "w-card", "section": "Overview"}]))
+        apply_update(
+            stored, _update(widgets=[{"id": "w-card", "section": "Overview"}]), kind="project"
+        )
 
     assert refusal.value.code == "section_ambiguous"
     assert "s-1" in refusal.value.message
@@ -169,7 +180,9 @@ def test_a_section_title_two_sections_share_must_be_named_by_id() -> None:
 
 
 def test_a_section_is_renamed_by_its_unique_title() -> None:
-    result = apply_update(_config(), _update(sections=[{"id": "Notes", "title": "Remarks"}]))
+    result = apply_update(
+        _config(), _update(sections=[{"id": "Notes", "title": "Remarks"}]), kind="project"
+    )
 
     assert _section(result.config, "s-2")["title"] == "Remarks"
     assert result.changed == ["section 'Notes' renamed 'Remarks'"]
@@ -179,7 +192,9 @@ def test_a_rename_by_a_title_two_sections_share_is_refused_with_their_ids() -> N
     stored = _config()
     _section(stored, "s-2")["title"] = "Overview"
     with pytest.raises(EditRefused) as refusal:
-        apply_update(stored, _update(sections=[{"id": "Overview", "title": "Remarks"}]))
+        apply_update(
+            stored, _update(sections=[{"id": "Overview", "title": "Remarks"}]), kind="project"
+        )
 
     assert refusal.value.code == "section_ambiguous"
     assert "s-1" in refusal.value.message
@@ -187,7 +202,9 @@ def test_a_rename_by_a_title_two_sections_share_is_refused_with_their_ids() -> N
 
 
 def test_a_section_is_renamed_by_its_id() -> None:
-    result = apply_update(_config(), _update(sections=[{"id": "s-2", "title": "Remarks"}]))
+    result = apply_update(
+        _config(), _update(sections=[{"id": "s-2", "title": "Remarks"}]), kind="project"
+    )
 
     assert _section(result.config, "s-2")["title"] == "Remarks"
     assert result.changed == ["section 'Notes' renamed 'Remarks'"]
@@ -220,6 +237,7 @@ def test_widgets_move_out_of_a_section_the_same_call_removes() -> None:
             widgets=[{"id": "w-text", "section": "Spend"}],
             remove_sections=["s-2"],
         ),
+        kind="project",
     )
 
     sections = _items(result.config["sections"])
@@ -232,7 +250,9 @@ def test_the_only_section_can_go_when_the_same_call_adds_one() -> None:
     stored = _config()
     stored["sections"] = [_section(stored, "s-2")]
 
-    result = apply_update(stored, _update(sections=[{"title": "New"}], remove_sections=["s-2"]))
+    result = apply_update(
+        stored, _update(sections=[{"title": "New"}], remove_sections=["s-2"]), kind="project"
+    )
 
     assert [s["title"] for s in _items(result.config["sections"])] == ["New"]
 
@@ -253,7 +273,9 @@ def test_an_update_that_changes_nothing_is_refused(fields: dict[str, object]) ->
 
 def test_a_section_cannot_be_renamed_to_another_sections_title() -> None:
     with pytest.raises(EditRefused) as refusal:
-        apply_update(_config(), _update(sections=[{"id": "s-2", "title": "Overview"}]))
+        apply_update(
+            _config(), _update(sections=[{"id": "s-2", "title": "Overview"}]), kind="project"
+        )
 
     assert refusal.value.code == "section_exists"
 
@@ -293,62 +315,51 @@ def _layout_by_title(config: dict[str, object]) -> list[tuple[object, ...]]:
     )
 
 
-def _with_section_b(config: dict[str, object], *widgets: tuple[str, int, int]) -> None:
-    """Adds section ``s-2`` titled B holding notes of the given sizes, to move into ``s-1``."""
-    sections = config["sections"]
-    assert isinstance(sections, list)
-    sections.append(
-        {
-            "id": "s-2",
-            "title": "B",
-            "widgets": [
-                {"id": i, "type": "text_markdown", "title": i.upper(), "config": {"content": i}}
-                for i, _, _ in widgets
-            ],
-            "layout": [{"i": i, "x": 0, "y": 0, "w": w, "h": h} for i, w, h in widgets],
-        }
-    )
+def _note(title: str, **extra: object) -> dict[str, object]:
+    return {"type": "text_markdown", "title": title, "config": {"content": "x"}, **extra}
 
 
-def test_a_resize_is_seen_by_a_moved_widget_whatever_the_entry_order() -> None:
-    entries = [{"id": "n", "section": "s-1"}, {"id": "w2", "size": {"w": 4, "h": 4}}]
-    results = []
-    for order in (entries, entries[::-1]):
-        config = _board(("w1", 0, 0, 2, 4), ("w2", 2, 0, 2, 4))
-        _with_section_b(config, ("n", 2, 4))
-        results.append(_layout_by_title(apply_update(config, _update(widgets=order)).config))
+def test_a_resize_is_seen_by_new_widgets_whatever_the_entry_order() -> None:
+    entries = [_note("N"), {"id": "w2", "size": {"w": 4, "h": 4}}]
+    results = [
+        _layout_by_title(
+            apply_update(
+                _board(("w1", 0, 0, 2, 4), ("w2", 2, 0, 2, 4)),
+                _update(widgets=order),
+                kind="project",
+            ).config
+        )
+        for order in (entries, entries[::-1])
+    ]
 
     assert results[0] == results[1]
 
 
 @pytest.mark.parametrize("reverse", [False, True])
 def test_an_exact_place_a_resize_grows_into_is_refused(reverse: bool) -> None:
-    entries = [
-        {"id": "w1", "size": {"w": 4, "h": 4}},
-        {"id": "n", "section": "s-1", "position": {"x": 2, "y": 0}},
-    ]
-    config = _board(("w1", 0, 0, 2, 4))
-    _with_section_b(config, ("n", 2, 4))
+    entries = [{"id": "w1", "size": {"w": 4, "h": 4}}, _note("New", position={"x": 2, "y": 0})]
 
     with pytest.raises(EditRefused) as refusal:
-        apply_update(config, _update(widgets=entries[::-1] if reverse else entries))
+        apply_update(
+            _board(("w1", 0, 0, 2, 4)),
+            _update(widgets=entries[::-1] if reverse else entries),
+            kind="project",
+        )
 
     assert refusal.value.code == "widgets_overlap"
 
 
-def test_two_moved_widgets_at_one_place_are_named_by_title_and_entry() -> None:
-    config = _board(("w1", 0, 0, 2, 4))
-    _with_section_b(config, ("n1", 2, 4), ("n2", 2, 4))
-
+def test_two_new_widgets_at_one_place_are_named_by_title_and_entry() -> None:
     with pytest.raises(EditRefused) as refusal:
         apply_update(
-            config,
+            _board(("w1", 0, 0, 2, 4)),
             _update(
                 widgets=[
-                    {"id": "n1", "section": "s-1", "position": {"x": 2, "y": 0}},
-                    {"id": "n2", "section": "s-1", "position": {"x": 2, "y": 0}},
+                    _note("N1", position={"x": 2, "y": 0}),
+                    _note("N2", position={"x": 2, "y": 0}),
                 ]
             ),
+            kind="project",
         )
 
     assert refusal.value.code == "widgets_overlap"
@@ -360,6 +371,7 @@ def test_an_exact_place_below_the_others_is_held_where_the_grid_packs_it_and_sai
     result = apply_update(
         _board(("w1", 0, 0, 2, 4)),
         _update(widgets=[{"id": "w1", "position": {"x": 4, "y": 8}}]),
+        kind="project",
     )
 
     assert (_place(result.config, "w1")["x"], _place(result.config, "w1")["y"]) == (4, 0)
@@ -377,6 +389,7 @@ def test_a_section_sent_with_its_own_title_on_a_board_with_twin_titles_is_no_ren
         _update(
             sections=[{"id": "s-1", "title": "Overview"}], widgets=[{"id": "w-cost", "title": "C"}]
         ),
+        kind="project",
     )
 
     assert result.changed == ["widget 'C': retitled 'C'"]
@@ -387,7 +400,9 @@ def test_a_widget_stored_without_a_place_is_said_to_be_given_one() -> None:
     section = _section(config, "s-2")
     section["layout"] = []
 
-    result = apply_update(config, _update(widgets=[{"id": "w-text", "size": {"w": 3, "h": 4}}]))
+    result = apply_update(
+        config, _update(widgets=[{"id": "w-text", "size": {"w": 3, "h": 4}}]), kind="project"
+    )
 
     assert result.changed == ["widget 'Notes': given a place at x 0, y 0, w 3, h 4"]
 
@@ -396,7 +411,9 @@ def test_an_emptied_subtitle_is_said_to_be_cleared() -> None:
     config = _config()
     _items(_section(config, "s-1")["widgets"])[0]["subtitle"] = "old"
 
-    result = apply_update(config, _update(widgets=[{"id": "w-cost", "subtitle": ""}]))
+    result = apply_update(
+        config, _update(widgets=[{"id": "w-cost", "subtitle": ""}]), kind="project"
+    )
 
     assert result.changed == ["widget 'Cost': subtitle cleared"]
 
@@ -405,9 +422,37 @@ def test_widgets_that_share_a_title_are_told_apart_by_id() -> None:
     config = _config()
     _items(_section(config, "s-2")["widgets"])[0]["title"] = "Cost"
 
-    result = apply_update(config, _update(remove_widgets=["w-text"]))
+    result = apply_update(config, _update(remove_widgets=["w-text"]), kind="project")
 
     assert result.changed == ["widget 'Cost' (w-text) removed"]
+
+
+def test_fields_a_new_metric_resets_are_told_apart_from_fields_sent() -> None:
+    config = _config()
+    _items(_section(config, "s-1")["widgets"])[0]["config"] = {
+        "metricType": "TRACE_COUNT",
+        "traceFilters": [
+            {
+                "id": "f",
+                "field": "tags",
+                "type": "list",
+                "operator": "contains",
+                "key": "",
+                "value": "x",
+            }
+        ],
+    }
+
+    result = apply_update(
+        config,
+        _update(widgets=[{"id": "w-cost", "config": {"metricType": "COST"}}]),
+        kind="project",
+    )
+
+    assert result.changed == [
+        "widget 'Cost': config metricType changed, "
+        "config traceFilters reset, as the Opik editor does"
+    ]
 
 
 def _ui_first_available(layout: list[tuple[int, int, int, int]], w: int) -> tuple[int, int]:
@@ -427,22 +472,40 @@ def _ui_first_available(layout: list[tuple[int, int, int, int]], w: int) -> tupl
 
 
 @pytest.mark.parametrize(
-    ("stored", "new_size"),
+    ("stored", "new_size", "move"),
     [
-        # A 1x2 note moved where (5, 0) is a gap above a widget in column 5.
-        ([("w1", 0, 0, 3, 4), ("w2", 3, 0, 2, 4), ("w3", 5, 2, 1, 2)], (1, 2)),
+        # A 1x2 card added where (5, 0) is a gap above a widget in column 5.
+        ([("w1", 0, 0, 3, 4), ("w2", 3, 0, 2, 4), ("w3", 5, 2, 1, 2)], (1, 2), False),
         # A 2x4 widget moved into a section where (4, 0) is a gap above a tall widget.
-        ([("w1", 0, 0, 4, 6), ("w2", 4, 4, 2, 6)], (2, 4)),
+        ([("w1", 0, 0, 4, 6), ("w2", 4, 4, 2, 6)], (2, 4), True),
     ],
-    ids=["small note into a section with a gap", "widget moved into a section with a gap"],
+    ids=["card into a section with a gap", "widget moved into a section with a gap"],
 )
 def test_a_widget_without_a_position_goes_where_the_opik_ui_puts_it(
-    stored: list[tuple[str, int, int, int, int]], new_size: tuple[int, int]
+    stored: list[tuple[str, int, int, int, int]], new_size: tuple[int, int], move: bool
 ) -> None:
     config = _board(*stored)
-    _with_section_b(config, ("m", *new_size))
+    sections = config["sections"]
+    assert isinstance(sections, list)
+    other = {
+        "id": "s-2",
+        "title": "B",
+        "widgets": [{"id": "m", "type": "text_markdown", "title": "M", "config": {"content": "m"}}],
+        "layout": [{"i": "m", "x": 0, "y": 0, "w": new_size[0], "h": new_size[1]}],
+    }
+    sections.append(other)
+    entry = (
+        {"id": "m", "section": "s-1"}
+        if move
+        else {
+            "type": "project_stats_card",
+            "title": "Card",
+            "size": {"w": new_size[0], "h": new_size[1]},
+            "config": {},
+        }
+    )
 
-    result = apply_update(config, _update(widgets=[{"id": "m", "section": "s-1"}]))
+    result = apply_update(config, _update(widgets=[entry]), kind="project")
 
     expected = _ui_first_available([(x, y, w, h) for _, x, y, w, h in stored], new_size[0])
     placed = [
@@ -464,7 +527,9 @@ def _ending_config() -> Json:
 
 def _apply(**fields: object) -> list[str]:
     return apply_update(
-        _ending_config(), DashboardUpdate.model_validate({"id": DASHBOARD_ID, **fields})
+        _ending_config(),
+        DashboardUpdate.model_validate({"id": DASHBOARD_ID, **fields}),
+        kind="project",
     ).changed
 
 
@@ -474,14 +539,28 @@ def _refused(**fields: object) -> EditRefused:
     return refusal.value
 
 
-def test_a_removed_widget_frees_its_place_for_another() -> None:
-    changed = _apply(remove_widgets=["w1"], widgets=[{"id": "w2", "position": {"x": 0, "y": 0}}])
+def test_a_removed_widget_frees_its_place_for_a_new_one() -> None:
+    changed = _apply(
+        remove_widgets=["w1"],
+        widgets=[
+            {
+                "type": "text_markdown",
+                "title": "New",
+                "config": {"content": "x"},
+                "position": {"x": 0, "y": 0},
+            }
+        ],
+    )
 
-    assert "widget 'M': placed at x 0, y 0" in changed
+    assert any("'New'" in line and "added" in line for line in changed)
 
 
 @pytest.mark.parametrize(
-    "widget", [{"id": "w1", "section": "B"}, {"id": "w2", "section": "B", "title": "N"}]
+    "widget",
+    [
+        {"type": "text_markdown", "title": "New", "config": {"content": "x"}, "section": "B"},
+        {"id": "w1", "section": "B"},
+    ],
 )
 def test_nothing_goes_into_a_section_the_same_call_removes(widget: Json) -> None:
     refusal = _refused(remove_sections=["s2"], widgets=[widget])
@@ -516,6 +595,7 @@ def test_a_widget_cannot_be_edited_and_removed_in_one_call() -> None:
         {"id": "w1", "size": {"w": 2, "h": 4}},
         {"id": "w1", "position": {"x": 0, "y": 0}},
         {"id": "w1", "subtitle": ""},
+        {"id": "w2", "config": {"metricType": "FEEDBACK_SCORES"}},
     ],
 )
 def test_an_edit_to_the_values_already_stored_reports_nothing(widget: Json) -> None:
@@ -526,7 +606,7 @@ def test_a_section_renamed_to_its_own_title_reports_nothing() -> None:
     assert _apply(sections=[{"id": "s1", "title": "A"}]) == []
 
 
-@pytest.mark.parametrize("entry", [{"id": "w1", "title": None}, {"id": "w1", "section": None}])
+@pytest.mark.parametrize("entry", [{"id": "w1", "title": None}, {"id": "w1", "config": None}])
 def test_an_entry_with_nothing_in_it_is_refused(entry: Json) -> None:
     with pytest.raises(ValueError, match="widget_change_empty"):
         DashboardUpdate.model_validate({"id": DASHBOARD_ID, "widgets": [entry]})
@@ -545,23 +625,130 @@ def test_a_neighbour_pushed_by_a_resize_is_listed_with_its_new_place() -> None:
     assert "widget 'M': placed at x 2, y 4" in changed
 
 
+def test_a_metric_change_resets_what_the_editor_resets() -> None:
+    result = apply_update(
+        _ending_config(),
+        DashboardUpdate.model_validate(
+            {
+                "id": DASHBOARD_ID,
+                "widgets": [{"id": "w2", "config": {"metricType": "THREAD_FEEDBACK_SCORES"}}],
+            }
+        ),
+        kind="project",
+    )
+
+    sections = cast("list[Json]", result.config["sections"])
+    config = cast("list[Json]", sections[0]["widgets"])[1]["config"]
+    # The stored score pick and breakdown are reset; keys the widget never stored stay
+    # absent, since an absent key already reads as the empty default.
+    assert config == {
+        "metricType": "THREAD_FEEDBACK_SCORES",
+        "feedbackScores": [],
+        "breakdown": {"field": "none"},
+    }
+    assert any("feedbackScores" in line and "breakdown" in line for line in result.changed)
+
+
+def test_a_nested_refusal_keeps_its_code_on_an_edit() -> None:
+    refusal = _refused(widgets=[{"id": "w2", "config": {"breakdown": {"field": "metadata"}}}])
+
+    assert refusal.code == "breakdown_key_missing"
+    assert ".." not in refusal.message
+    assert "Value error" not in refusal.message
+
+
+def test_experiment_ids_are_stored_without_spaces() -> None:
+    result = apply_update(
+        _ending_config(),
+        DashboardUpdate.model_validate(
+            {
+                "id": DASHBOARD_ID,
+                "widgets": [
+                    {
+                        "type": "experiment_leaderboard",
+                        "title": "L",
+                        "config": {
+                            "filters": [
+                                {"field": "experiment_ids", "operator": "=", "value": "a, b"}
+                            ]
+                        },
+                    }
+                ],
+            }
+        ),
+        kind="project",
+    )
+
+    sections = cast("list[Json]", result.config["sections"])
+    added = cast("list[Json]", sections[0]["widgets"])[-1]
+    (row,) = cast("list[Json]", cast(Json, added["config"])["filters"])
+    assert row["value"] == "a,b"
+
+
+def _with_filter_and_projects() -> Json:
+    config = _ending_config()
+    sections = cast("list[Json]", config["sections"])
+    widget = cast("list[Json]", sections[0]["widgets"])[1]
+    widget["config"] = {
+        "metricType": "TRACE_COUNT",
+        "traceFilters": [
+            {
+                "id": "f1",
+                "field": "tags",
+                "type": "list",
+                "operator": "contains",
+                "key": "",
+                "value": "x",
+            }
+        ],
+        "projectIds": ["0193a300-0000-7000-8000-00000000b001"],
+    }
+    return config
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"traceFilters": [{"field": "tags", "operator": "contains", "value": "x"}]},
+        {"projectIds": ["0193a300-0000-7000-8000-00000000b001"]},
+    ],
+)
+def test_re_sending_a_widgets_stored_filters_or_projects_changes_nothing(config: Json) -> None:
+    result = apply_update(
+        _with_filter_and_projects(),
+        DashboardUpdate.model_validate(
+            {"id": DASHBOARD_ID, "widgets": [{"id": "w2", "config": config}]}
+        ),
+        kind="project",
+    )
+
+    assert result.changed == []
+
+
 @pytest.mark.parametrize("reverse", [False, True])
 def test_an_explicit_place_freed_by_a_move_in_the_same_call_is_taken_in_any_order(
     reverse: bool,
 ) -> None:
     entries: list[Json] = [
-        {"id": "w2", "position": {"x": 0, "y": 0}},
+        {
+            "type": "text_markdown",
+            "title": "New",
+            "config": {"content": "x"},
+            "section": "A",
+            "position": {"x": 0, "y": 0},
+        },
         {"id": "w1", "section": "B"},
     ]
     changed = _apply(widgets=list(reversed(entries)) if reverse else entries)
 
-    assert "widget 'M': placed at x 0, y 0" in changed
+    assert any("'New'" in line and "x 0, y 0" in line for line in changed)
 
 
 def test_a_place_that_packs_back_to_where_the_widget_is_changes_nothing() -> None:
     result = apply_update(
         _board(("a", 0, 0, 2, 4)),
         _update(widgets=[{"id": "a", "position": {"x": 0, "y": 8}}]),
+        kind="project",
     )
 
     assert result.changed == []
@@ -571,6 +758,7 @@ def test_a_low_place_under_another_widget_sits_right_below_it_and_is_said() -> N
     result = apply_update(
         _board(("top", 0, 0, 2, 4), ("w1", 2, 0, 2, 4)),
         _update(widgets=[{"id": "w1", "position": {"x": 0, "y": 9}}]),
+        kind="project",
     )
 
     assert (_place(result.config, "w1")["x"], _place(result.config, "w1")["y"]) == (0, 4)
@@ -586,6 +774,7 @@ def test_two_low_places_are_each_packed_and_each_said() -> None:
                 {"id": "w2", "position": {"x": 4, "y": 20}},
             ]
         ),
+        kind="project",
     )
 
     assert _place(result.config, "w1")["y"] == 0
@@ -602,7 +791,9 @@ def test_a_widget_sharing_its_title_is_named_with_its_id_in_every_line() -> None
     sections = cast("list[dict[str, object]]", config["sections"])
     for widget in cast("list[dict[str, object]]", sections[0]["widgets"]):
         widget["title"] = "Cost"
-    result = apply_update(config, _update(widgets=[{"id": "w2", "position": {"x": 0, "y": 99}}]))
+    result = apply_update(
+        config, _update(widgets=[{"id": "w2", "position": {"x": 0, "y": 99}}]), kind="project"
+    )
 
     assert {_label(line) for line in [*result.changed, *result.notes]} == {"widget 'Cost' (w2)"}
 
@@ -611,7 +802,9 @@ def test_an_untitled_widget_is_named_by_its_id_in_every_line() -> None:
     config = _board(("w1", 0, 0, 2, 4), ("w2", 2, 0, 2, 4))
     sections = cast("list[dict[str, object]]", config["sections"])
     del cast("list[dict[str, object]]", sections[0]["widgets"])[1]["title"]
-    result = apply_update(config, _update(widgets=[{"id": "w2", "position": {"x": 0, "y": 99}}]))
+    result = apply_update(
+        config, _update(widgets=[{"id": "w2", "position": {"x": 0, "y": 99}}]), kind="project"
+    )
 
     lines = [*result.changed, *result.notes]
     assert {_label(line) for line in lines} == {"widget 'w2'"}
