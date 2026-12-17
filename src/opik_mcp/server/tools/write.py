@@ -11,6 +11,7 @@ from opik_mcp.analytics.wrappers import instrument_tool
 from opik_mcp.server.repeat_reads import forgets_session_reads
 from opik_mcp.server.tools.description import described
 from opik_mcp.server.tools.hints import writes
+from opik_mcp.server.tools.json_answer import json_answer
 from opik_mcp.writes import WRITE_TOOL_DESCRIPTION, run_write
 from opik_mcp.writes.registry import WRITE_OPERATIONS
 
@@ -92,15 +93,17 @@ async def write(
         ),
     ] = False,
     ctx: Context[ServerSession, None] | None = None,
-) -> dict[str, Any]:
+) -> str:
     if ctx is not None:
         is_batch = isinstance(data, list)
         await ctx.info(f"write.called operation={operation} batch={is_batch} dry_run={dry_run}")
-    return await run_write(
-        operation=operation,
-        data=data,
-        idempotency_key=idempotency_key,
-        dry_run=dry_run,
+    return json_answer(
+        await run_write(
+            operation=operation,
+            data=data,
+            idempotency_key=idempotency_key,
+            dry_run=dry_run,
+        )
     )
 
 
