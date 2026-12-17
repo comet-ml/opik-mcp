@@ -161,7 +161,7 @@ OPIK_URL=http://127.0.0.1:28080 uv run python scripts/seed_e2e_backend.py --pref
 
 ## Log
 
-- 2026-12-17: the fixture seeds a workspace and a project dashboard and the wipe deletes both kinds by name, so the dashboard reads are checked live (OPIK-9266).
+- 2026-12-17: the fixture seeds a workspace and a project dashboard and the wipe deletes both kinds by name, so the dashboard reads and writes are checked live (OPIK-9266).
 - 2026-09-25: live tool e2e against a seeded open source Opik on every PR and a
   cloud workspace nightly, with a Slack alert (#211).
 - 2026-12-09: open source runs under cloud's read limits, the record-shapes

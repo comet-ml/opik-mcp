@@ -1,0 +1,83 @@
+{
+  "version": 4,
+  "lastModified": 1,
+  "futureField": {
+    "kept": true
+  },
+  "sections": [
+    {
+      "id": "s-1",
+      "title": "Overview",
+      "collapsed": false,
+      "widgets": [
+        {
+          "id": "w-cost",
+          "type": "project_metrics",
+          "title": "Cost",
+          "config": {
+            "a": 1
+          }
+        },
+        {
+          "id": "w-card",
+          "type": "project_stats_card",
+          "title": "Traces",
+          "config": {}
+        },
+        {
+          "id": "w-view",
+          "type": "view",
+          "title": "Custom",
+          "config": {
+            "view_id": "v"
+          }
+        }
+      ],
+      "layout": [
+        {
+          "i": "w-cost",
+          "x": 0,
+          "y": 0,
+          "w": 2,
+          "h": 4,
+          "minW": 2
+        },
+        {
+          "i": "w-card",
+          "x": 2,
+          "y": 0,
+          "w": 1,
+          "h": 2
+        },
+        {
+          "i": "w-view",
+          "x": 3,
+          "y": 0,
+          "w": 3,
+          "h": 4
+        }
+      ]
+    },
+    {
+      "id": "s-2",
+      "title": "Notes",
+      "widgets": [
+        {
+          "id": "w-text",
+          "type": "text_markdown",
+          "title": "Notes",
+          "config": {}
+        }
+      ],
+      "layout": [
+        {
+          "i": "w-text",
+          "x": 0,
+          "y": 0,
+          "w": 2,
+          "h": 4
+        }
+      ]
+    }
+  ]
+}

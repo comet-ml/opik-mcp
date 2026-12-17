@@ -400,6 +400,16 @@ class StubBackend:
             return 201, None
         if method == "POST" and path == "/v1/private/prompts/versions":
             return 200, prompt_version(self.prompt_version_count)
+        # A dashboard create and update answer with the stored record, which the
+        # server reads the new id and sections from.
+        if method == "POST" and path == "/v1/private/insights-views":
+            return 201, project_dashboard()
+        if method == "PATCH" and path == f"/v1/private/insights-views/{PROJECT_DASHBOARD_ID}":
+            return 200, project_dashboard()
+        if method == "POST" and path == "/v1/private/dashboards":
+            return 201, workspace_dashboard()
+        if method == "PATCH" and path == f"/v1/private/dashboards/{WORKSPACE_DASHBOARD_ID}":
+            return 200, workspace_dashboard()
         job = _JOB.fullmatch(path)
         if job is None:
             return None

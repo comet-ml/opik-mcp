@@ -138,6 +138,9 @@ from opik_mcp.server import mcp
 #           project passed; the cost and shape sit in the entity's own
 #           description. +231 bytes (read +186, list +45); 25,514 with
 #           send_feedback.
+#   23,978  OPIK-9266 PR 3, create and update: `dashboard.create` and
+#           `dashboard.update` join the write and schema enums and the write
+#           description. +273 bytes (write +235, schema +38).
 #
 # The ceiling used to sit ~400 bytes above the measurement. That proved to be
 # the wrong slack: it was hit three times inside one ticket, and each time the
@@ -412,6 +415,9 @@ def test_budget_report_names_the_biggest_tool_first() -> None:
 # 5,300. A host that defers tools learns the tool only from this text.
 # 2026-12-01, OPIK-9240: the line names a 5xx and asks for the report without
 # asking the user, +75 bytes: 4,978 by default and 5,164 in an AI Spend workspace.
+# 4,990 by default at the head of main before OPIK-9266.
+# 2026-12-17, OPIK-9266 PR 3: the write line lists `dashboard.create` and
+# `dashboard.update`, generated from the registry, +36 bytes.
 INSTRUCTIONS_BUDGET_BYTES = 5_300
 
 
