@@ -143,7 +143,12 @@ from opik_mcp.server import mcp
 #   23,954  OPIK-9266 PR 4, the five widgets: the two descriptions say
 #           widgets are added and edited; the fields sit behind schema().
 #           +35 bytes. The `write` description's dashboard lines start past
-#           the 2,048-character cut some hosts apply.
+#           the 2,048-character cut some hosts apply, so those hosts see the
+#           `read_skill` line for `opik-build-dashboards` instead.
+#   23,934  OPIK-9266 PR 5, the skill: `opik-build-dashboards` and its
+#           routing line join `read_skill`, whose intro says the same in
+#           fewer words so the line fits the host's cut. -20 bytes; 25,743
+#           with send_feedback, 257 under the ceiling.
 #
 # The ceiling used to sit ~400 bytes above the measurement. That proved to be
 # the wrong slack: it was hit three times inside one ticket, and each time the
@@ -421,6 +426,8 @@ def test_budget_report_names_the_biggest_tool_first() -> None:
 # 4,990 by default at the head of main before OPIK-9266.
 # 2026-12-17, OPIK-9266 PR 3: the write line lists `dashboard.create` and
 # `dashboard.update`, generated from the registry, +36 bytes.
+# OPIK-9266 PR 5: the read_skill line lists `opik-build-dashboards`, +23 bytes:
+# 5,049 by default and 5,235 in an AI Spend workspace.
 INSTRUCTIONS_BUDGET_BYTES = 5_300
 
 

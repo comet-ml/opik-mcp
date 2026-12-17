@@ -221,6 +221,7 @@ make skills-pack  -> scripts/build_skills_pack.py -> dist/opik-skills/
 
 ## Log
 
+- 2026-12-17: `opik-build-dashboards` added, MCP first with an SDK fallback, so agents can build Opik dashboards; its `references/widgets.md` names no tool so another host can reuse it, and the `read_skill` intro says the same in fewer words so the skill's line fits (OPIK-9266).
 - 2026-12-09: `opik-price` added, the first skill with a script: `plugins/opik/skills/opik-price/scripts/model_prices.py` uploads a price sheet through the Opik REST API, as the MCP has no price tools (OPIK-9112).
 - 2026-11-30: `opik-instrument` follows the agent-first onboarding prompt: it uses the prompt's settings, creates the project before it instruments, gives each model call an LLM span, comments on the verified trace and offers the pack. Its links are raw GitHub URLs, so it works read from its URL.
 - 2026-11-06: the plugin's server is `opik-cloud` at the fixed hosted URL, with no `opik_mcp_url` option, so the directory can match it to the Opik connector; self-hosted users add their server by hand (OPIK-9161).
