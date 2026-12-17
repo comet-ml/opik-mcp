@@ -1,10 +1,11 @@
 {
   "properties": {
     "entity_type": {
-      "description": "One of: agent_insights_issue, annotation_queue, dataset, dataset_item, experiment, project, prompt, span, thread, trace.",
+      "description": "One of: agent_insights_issue, annotation_queue, dashboard, dataset, dataset_item, experiment, project, prompt, span, thread, trace.",
       "enum": [
         "agent_insights_issue",
         "annotation_queue",
+        "dashboard",
         "dataset",
         "dataset_item",
         "experiment",
@@ -51,7 +52,7 @@
         }
       ],
       "default": null,
-      "description": "Project UUID. Required for entity_type='thread' and 'agent_insights_issue' unless the id is a full Opik URL/URI (which carries the project). Ignored for globally-unique entities like trace/span.",
+      "description": "Project UUID. Required for entity_type='thread' and 'agent_insights_issue' unless the id is a full Opik URL/URI (which carries the project). For a dashboard name, the project to look in. Ignored for globally-unique entities like trace/span.",
       "title": "Project Id"
     },
     "project_name": {
@@ -65,7 +66,7 @@
         }
       ],
       "default": null,
-      "description": "Project name \u2014 alternative to project_id for project-scoped reads (thread, agent_insights_issue).",
+      "description": "Project name \u2014 alternative to project_id for project-scoped reads (thread, agent_insights_issue, a dashboard name).",
       "title": "Project Name"
     },
     "since": {
