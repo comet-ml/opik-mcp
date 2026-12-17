@@ -188,6 +188,22 @@ class ProjectEndpoints(OpikClientBase):
             entity_hint=f"project {project_id!r} activity",
         )
 
+    async def get_evaluation_starters(self, project_id: str, /) -> dict[str, Any]:
+        """``GET /v1/private/evaluation-starters`` — the starters a project is offered."""
+        return await self._get_json(
+            "/v1/private/evaluation-starters",
+            params={"project_id": project_id},
+            entity_hint=f"project {project_id!r} evaluation starters",
+        )
+
+    async def get_evaluation_starter_build(self, build_id: str, /) -> dict[str, Any]:
+        """``GET /v1/private/evaluation-starters/builds/{id}`` — one starter build."""
+        return await self._get_json(
+            f"/v1/private/evaluation-starters/builds/{build_id}",
+            params=None,
+            entity_hint=f"evaluation starter build {build_id!r}",
+        )
+
     async def list_automation_rules(
         self,
         *,

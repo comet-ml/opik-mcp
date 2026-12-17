@@ -35,6 +35,18 @@ The answer is one JSON object:
 - `contains`: the newest activity-feed entry of each kind as `{name, id, at}`.
   An optimization run also gets a UI `url`. `note` says when older kinds may be
   past the one page read.
+- `evaluation_starters`: what the project can be offered as its first dataset
+  or test suite, from `GET /evaluation-starters?project_id=…`. `state` is the
+  backend's: `few_traces`, `starters`, `unavailable` or `dismissed`, with `trace_count` and
+  `min_traces` behind it. `suggested` lists the starters the backend flags,
+  in its order, each with `id`, `name`, `type` and `reason`; `more` lists the
+  rest without a reason. A starter that already has a set is in neither: it
+  is under `created` with its `dataset_id` and the set's `url`. A `dismissed` project's block carries only
+  `state`, `how` and `created`. `type` says "test_suite" where the
+  backend says `evaluation_suite`. `how` names the skill file with the steps.
+  An Opik without the endpoint (a 404) gets no block.
+  What the starters lead to is in
+  [experiment-flows](../experiment-flows/design-doc.md#evaluation-starters).
 - `url`: the Logs page, when the UI base is configured.
 
 When a part fails, that part becomes `{"error": "Could not load …"}` and the
@@ -87,7 +99,7 @@ names a metric that does), a bad or missing `series`, and `page`, `size`,
 
 ```
 read  → read_tool._fetch_with_name_lookup → project.read.fetch_project
-        → get_project, then gather(summary, 4 vocabulary loaders, contents)
+        → get_project, then gather(summary, 4 vocabulary loaders, contents, starters)
         → project_links (read_tool attaches, strips _project_id)
 list  → list_tool → project_metric HANDLER.run_fn = runner.run_project_metric
         → catalog (validate) → require_project_id → get_project_metrics (+ count) → table.render
@@ -102,6 +114,7 @@ Where to start:
   sentence in `tests/hermetic/test_description_claims.py`.
 - A metric, grouping, series or refusal: `src/opik_mcp/read_list/entities/project_metric/catalog.py`;
   the order of checks is in `run_project_metric`, rendering in `table.py`.
+- The starters block: `src/opik_mcp/read_list/entities/project/starters.py`.
 - Test fakes: `_vocab_fake` in `tests/read_list/test_read_tool.py`.
 - Not here: `decorations.py`, `project_names.py`, `window.py` and `oql.py` are
   [tool-surface](../tool-surface/design-doc.md)'s, `project_scope.py` is
@@ -148,6 +161,9 @@ Where to start:
   the decoration tests next to them: record, summary, vocabulary, `contains`,
   links, name resolution, failures in place.
   `test_the_summary_is_not_on_a_decoration_deadline` guards the missing deadline.
+- `tests/read_list/test_project_starters.py`: the starters block per state,
+  the split into `suggested`, `more` and `created`, an Opik without the
+  endpoint, and a failed call.
 - `tests/read_list/test_project_metrics.py`: every `project_metric` rule.
 - `test_the_ungroupable_metrics_are_exactly_the_ones_the_backend_omits`: the
   copied grouping matrix.
@@ -158,6 +174,7 @@ Where to start:
 
 ## Log
 
+- 2026-12-15: `read('project')` carries `evaluation_starters`, so an agent can offer a first dataset or test suite from the overview it already reads.
 - 2026-09-23: list pages of all four entities carry a UI link note; optimization links use the shared URL builder (#201).
 - 2026-09-21: vocabulary adds `experiment_metadata_keys`, sampled from recent experiments, to filter experiments on (#192).
 - 2026-09-11: `read('project')` overview and `list('project_metric')`, `score_name`, `online_rule`, for "how is it doing" (#187).

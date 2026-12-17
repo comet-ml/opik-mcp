@@ -129,6 +129,16 @@ from opik_mcp.server import mcp
 #   23,474  OPIK-9726 — `automation` on `annotation_queue.create` and
 #           `.update`. +37 bytes, all on the `write` description's queue
 #           line; the fields sit behind `schema('annotation_queue.*')`.
+#   24,134  2026-12-15, evaluation starters (OPIK-9738). +660 bytes: three
+#           operations on `write` and `schema`
+#           (`evaluation_starter_build.start`, `evaluation_starter.create`,
+#           `evaluation_starter.dismiss`; +517 on `write`, +90 on `schema`)
+#           and `evaluation_starter_build` on the `read` enum (+53). Their
+#           three description lines were cut from 941 to 331 characters to
+#           stay under the ceiling: the flow is in `opik-evaluate`'s
+#           references/starters.md, the field rules in schema(), and each
+#           answer names its next call. With `send_feedback` advertised the
+#           surface is 25,943: 57 bytes of headroom are left.
 #
 # The ceiling used to sit ~400 bytes above the measurement. That proved to be
 # the wrong slack: it was hit three times inside one ticket, and each time the
@@ -200,6 +210,7 @@ EXPECTED_ENTITY_ENUM: dict[str, tuple[str, ...]] = {
         "annotation_queue",
         "dataset",
         "dataset_item",
+        "evaluation_starter_build",
         "experiment",
         "project",
         "prompt",
@@ -401,6 +412,9 @@ def test_budget_report_names_the_biggest_tool_first() -> None:
 # 5,300. A host that defers tools learns the tool only from this text.
 # 2026-12-01, OPIK-9240: the line names a 5xx and asks for the report without
 # asking the user, +75 bytes: 4,978 by default and 5,164 in an AI Spend workspace.
+# 2026-12-15, evaluation starters: the write line names three more operations,
+# +87 bytes: 5,077 by default and 5,263 in an AI Spend workspace, from 4,990 and
+# 5,176 measured before the change.
 INSTRUCTIONS_BUDGET_BYTES = 5_300
 
 

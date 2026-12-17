@@ -1,0 +1,18 @@
+{
+  "id": "0199c6a4-3a4c-7f1e-9d2b-000000000012",
+  "dataset_id": "${dataset_id}",
+  "version_name": "v2",
+  "tags": ["latest"],
+  "evaluators": [
+    {
+      "name": "llm_judge",
+      "type": "llm_judge",
+      "config": {
+        "schema": [
+          {"name": "Does not promise a delivery date.", "type": "BOOLEAN"},
+          {"name": "Answers in the customer's language.", "type": "BOOLEAN"}
+        ]
+      }
+    }
+  ]
+}

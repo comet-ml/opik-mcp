@@ -9,7 +9,7 @@ from pydantic import Field
 
 from opik_mcp.analytics.wrappers import instrument_tool
 from opik_mcp.read_list.read_tool import run_read
-from opik_mcp.read_list.registry import URI_PATTERNS
+from opik_mcp.read_list.registry import ENTITY_REGISTRY, URI_PATTERNS, resolve_entity_type
 from opik_mcp.read_list.uri import looks_like_opik_link
 from opik_mcp.read_list.visibility import DEFAULT_READABLE_TYPES
 from opik_mcp.server.repeat_reads import serves_repeats
@@ -47,8 +47,13 @@ def _read_props(_result: Any, kwargs: dict[str, Any]) -> dict[str, str]:
     }
 
 
+def _is_read_to_wait(kwargs: dict[str, object]) -> bool:
+    handler = ENTITY_REGISTRY.get(resolve_entity_type(str(kwargs.get("entity_type", ""))))
+    return handler is not None and handler.is_read_to_wait
+
+
 @instrument_tool("read", props_fn=_read_props)
-@serves_repeats("read")
+@serves_repeats("read", changes_between_reads=_is_read_to_wait)
 async def read(
     entity_type: Annotated[
         str,

@@ -18,7 +18,7 @@ from tests.hermetic.reads.answers import (
 )
 from tests.hermetic.servers import WORKSPACE, stdio_session
 from tests.hermetic.stub_backend import StubBackend
-from tests.hermetic.stub_records import PROJECT_ID, PROJECT_NAME
+from tests.hermetic.stub_records import PROJECT_ID, PROJECT_NAME, SUITE_ID
 from tests.read_list.test_link_shape import live_project_url
 
 pytestmark = [pytest.mark.hermetic, pytest.mark.anyio]
@@ -173,3 +173,60 @@ async def test_the_project_list_still_answers_after_the_split(backend: StubBacke
         projects = await call(session, "list", entity_type="project")
 
     assert PROJECT_NAME in projects
+
+
+async def test_the_overview_offers_the_projects_evaluation_starters(backend: StubBackend) -> None:
+    async with stdio_session(backend) as session:
+        answer = await text(session, "read", {"entity_type": "project", "id": PROJECT_ID})
+    starters = payload(answer)["evaluation_starters"]
+
+    assert isinstance(starters, dict)
+    assert starters["state"] == "starters"
+    assert [starter["id"] for starter in starters["suggested"]] == [
+        "find_and_fix",
+        "follows_prompt",
+    ]
+    assert starters["suggested"][1]["type"] == "test_suite"
+    assert [starter["id"] for starter in starters["more"]] == ["right_tools"]
+    created = starters["created"]
+    assert (created[0]["id"], created[0]["dataset_id"]) == ("grounded", SUITE_ID)
+    assert created[0]["url"].endswith(f"/projects/{PROJECT_ID}/datasets/{SUITE_ID}")
+    assert backend.one("/v1/private/evaluation-starters").query == {"project_id": [PROJECT_ID]}
+
+
+@pytest.mark.parametrize("state", ["few_traces", "dismissed"])
+async def test_the_starters_state_is_the_one_opik_decided(backend: StubBackend, state: str) -> None:
+    backend.evaluation_starters_state = state
+    async with stdio_session(backend) as session:
+        answer = await text(session, "read", {"entity_type": "project", "id": PROJECT_ID})
+    starters = payload(answer)["evaluation_starters"]
+
+    assert isinstance(starters, dict)
+    assert starters["state"] == state
+
+
+async def test_an_opik_from_before_starters_gives_the_overview_without_them(
+    backend: StubBackend,
+) -> None:
+    backend.evaluation_starters_state = None
+    async with stdio_session(backend) as session:
+        answer = await text(session, "read", {"entity_type": "project", "id": PROJECT_ID})
+    overview = payload(answer)
+
+    assert "evaluation_starters" not in overview
+    assert overview["summary"], "the rest of the overview still arrives"
+
+
+async def test_starters_that_fail_to_load_do_not_take_the_overview_with_them(
+    backend: StubBackend,
+) -> None:
+    backend.failing.add("/v1/private/evaluation-starters")
+    async with stdio_session(backend) as session:
+        answer = await text(session, "read", {"entity_type": "project", "id": PROJECT_ID})
+    overview = payload(answer)
+
+    starters = overview["evaluation_starters"]
+    assert isinstance(starters, dict)
+    assert starters.keys() == {"error"}
+    assert "stub failure" not in answer
+    assert overview["project"]

@@ -79,6 +79,13 @@ class FakeOpikClient:
     # their metadata keys; ``None`` falls back to the by-name lookup.
     experiments_page: dict[str, Any] | None = None
     last_experiments_kwargs: dict[str, Any] = field(default_factory=dict)
+    # ``None`` is an Opik from before starters: the route answers 404.
+    evaluation_starters: dict[str, object] | None = None
+    fail_evaluation_starters_with: Exception | None = None
+    starter_builds: list[dict[str, object]] = field(default_factory=list)
+    starter_build_reads: int = 0
+    dataset_versions: dict[str, dict[str, object]] = field(default_factory=dict)
+    fail_dataset_versions_with: Exception | None = None
 
     async def _concurrently(self, result: dict[str, Any]) -> dict[str, Any]:
         """Yield once so overlapping callers are observable.
@@ -205,6 +212,26 @@ class FakeOpikClient:
             raise OpikNotFoundError(f"dataset item {item_id!r} not found (404).")
         self.fetched_items.append(item_id)
         return dict(record)
+
+    async def get_dataset_latest_version(self, dataset_id: str) -> dict[str, object] | None:
+        if self.fail_dataset_versions_with is not None:
+            raise self.fail_dataset_versions_with
+        return self.dataset_versions.get(dataset_id)
+
+    async def get_evaluation_starters(self, project_id: str) -> dict[str, object]:
+        if self.fail_evaluation_starters_with is not None:
+            raise self.fail_evaluation_starters_with
+        if self.evaluation_starters is None:
+            raise OpikNotFoundError(f"project {project_id!r} evaluation starters not found (404).")
+        return await self._concurrently(self.evaluation_starters)
+
+    async def get_evaluation_starter_build(self, build_id: str) -> dict[str, object]:
+        """Each read answers with the next recorded state, and the last one from then on."""
+        if not self.starter_builds:
+            raise OpikNotFoundError(f"evaluation starter build {build_id!r} not found (404).")
+        state = self.starter_builds[min(self.starter_build_reads, len(self.starter_builds) - 1)]
+        self.starter_build_reads += 1
+        return dict(state)
 
     async def list_datasets(self, **_: Any) -> dict[str, Any]:
         return record("empty_page")

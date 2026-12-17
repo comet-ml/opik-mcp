@@ -387,6 +387,12 @@ class EntityHandler:
     keys; ``read`` strips those before rendering. Return ``{}`` when Opik's
     URL or the workspace cannot be known: no link beats a wrong one.
     """
+    is_read_to_wait: bool = False
+    """True when a caller reads the record again to wait for it to change.
+
+    Such a read always goes to Opik: an answer kept for repeats would hide
+    the change the caller is waiting for.
+    """
     read_view_fn: RowFn | None = None
     """Optional: what a ``read`` without ``fields`` shows of the record.
 

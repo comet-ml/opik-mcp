@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Final
 
 from opik_mcp.client.base import OpikClientBase, _ids_param, _search_params
+
+#: The backend's ``DatasetType`` still spells a test suite ``evaluation_suite``.
+TEST_SUITE_ON_WIRE: Final = "evaluation_suite"
+
+
+def dataset_type_from_wire(wire_type: object) -> object:
+    """The type in this server's words: the backend's name for a test suite is its old one."""
+    return "test_suite" if wire_type == TEST_SUITE_ON_WIRE else wire_type
 
 
 class DatasetEndpoints(OpikClientBase):
@@ -35,6 +43,17 @@ class DatasetEndpoints(OpikClientBase):
             params=None,
             entity_hint=f"dataset {dataset_id!r}",
         )
+
+    async def get_dataset_latest_version(self, dataset_id: str) -> dict[str, Any] | None:
+        """``GET /v1/private/datasets/{id}/versions`` — the newest version, which
+        is where a test suite keeps its assertions."""
+        page = await self._get_json(
+            f"/v1/private/datasets/{dataset_id}/versions",
+            params={"page": 1, "size": 1},
+            entity_hint=f"dataset {dataset_id!r} versions",
+        )
+        content = page.get("content") or []
+        return content[0] if content else None
 
     async def list_dataset_items(
         self,

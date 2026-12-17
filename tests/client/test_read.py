@@ -370,6 +370,61 @@ async def test_list_dataset_items_uses_dataset_items_path() -> None:
 
 
 @pytest.mark.anyio
+async def test_the_newest_dataset_version_is_the_first_of_a_one_row_page() -> None:
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        route = mock.get("/v1/private/datasets/ds-1/versions").mock(
+            return_value=httpx.Response(200, json=_page([{"id": "v-2"}], total=2)),
+        )
+        version = await _client().get_dataset_latest_version("ds-1")
+
+    assert dict(route.calls.last.request.url.params) == {"page": "1", "size": "1"}
+    assert version == {"id": "v-2"}
+
+
+@pytest.mark.anyio
+async def test_a_dataset_with_no_version_has_no_newest_one() -> None:
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        mock.get("/v1/private/datasets/ds-1/versions").mock(
+            return_value=httpx.Response(200, json=_page([])),
+        )
+        assert await _client().get_dataset_latest_version("ds-1") is None
+
+
+@pytest.mark.anyio
+async def test_evaluation_starters_are_asked_for_by_project_id() -> None:
+    offer = {"state": "starters", "starters": []}
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        route = mock.get("/v1/private/evaluation-starters").mock(
+            return_value=httpx.Response(200, json=offer),
+        )
+        body = await _client().get_evaluation_starters("p-1")
+
+    assert dict(route.calls.last.request.url.params) == {"project_id": "p-1"}
+    assert body == offer
+
+
+@pytest.mark.anyio
+async def test_an_opik_without_evaluation_starters_answers_not_found() -> None:
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        mock.get("/v1/private/evaluation-starters").mock(return_value=httpx.Response(404))
+        with pytest.raises(OpikNotFoundError):
+            await _client().get_evaluation_starters("p-1")
+
+
+@pytest.mark.anyio
+async def test_a_starter_build_is_read_at_its_own_path() -> None:
+    build = {"id": "b-1", "status": "building"}
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        route = mock.get("/v1/private/evaluation-starters/builds/b-1").mock(
+            return_value=httpx.Response(200, json=build),
+        )
+        body = await _client().get_evaluation_starter_build("b-1")
+
+    assert route.called
+    assert body == build
+
+
+@pytest.mark.anyio
 async def test_get_experiment_hits_singleton_path() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
         mock.get("/v1/private/experiments/ex-1").mock(

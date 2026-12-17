@@ -22,6 +22,8 @@ from tests.hermetic.stub_records import (
     EXPERIMENT_B,
     EXPERIMENT_OTHER_SUITE,
     OTHER_SUITE_ID,
+    PROJECT_ID,
+    STARTER_BUILD_ID,
     SUITE_ID,
 )
 
@@ -180,3 +182,51 @@ def test_one_case_is_addressed_without_its_dataset(backend: StubBackend) -> None
     assert body["id"] == CASE_ID
     assert body["data"]["expected_answer"] == "Paris"
     assert _get(backend, "/v1/private/datasets/items/not-a-case-id").status_code == 404
+
+
+# --- the evaluation starter routes ------------------------------------------- #
+
+
+def test_the_starters_offer_is_keyed_by_project_and_carries_the_state_asked_of_it(
+    backend: StubBackend,
+) -> None:
+    backend.evaluation_starters_state = "few_traces"
+    offer = _ok(backend, "/v1/private/evaluation-starters", project_id=PROJECT_ID).json()
+
+    assert offer["state"] == "few_traces"
+    assert {starter["type"] for starter in offer["starters"]} == {"dataset", "evaluation_suite"}
+    assert [starter["id"] for starter in offer["starters"] if starter["dataset_id"]] == ["grounded"]
+
+
+def test_a_starter_build_carries_a_proposal_only_once_it_is_ready(backend: StubBackend) -> None:
+    route = f"/v1/private/evaluation-starters/builds/{STARTER_BUILD_ID}"
+    backend.starter_build_status = "building"
+    assert "proposal" not in _ok(backend, route).json()
+    backend.starter_build_status = "ready"
+    assert _ok(backend, route).json()["proposal"]["cases"]
+
+
+def test_an_opik_from_before_starters_has_none_of_their_routes(backend: StubBackend) -> None:
+    backend.evaluation_starters_state = None
+
+    assert (
+        _get(backend, "/v1/private/evaluation-starters", project_id=PROJECT_ID).status_code == 404
+    )
+    assert (
+        httpx.put(
+            f"http://127.0.0.1:{backend.port}/api/v1/private/evaluation-starters/dismissal",
+            params={"project_id": PROJECT_ID},
+            timeout=30,
+        ).status_code
+        == 404
+    )
+
+
+def test_a_datasets_versions_route_pages_the_version_that_holds_its_assertions(
+    backend: StubBackend,
+) -> None:
+    page = _ok(backend, f"/v1/private/datasets/{SUITE_ID}/versions", page=1, size=1).json()
+
+    [version] = page["content"]
+    assert version["dataset_id"] == SUITE_ID
+    assert version["evaluators"][0]["config"]["schema"]

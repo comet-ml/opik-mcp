@@ -338,6 +338,7 @@ Boundaries:
 
 ## Log
 
+- 2026-12-15: `EntityHandler.is_read_to_wait` marks an entity whose read is never answered from the repeat-read cache; `evaluation_starter_build` joins the `read` enum, three starter operations the `write` and `schema` enums (+742 bytes).
 - 2026-11-23: `fields=` takes the fields of each entity's schema from opik's OpenAPI spec, so a field the backend left out is `not set` instead of refused; a daily workflow keeps the spec copy current (OPIK-8948).
 - 2026-11-06: each tool's title is repeated in its annotations, for the Connectors Directory listing; +158 bytes (#272).
 - 2026-10-23: `read_view_fn` lets an entity state a long field of its own by size on a read without `fields`; "covered by Phase 1" left the instructions (OPIK-8951).

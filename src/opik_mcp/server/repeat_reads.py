@@ -4,8 +4,9 @@ A ``read`` or ``list`` call with the same arguments, in the same MCP session,
 under the same key and workspace, as one Opik answered less than
 ``WINDOW_SECONDS`` ago gets that answer back under a note, without calling
 Opik. Only a whole answer is kept, and any ``write`` in the session drops the
-session's answers. Memory is capped per process (``MAX_ENTRIES``,
-``MAX_TOTAL_CHARS``); expired answers go on the next call of any session.
+session's answers. A record the caller reads to wait on is never kept. Memory
+is capped per process (``MAX_ENTRIES``, ``MAX_TOTAL_CHARS``); expired answers
+go on the next call of any session.
 """
 
 from __future__ import annotations
@@ -141,15 +142,21 @@ def _note_write(state: _SessionState) -> None:
 
 def serves_repeats(
     tool: str,
+    *,
+    changes_between_reads: Callable[[dict[str, object]], bool] | None = None,
 ) -> Callable[[Callable[P, Awaitable[str]]], Callable[P, Awaitable[str]]]:
-    """Wrap a read tool so a repeat within the window is answered from here."""
+    """Wrap a read tool so a repeat within the window is answered from here.
+
+    A call ``changes_between_reads`` says yes to always goes to Opik.
+    """
 
     def decorator(fn: Callable[P, Awaitable[str]]) -> Callable[P, Awaitable[str]]:
         @functools.wraps(fn)
         async def wrapper(*args: P.args, **kwargs: P.kwargs) -> str:
             state = _session_state(kwargs.get("ctx"))
             call = _call_key(tool, dict(kwargs)) if state is not None else None
-            if state is None or call is None:
+            is_polled = changes_between_reads is not None and changes_between_reads(dict(kwargs))
+            if state is None or call is None or is_polled:
                 return await fn(*args, **kwargs)
             key = (state.token, call)
             now = _now()
