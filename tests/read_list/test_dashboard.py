@@ -71,12 +71,23 @@ class FakeDashboards:
         return self.stored[kind][dashboard_id]
 
     async def list_dashboards(self, **kwargs: object) -> dict[str, object]:
+        """As the backend answers: newest id first, one page of ``size`` rows, the total of
+        every match."""
         self.list_calls.append(kwargs)
         rows = list(self.stored[cast(DashboardKind, kwargs["kind"])].values())
         name = kwargs.get("name")
         if isinstance(name, str):
             rows = [row for row in rows if name.lower() in str(row["name"]).lower()]
-        return {"content": rows, "total": len(rows), "page": kwargs.get("page", 1)}
+        project_id = kwargs.get("project_id")
+        if project_id is not None:
+            rows = [row for row in rows if row.get("project_id") in (project_id, None)]
+        rows.sort(key=lambda row: str(row["id"]), reverse=True)
+        page = kwargs.get("page", 1)
+        size = kwargs.get("size", 10)
+        assert isinstance(page, int)
+        assert isinstance(size, int)
+        shown = rows[(page - 1) * size : page * size]
+        return {"content": shown, "total": len(rows), "page": page}
 
     async def get_project(self, project_id: str) -> dict[str, object]:
         self.project_reads += 1
@@ -196,6 +207,7 @@ async def test_an_id_on_neither_path_is_one_refusal_naming_the_list_call() -> No
 @pytest.mark.anyio
 async def test_a_name_reads_the_one_workspace_dashboard_it_matches() -> None:
     fake = FakeDashboards()
+    _only_in_the_project(fake)
     body = _body(await _read("Support quality", fake))
 
     assert body["id"] == WORKSPACE_ID
@@ -226,18 +238,16 @@ async def test_a_name_several_dashboards_share_returns_them_as_candidates() -> N
 
 
 @pytest.mark.anyio
-async def test_a_name_neither_the_workspace_nor_its_one_project_has_says_both_were_searched() -> (
-    None
-):
+async def test_a_name_neither_the_workspace_nor_any_project_has_says_both_were_searched() -> None:
     fake = FakeDashboards()
     with pytest.raises(ToolError) as refusal:
         await _read("Nothing like it", fake)
 
     message = str(refusal.value)
     assert "workspace" in message
-    assert f"project_id='{PROJECT_ID}'" in message
-    assert "<project>" not in message
+    assert "project" in message
     assert fake.gets == []
+    assert [call["kind"] for call in fake.list_calls] == ["workspace", "project"]
 
 
 @pytest.mark.anyio
@@ -381,36 +391,67 @@ def _only_in_the_project(fake: FakeDashboards) -> None:
     fake.stored["project"][PROJECT_DASHBOARD_ID]["name"] = "Latency watch"
 
 
+@pytest.mark.parametrize("other_projects", [0, 2], ids=["one project", "three projects"])
 @pytest.mark.anyio
-async def test_a_name_in_a_workspace_with_one_project_is_found_in_that_project() -> None:
-    fake = FakeDashboards()
+async def test_a_name_no_workspace_dashboard_has_is_looked_up_across_every_project(
+    other_projects: int,
+) -> None:
+    fake = FakeDashboards(other_projects=other_projects)
     _only_in_the_project(fake)
     body = _body(await _read("Latency watch", fake))
 
     assert body["id"] == PROJECT_DASHBOARD_ID
+    assert body["project_name"] == "support-bot"
     assert [call["kind"] for call in fake.list_calls] == ["workspace", "project"]
-    assert fake.list_calls[1]["project_id"] == PROJECT_ID
+    assert fake.list_calls[1].get("project_id") is None
 
 
 @pytest.mark.anyio
-async def test_a_name_in_a_workspace_with_several_projects_asks_for_the_project() -> None:
+async def test_a_name_several_projects_share_returns_candidates_naming_their_project() -> None:
     fake = FakeDashboards(other_projects=1)
     _only_in_the_project(fake)
+    other_project = "0193a400-0000-7000-8000-0000000000b2"
+    twin = "0193a400-0000-7000-8000-00000000d004"
+    fake.stored["project"][twin] = {
+        **_dashboard(twin, project_id=other_project),
+        "name": "Latency watch",
+    }
     with pytest.raises(ToolError) as refusal:
         await _read("Latency watch", fake)
 
-    assert "project_name='<project>'" in str(refusal.value)
-    assert [call["kind"] for call in fake.list_calls] == ["workspace"]
+    assert f"project {PROJECT_ID}" in str(refusal.value)
+    assert f"project {other_project}" in str(refusal.value)
 
 
-_PROJECT_HINT = "Project dashboards: list('dashboard', project_name=…)."
+_PROJECT_HINT = "project dashboards: list('dashboard', project_name=…)"
 
 
 @pytest.mark.anyio
 async def test_a_workspace_list_ends_by_saying_how_to_list_a_projects_dashboards() -> None:
     out = await _list(FakeDashboards())
 
-    assert out.rstrip().endswith(_PROJECT_HINT)
+    assert _PROJECT_HINT in out.rstrip().splitlines()[-1]
+
+
+@pytest.mark.anyio
+async def test_an_empty_workspace_page_still_says_where_project_dashboards_are() -> None:
+    fake = FakeDashboards()
+    fake.stored["workspace"].clear()
+    out = await _list(fake)
+
+    assert _PROJECT_HINT in out
+    assert "workspace" in out.rstrip().splitlines()[-1]
+
+
+@pytest.mark.anyio
+async def test_an_exact_name_is_read_although_longer_names_contain_it() -> None:
+    fake = FakeDashboards()
+    _only_in_the_project(fake)
+    longer = "0193a400-0000-7000-8000-00000000d005"
+    fake.stored["workspace"][longer] = {**_dashboard(longer), "name": "Support quality v2"}
+    body = _body(await _read("support QUALITY", fake))
+
+    assert body["id"] == WORKSPACE_ID
 
 
 @pytest.mark.anyio
@@ -420,9 +461,7 @@ async def test_a_project_list_has_no_hint_about_project_dashboards() -> None:
     assert _PROJECT_HINT not in out
 
 
-@pytest.mark.parametrize(
-    "project_named", [True, False], ids=["project named", "one-project fallback"]
-)
+@pytest.mark.parametrize("project_named", [True, False], ids=["project named", "across projects"])
 @pytest.mark.anyio
 async def test_a_name_several_project_dashboards_share_returns_them_as_candidates(
     project_named: bool,
@@ -472,14 +511,10 @@ async def test_a_later_page_asks_the_backend_for_it_and_says_where_it_is() -> No
 
 
 @pytest.mark.parametrize(
-    ("project_name", "expected_project_reads"),
-    [("support-bot", 1), (None, 0)],
-    ids=["project named", "one-project fallback"],
+    "project_name", ["support-bot", None], ids=["project named", "across projects"]
 )
 @pytest.mark.anyio
-async def test_a_name_match_is_read_from_its_search_row(
-    project_name: str | None, expected_project_reads: int
-) -> None:
+async def test_a_name_match_is_read_from_its_search_row(project_name: str | None) -> None:
     fake = FakeDashboards()
     _only_in_the_project(fake)
     body = _body(await _read("Latency watch", fake, project_name=project_name))
@@ -488,12 +523,13 @@ async def test_a_name_match_is_read_from_its_search_row(
     assert body["kind"] == "project"
     assert body["project_name"] == "support-bot"
     assert fake.gets == []
-    assert fake.project_reads == expected_project_reads
+    assert fake.project_reads == 1
 
 
 @pytest.mark.anyio
 async def test_a_workspace_name_match_is_read_without_a_get() -> None:
     fake = FakeDashboards()
+    _only_in_the_project(fake)
     body = _body(await _read("Support quality", fake))
 
     assert body["id"] == WORKSPACE_ID
@@ -529,7 +565,7 @@ async def test_a_list_narrows_to_the_count_columns_by_their_own_names() -> None:
         "project by name",
         "project name in other casing",
         "project by id",
-        "one-project fallback",
+        "across projects",
         "a project dashboard with no project",
     ],
 )
@@ -542,6 +578,8 @@ async def test_a_name_read_answers_as_the_id_read_does(
     fake.stored["project"][unowned] = {**_dashboard(unowned), "name": "Orphan board"}
     kind = "workspace" if dashboard_id == WORKSPACE_ID else "project"
     name = str(fake.stored[cast(DashboardKind, kind)][dashboard_id]["name"])
+    if dashboard_id == WORKSPACE_ID:
+        _only_in_the_project(fake)
     if dashboard_id == PROJECT_DASHBOARD_ID:
         _only_in_the_project(fake)
         name = "Latency watch"
@@ -557,3 +595,89 @@ async def test_a_name_read_answers_as_the_id_read_does(
     by_id = _body(await _read(dashboard_id, fake))
 
     assert by_name == by_id
+
+
+def _named(fake: FakeDashboards, kind: DashboardKind, names: list[str], **row: object) -> list[str]:
+    """Stores one dashboard per name, the first oldest, and returns their ids."""
+    ids = []
+    for index, name in enumerate(names):
+        dashboard_id = f"0193a400-0000-7000-8000-0000000{index + 1:05d}"
+        fake.stored[kind][dashboard_id] = {**_dashboard(dashboard_id), "name": name, **row}
+        ids.append(dashboard_id)
+    return ids
+
+
+@pytest.mark.anyio
+async def test_an_exact_name_is_read_however_many_newer_names_contain_it() -> None:
+    fake = FakeDashboards()
+    fake.stored["workspace"].clear()
+    [costs, *_] = _named(fake, "workspace", ["Costs", *(f"Costs v{n}" for n in range(2, 11))])
+
+    body = _body(await _read("Costs", fake))
+
+    assert body["id"] == costs
+
+
+@pytest.mark.anyio
+async def test_a_candidate_list_cut_short_says_how_many_match() -> None:
+    fake = FakeDashboards()
+    fake.stored["workspace"].clear()
+    _named(fake, "workspace", [f"Costs v{n}" for n in range(1, 131)])
+
+    with pytest.raises(ToolError) as refusal:
+        await _read("Costs", fake)
+
+    assert "130 match" in str(refusal.value)
+
+
+@pytest.mark.anyio
+async def test_an_exact_project_name_wins_over_a_longer_workspace_name() -> None:
+    fake = FakeDashboards()
+    fake.stored["workspace"][WORKSPACE_ID]["name"] = "Costs v2"
+    fake.stored["project"][PROJECT_DASHBOARD_ID]["name"] = "Costs"
+
+    body = _body(await _read("Costs", fake))
+
+    assert body["id"] == PROJECT_DASHBOARD_ID
+
+
+@pytest.mark.anyio
+async def test_one_name_in_the_workspace_and_a_project_comes_back_as_both_candidates() -> None:
+    fake = FakeDashboards()
+
+    with pytest.raises(ToolError) as refusal:
+        await _read("Support quality", fake)
+
+    message = str(refusal.value)
+    assert WORKSPACE_ID in message
+    assert PROJECT_DASHBOARD_ID in message
+    assert "workspace" in message
+    assert PROJECT_ID in message
+
+
+@pytest.mark.anyio
+async def test_a_project_dashboard_with_no_project_is_said_to_have_none() -> None:
+    fake = FakeDashboards(other_projects=1)
+    fake.stored["workspace"].clear()
+    fake.stored["project"][PROJECT_DASHBOARD_ID]["project_id"] = None
+    _named(fake, "project", ["Support quality"], project_id=PROJECT_ID)
+
+    with pytest.raises(ToolError) as refusal:
+        await _read("Support quality", fake)
+
+    assert "None" not in str(refusal.value)
+    assert "no project" in str(refusal.value)
+
+
+@pytest.mark.anyio
+async def test_only_the_names_that_match_exactly_are_candidates_when_several_do() -> None:
+    fake = FakeDashboards()
+    fake.stored["workspace"].clear()
+    exact_one, exact_two, longer = _named(fake, "workspace", ["Costs", "costs", "Costs v2"])
+
+    with pytest.raises(ToolError) as refusal:
+        await _read("Costs", fake)
+
+    assert exact_one in str(refusal.value)
+    assert exact_two in str(refusal.value)
+    assert longer not in str(refusal.value)

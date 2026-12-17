@@ -1618,6 +1618,32 @@ async def test_what_prepare_returns_reaches_build_and_decorate_unopened(
     assert seen == [carried, carried]
 
 
+@pytest.mark.anyio
+async def test_an_accepted_write_is_answered_as_accepted_when_its_decoration_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def decorate(
+        op: WriteOperation,
+        items: list[BaseModel],
+        out: dict[str, object],
+        settings: Settings,
+        prepared: object,
+    ) -> None:
+        raise KeyError("an answer this hook did not expect")
+
+    op = replace(WRITE_REGISTRY["trace.update"], decorate_fn=decorate)
+    monkeypatch.setattr(dispatch, "WRITE_REGISTRY", {**WRITE_REGISTRY, "trace.update": op})
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        mock.patch(f"/v1/private/traces/{_TRACE_ID}").mock(return_value=httpx.Response(204))
+        out = await run_write(
+            operation="trace.update",
+            data={"id": _TRACE_ID, "tags_to_add": ["checked"]},
+            client=_client(),
+        )
+
+    assert out["ok"] is True
+
+
 @pytest.mark.parametrize(
     ("prepared", "expected"),
     [

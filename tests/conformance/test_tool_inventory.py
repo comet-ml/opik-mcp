@@ -132,13 +132,12 @@ from opik_mcp.server import mcp
 #   23,474  2026-12-17, OPIK-9266 PR 1, shared groundwork (fetch_args,
 #           search_takes_project, prepare_fn returning any object): no
 #           surface change.
-#   23,705  OPIK-9266 PR 2, read and list: `dashboard` joins the read and
-#           list enums, `list.name` and the types `read` finds by name, and
-#           read's project arguments say a dashboard name is looked up in the
-#           project passed; the cost and shape sit in the entity's own
-#           description. +231 bytes (read +186, list +45); 25,514 with
-#           send_feedback.
-#   23,978  OPIK-9266 PR 3, create and update: `dashboard.create` and
+#   23,646  OPIK-9266 PR 2, read and list: `dashboard` joins the read and
+#           list enums, `list.name` and the types `read` finds by name, read
+#           says a dashboard read takes up to three calls, and its project
+#           arguments say a dashboard name is looked up in the project passed.
+#           +172 bytes (read +127, list +45); 25,455 with send_feedback.
+#   23,919  OPIK-9266 PR 3, create and update: `dashboard.create` and
 #           `dashboard.update` join the write and schema enums and the write
 #           description. +273 bytes (write +235, schema +38).
 #

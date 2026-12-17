@@ -129,8 +129,15 @@ async def run_write(
         path=request.path,
         item_count=_rows_sent(op=op, items=items, body=request.body),
     )
+    # The backend has accepted the write: a failure from here on must not
+    # answer it as failed, or a retry would repeat it.
     if op.decorate_fn is not None:
-        op.decorate_fn(op, items, out, resolved_settings, prepared)
+        try:
+            op.decorate_fn(op, items, out, resolved_settings, prepared)
+        except Exception:
+            logger.warning(
+                "decorating %s failed; the write itself succeeded", op.name, exc_info=True
+            )
     if op.confirm_fn is not None:
         try:
             await op.confirm_fn(op, http_client, items, resp, out, resolved_settings, prepared)
