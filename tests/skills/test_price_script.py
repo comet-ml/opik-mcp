@@ -1034,3 +1034,743 @@ def test_inside_comet_the_cost_center_is_the_admin_dashboard_not_the_opik_tab() 
     assert where("https://opik.example.com/api") == (
         "https://opik.example.com/team/configuration?tab=cost-center"
     )
+
+
+SEARCHES = {
+    "id": "f1",
+    "field_key": "web_search_requests",
+    "label": "Web searches",
+    "category": "request",
+    "unit": "request",
+    "rate_per": 1000,
+    "built_in": False,
+    "created_by": "admin",
+}
+AUDIO_IN = {
+    "field_key": "audio_input_tokens",
+    "label": "Audio input tokens",
+    "category": "audio",
+    "unit": "token",
+    "rate_per": 1_000_000,
+    "built_in": True,
+}
+RATED_GPT_4O = {**GPT_4O, "custom_rates": [{"field_key": "web_search_requests", "rate": "8"}]}
+RATED = {
+    "version": 6,
+    "rows": [RATED_GPT_4O, ACME_X],
+    "fields": [SEARCHES],
+    "built_in_fields": [AUDIO_IN],
+    "custom_rates_enabled": True,
+}
+
+
+def _put_body(call: Call) -> dict[str, object]:
+    assert isinstance(call.body, dict), f"PUT body is not an object: {call.body!r}"
+    return call.body
+
+
+def test_a_rate_is_quoted_per_its_fields_units_and_keeps_the_rows_other_rates(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    opik.answer(method="GET", path=PRICES, status=200, body=RATED)
+    opik.answer(method="PUT", path=f"{PRICES}?dry_run=true", status=200, body=NOTHING_CHANGED)
+    sheet = _sheet(
+        tmp_path,
+        {
+            "rows": [
+                {
+                    "model": "gpt-4o",
+                    "provider": "openai",
+                    "rates": {
+                        "web_search_requests": {"price": 0.012, "per": 1},
+                        "original_usage.audio_input_tokens": {"price": "40", "per": 1_000_000},
+                    },
+                },
+                {
+                    "model": "acme-x",
+                    "provider": "acme",
+                    "rates": {"web_search_requests": {"price": "10", "per": 1000}},
+                },
+            ]
+        },
+    )
+
+    run("preview", sheet)
+
+    body = _put_body(opik.sent(method="PUT", path=f"{PRICES}?dry_run=true")[0])
+    assert "fields" not in body, "a file that adds no field must leave the saved fields alone"
+    rows = _put_rows(opik.sent(method="PUT", path=f"{PRICES}?dry_run=true")[0])
+    assert [row.get("custom_rates") for row in rows] == [
+        [
+            {"field_key": "web_search_requests", "rate": "12"},
+            {"field_key": "audio_input_tokens", "rate": "40"},
+        ],
+        [{"field_key": "web_search_requests", "rate": "10"}],
+    ]
+
+
+def test_a_row_without_rates_keeps_its_saved_rates(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    opik.answer(method="GET", path=PRICES, status=200, body=RATED)
+    opik.answer(method="PUT", path=f"{PRICES}?dry_run=true", status=200, body=NOTHING_CHANGED)
+    sheet = _sheet(tmp_path, {"rows": [{"model": "gpt-4o", "provider": "openai", "output": 6}]})
+
+    run("preview", sheet)
+
+    rows = _put_rows(opik.sent(method="PUT", path=f"{PRICES}?dry_run=true")[0])
+    assert rows[0]["custom_rates"] == [{"field_key": "web_search_requests", "rate": "8"}]
+
+
+def test_a_new_field_goes_with_every_saved_field_and_the_preview_names_it(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    opik.answer(method="GET", path=PRICES, status=200, body=RATED)
+    images = {"field_key": "image_count", "label": "Images", "unit": "image", "rate_per": 1}
+    after = {**ACME_X, "custom_rates": [{"field_key": "image_count", "rate": "0.04"}]}
+    opik.answer(
+        method="PUT",
+        path=f"{PRICES}?dry_run=true",
+        status=200,
+        body={
+            **NOTHING_CHANGED,
+            "updated": [{"before": ACME_X, "after": after}],
+            "unchanged": 1,
+            "fields_created": [{**images, "category": "image"}],
+        },
+    )
+    sheet = _sheet(
+        tmp_path,
+        {
+            "fields": [{"key": "image_count", "label": "Images", "unit": "image", "per": 1}],
+            "rows": [
+                {
+                    "ref": "Rates!B3",
+                    "model": "acme-x",
+                    "provider": "acme",
+                    "rates": {"image_count": {"price": "0.04", "per": 1}},
+                }
+            ],
+        },
+    )
+
+    code, out = run("preview", sheet)
+
+    assert code == 0, out
+    body = _put_body(opik.sent(method="PUT", path=f"{PRICES}?dry_run=true")[0])
+    assert body["fields"] == [
+        {
+            "field_key": "web_search_requests",
+            "label": "Web searches",
+            "category": "request",
+            "unit": "request",
+            "rate_per": 1000,
+        },
+        {**images, "category": "image"},
+    ]
+    assert (
+        "NEW      field Images (image_count)   [field image_count]\n         quoted per image"
+        in out
+    )
+    assert (
+        "UPDATE   acme-x · acme   [Rates!B3]\n         rate image_count not set → $0.04 per image"
+        in out
+    )
+    assert "0 skipped. 1 new field." in out
+
+
+@pytest.mark.parametrize(
+    ("listed", "reason"),
+    [
+        ({**RATED, "custom_rates_enabled": False}, "custom rates are off for this organization"),
+        ({"version": 6, "rows": [GPT_4O, ACME_X]}, "custom rates need Opik 2.4.20 or later"),
+    ],
+)
+def test_rates_stop_before_opik_while_custom_rates_are_unavailable(
+    opik: StubOpik, run: RunScript, tmp_path: Path, listed: object, reason: str
+) -> None:
+    opik.answer(method="GET", path=PRICES, status=200, body=listed)
+    sheet = _sheet(
+        tmp_path,
+        {
+            "rows": [
+                {
+                    "model": "gpt-4o",
+                    "provider": "openai",
+                    "rates": {"web_search_requests": {"price": 10, "per": 1000}},
+                }
+            ]
+        },
+    )
+
+    code, out = run("preview", sheet)
+
+    assert code == 2, out
+    assert reason in out
+    assert not opik.sent(method="PUT", path=f"{PRICES}?dry_run=true")
+
+
+def test_a_rate_that_names_no_field_or_is_not_a_price_never_reaches_opik(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    opik.answer(method="GET", path=PRICES, status=200, body=RATED)
+    sheet = _sheet(
+        tmp_path,
+        {
+            "rows": [
+                {
+                    "ref": "r2",
+                    "model": "acme-x",
+                    "provider": "acme",
+                    "rates": {"mystery_requests": {"price": 1, "per": 1}},
+                },
+                {
+                    "ref": "r3",
+                    "model": "acme-y",
+                    "rates": {"web_search_requests": {"price": 0, "per": 1}},
+                },
+                {"ref": "r4", "model": "acme-z", "rates": {"web_search_requests": {"price": 1}}},
+                {
+                    "ref": "r5",
+                    "model": "gateway-4o",
+                    "same_as": {"model": "gpt-4o"},
+                    "rates": {"web_search_requests": {"price": 1, "per": 1}},
+                },
+            ]
+        },
+    )
+
+    code, out = run("preview", sheet)
+
+    assert code == 2, out
+    assert "no field reads mystery_requests" in out
+    assert "web_search_requests must be above 0" in out
+    assert "per is how many units the price is for" in out
+    assert "a row priced like another model can't have custom rates" in out
+    assert not opik.sent(method="PUT", path=f"{PRICES}?dry_run=true")
+
+
+def test_a_file_field_opik_cant_take_is_an_error(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    many = [{**SEARCHES, "field_key": f"key_{index}"} for index in range(49)]
+    opik.answer(method="GET", path=PRICES, status=200, body={**RATED, "fields": [SEARCHES, *many]})
+    sheet = _sheet(
+        tmp_path,
+        {
+            "fields": [
+                {"key": "web_search_requests", "label": "Searches", "unit": "request", "per": 1},
+                {"key": "audio_input_tokens", "label": "Audio", "unit": "token", "per": 1},
+                {"key": "unused_calls", "label": "Unused", "unit": "request", "per": 1},
+                {"key": "image_count", "label": "Images", "unit": "image", "per": 1},
+            ],
+            "rows": [
+                {
+                    "model": "acme-x",
+                    "provider": "acme",
+                    "rates": {"image_count": {"price": 1, "per": 1}},
+                }
+            ],
+        },
+    )
+
+    code, out = run("preview", sheet)
+
+    assert code == 2, out
+    assert "web_search_requests is already a field quoted per 1K requests" in out
+    assert "audio_input_tokens is a built-in field" in out
+    assert "an organization has at most 50 fields of its own: it has 50, and the file adds 2" in out
+    assert "no row rates unused_calls" in out
+    assert not opik.sent(method="PUT", path=f"{PRICES}?dry_run=true")
+
+
+def test_a_save_reads_the_rates_back_and_says_what_they_charge(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    after = {**RATED_GPT_4O, "custom_rates": [{"field_key": "web_search_requests", "rate": "12"}]}
+    opik.answer(method="GET", path=PRICES, status=200, body=RATED)
+    opik.answer(
+        method="GET", path=PRICES, status=200, body={**RATED, "version": 7, "rows": [after, ACME_X]}
+    )
+    opik.answer(
+        method="PUT",
+        path=PRICES,
+        status=200,
+        body={
+            **NOTHING_CHANGED,
+            "version": 7,
+            "saved": True,
+            "updated": [{"before": RATED_GPT_4O, "after": after}],
+            "unchanged": 1,
+        },
+    )
+    opik.answer(
+        method="POST",
+        path=f"{PRICES}/resolve",
+        status=200,
+        body={"lines": [{"name": "input", "rate_per_million": "2", "source": "organization"}]},
+    )
+    sheet = _sheet(
+        tmp_path,
+        {
+            "rows": [
+                {
+                    "model": "gpt-4o",
+                    "provider": "openai",
+                    "rates": {"web_search_requests": {"price": 12, "per": 1000}},
+                }
+            ]
+        },
+    )
+
+    code, out = run("save", sheet, "--expected-version", "6", "--rows-sha256", _sha256(sheet))
+
+    assert code == 0, out
+    assert "Checked: all 1 rows read back as sent." in out
+    assert (
+        "gpt-4o · openai: input 2 (yours) · custom rates: web_search_requests $12 per 1K requests"
+        in out
+    )
+
+
+def test_a_rate_that_reads_back_different_fails_the_check(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    stored = {**RATED_GPT_4O, "custom_rates": [{"field_key": "web_search_requests", "rate": "9"}]}
+    opik.answer(method="GET", path=PRICES, status=200, body=RATED)
+    opik.answer(
+        method="GET",
+        path=PRICES,
+        status=200,
+        body={**RATED, "version": 7, "rows": [stored, ACME_X]},
+    )
+    opik.answer(
+        method="PUT",
+        path=PRICES,
+        status=200,
+        body={**NOTHING_CHANGED, "version": 7, "saved": True, "updated": [], "unchanged": 2},
+    )
+    sheet = _sheet(
+        tmp_path,
+        {
+            "rows": [
+                {
+                    "model": "gpt-4o",
+                    "provider": "openai",
+                    "rates": {"web_search_requests": {"price": 12, "per": 1000}},
+                }
+            ]
+        },
+    )
+
+    code, out = run("save", sheet, "--expected-version", "6", "--rows-sha256", _sha256(sheet))
+
+    assert code == 1, out
+    assert "rate web_search_requests: saved 9, sent 12" in out
+
+
+def test_show_lists_the_fields_and_each_rows_rates(opik: StubOpik, run: RunScript) -> None:
+    opik.answer(method="GET", path=PRICES, status=200, body=RATED)
+
+    code, out = run("show")
+
+    assert code == 0, out
+    assert "Your fields: Web searches (web_search_requests) per 1K requests" in out
+    assert "Built-in fields: Audio input tokens (audio_input_tokens) per 1M tokens" in out
+    assert (
+        "gpt-4o · openai: input 2 · output 8 · rates: web_search_requests $8 per 1K requests" in out
+    )
+
+
+def test_check_names_the_custom_rates_of_the_row_that_prices_a_span(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    opik.answer(method="GET", path=PRICES, status=200, body=RATED)
+    opik.answer(
+        method="POST",
+        path=f"{PRICES}/resolve",
+        status=200,
+        body={
+            "match": {"provider": "openai", "name_form": "exact", "row": RATED_GPT_4O},
+            "lines": [],
+        },
+    )
+
+    code, out = run("check", _names(tmp_path, [{"model": "gpt-4o", "provider": "openai"}]))
+
+    assert code == 0, out
+    assert "custom rates: web_search_requests $8 per 1K requests" in out
+
+
+def test_a_rate_with_no_exact_quote_is_rounded_and_the_preview_says_so(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    opik.answer(method="GET", path=PRICES, status=200, body=RATED)
+    opik.answer(method="PUT", path=f"{PRICES}?dry_run=true", status=200, body=NOTHING_CHANGED)
+    sheet = _sheet(
+        tmp_path,
+        {
+            "rows": [
+                {
+                    "ref": "Video!A2",
+                    "model": "acme-video",
+                    "rates": {"web_search_requests": {"price": "0.5", "per": 60}},
+                }
+            ]
+        },
+    )
+
+    code, out = run("preview", sheet)
+
+    assert code == 0, out
+    rows = _put_rows(opik.sent(method="PUT", path=f"{PRICES}?dry_run=true")[0])
+    assert rows[-1]["custom_rates"] == [
+        {"field_key": "web_search_requests", "rate": "8.3333333333"}
+    ]
+    assert (
+        "[Video!A2] acme-video · any provider: web_search_requests $0.5 per 60 requests is "
+        "rounded to $8.3333333333 per 1K requests"
+    ) in out
+
+
+def test_a_price_far_out_of_range_is_refused_without_crashing(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    opik.answer(method="GET", path=PRICES, status=200, body=RATED)
+    sheet = _sheet(
+        tmp_path,
+        {
+            "rows": [
+                {
+                    "ref": "huge",
+                    "model": "acme-a",
+                    "rates": {"web_search_requests": {"price": "1e999999", "per": 1}},
+                },
+                {
+                    "ref": "tiny",
+                    "model": "acme-b",
+                    "rates": {"web_search_requests": {"price": "1e-999999", "per": 1}},
+                },
+            ]
+        },
+    )
+
+    code, out = run("preview", sheet)
+
+    assert code == 2, out
+    assert "web_search_requests is over $1,000,000 per 1K requests" in out
+    assert "is under $0.0000000001 per 1K requests" in out
+
+
+def test_a_price_with_more_digits_than_decimal_keeps_is_still_rounded_with_a_note(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    opik.answer(method="GET", path=PRICES, status=200, body=RATED)
+    opik.answer(method="PUT", path=f"{PRICES}?dry_run=true", status=200, body=NOTHING_CHANGED)
+    price = "1.000000000000000000000000000001"
+    sheet = _sheet(
+        tmp_path,
+        {
+            "rows": [
+                {
+                    "ref": "long",
+                    "model": "acme-c",
+                    "rates": {"web_search_requests": {"price": price, "per": 1000}},
+                }
+            ]
+        },
+    )
+
+    code, out = run("preview", sheet)
+
+    assert code == 0, out
+    rows = _put_rows(opik.sent(method="PUT", path=f"{PRICES}?dry_run=true")[0])
+    assert rows[-1]["custom_rates"] == [{"field_key": "web_search_requests", "rate": "1"}]
+    assert f"web_search_requests ${price} per 1K requests is rounded to $1 per 1K requests" in out
+
+
+def test_a_row_for_a_dated_name_warns_that_it_takes_those_spans_from_the_plain_names_row(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    mini = {
+        "id": "3",
+        "model": "gpt-4o-mini",
+        "provider": "openai",
+        "kind": "fixed",
+        "input_price": "0.3",
+        "output_price": "1.2",
+        "custom_rates": [{"field_key": "web_search_requests", "rate": "20"}],
+    }
+    dated = {
+        "model": "gpt-4o-mini-2024-07-18",
+        "provider": "openai",
+        "kind": "fixed",
+        "custom_rates": [{"field_key": "web_search_requests", "rate": "25"}],
+    }
+    nano = {"model": "gpt-4.1-nano", "provider": "openai", "kind": "fixed", "input_price": "0.05"}
+    opik.answer(
+        method="GET", path=PRICES, status=200, body={**RATED, "rows": [RATED_GPT_4O, ACME_X, mini]}
+    )
+    opik.answer(
+        method="PUT",
+        path=f"{PRICES}?dry_run=true",
+        status=200,
+        body={**NOTHING_CHANGED, "created": [dated, nano], "unchanged": 3},
+    )
+    opik.answer(
+        method="POST",
+        path=f"{PRICES}/resolve",
+        status=200,
+        body={
+            "match": {"provider": "openai", "name_form": "date_stripped", "row": mini},
+            "lines": [{"name": "input", "rate_per_million": "0.3", "source": "organization"}],
+        },
+    )
+    opik.answer(
+        method="POST",
+        path=f"{PRICES}/resolve",
+        status=200,
+        body={
+            "match": {"provider": "openai", "name_form": "exact"},
+            "lines": [{"name": "input", "rate_per_million": "0.1", "source": "built_in"}],
+        },
+    )
+    sheet = _sheet(
+        tmp_path,
+        {
+            "rows": [
+                {
+                    "ref": "B9",
+                    "model": "gpt-4o-mini-2024-07-18",
+                    "provider": "openai",
+                    "rates": {"web_search_requests": {"price": 25, "per": 1000}},
+                },
+                {"ref": "B10", "model": "gpt-4.1-nano", "provider": "openai", "input": "0.05"},
+            ]
+        },
+    )
+
+    code, out = run("preview", sheet)
+
+    assert code == 0, out
+    assert [call.body for call in opik.sent(method="POST", path=f"{PRICES}/resolve")] == [
+        {"model": "gpt-4o-mini-2024-07-18", "provider": "openai"},
+        {"model": "gpt-4.1-nano", "provider": "openai"},
+    ], "each new row is looked up once, before the save"
+    warnings = out.split("Warnings")[1]
+    assert (
+        "[B9] gpt-4o-mini-2024-07-18 · openai: spans with this name are priced now by your row "
+        "gpt-4o-mini · openai, matched by its name without the date: input 0.3 · output 1.2 · "
+        "rates: web_search_requests $20 per 1K requests. After the save they use this row, plus "
+        "the built-in prices for anything it leaves out."
+    ) in warnings
+    assert "[B10]" not in warnings
+    assert (
+        "gpt-4.1-nano · openai (replaces the built-in price)   [B10]\n         input 0.1 → 0.05"
+        in out
+    )
+
+
+def test_an_alias_turned_into_a_fixed_row_says_what_it_stops_inheriting(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    target = {
+        "model": "acme-plus",
+        "provider": "acme",
+        "kind": "fixed",
+        "input_price": "2.5",
+        "output_price": "10",
+        "custom_rates": [{"field_key": "web_search_requests", "rate": "10"}],
+    }
+    alias = {
+        "model": "acme-alias",
+        "provider": "acme",
+        "kind": "alias",
+        "alias_of": {"model": "acme-plus", "provider": "acme"},
+    }
+    fixed = {"model": "acme-alias", "provider": "acme", "kind": "fixed", "input_price": "3"}
+    opik.answer(method="GET", path=PRICES, status=200, body={**RATED, "rows": [target, alias]})
+    opik.answer(
+        method="PUT",
+        path=f"{PRICES}?dry_run=true",
+        status=200,
+        body={**NOTHING_CHANGED, "updated": [{"before": alias, "after": fixed}], "unchanged": 1},
+    )
+    opik.answer(
+        method="POST",
+        path=f"{PRICES}/resolve",
+        status=200,
+        body={
+            "match": {"provider": "acme", "name_form": "exact", "row": alias, "target_row": target},
+            "lines": [
+                {"name": "input", "rate_per_million": "2.5", "source": "organization"},
+                {"name": "output", "rate_per_million": "10", "source": "organization"},
+                {"name": "cache_read", "rate_per_million": "0", "source": "none"},
+            ],
+        },
+    )
+    sheet = _sheet(
+        tmp_path, {"rows": [{"ref": "C2", "model": "acme-alias", "provider": "acme", "input": 3}]}
+    )
+
+    code, out = run("preview", sheet)
+
+    assert code == 0, out
+    assert (
+        "UPDATE   acme-alias · acme   [C2]\n         input — → 3 · kind alias → fixed · no longer "
+        "priced like acme-plus · acme, so it stops inheriting output 10 and the rates "
+        "web_search_requests $10 per 1K requests\n"
+    ) in out
+
+
+def test_the_read_back_of_an_alias_lists_the_custom_rates_it_bills_through_its_target(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    gateway = {
+        "model": "gw-4o",
+        "provider": "bifrost",
+        "kind": "alias",
+        "alias_of": {"model": "gpt-4o", "provider": "openai"},
+    }
+    opik.answer(method="GET", path=PRICES, status=200, body=RATED)
+    opik.answer(
+        method="GET",
+        path=PRICES,
+        status=200,
+        body={**RATED, "version": 7, "rows": [RATED_GPT_4O, ACME_X, gateway]},
+    )
+    opik.answer(
+        method="PUT",
+        path=PRICES,
+        status=200,
+        body={**NOTHING_CHANGED, "version": 7, "saved": True, "created": [gateway]},
+    )
+    opik.answer(
+        method="POST",
+        path=f"{PRICES}/resolve",
+        status=200,
+        body={
+            "match": {
+                "provider": "bifrost",
+                "name_form": "exact",
+                "row": gateway,
+                "target_row": RATED_GPT_4O,
+            },
+            "lines": [{"name": "input", "rate_per_million": "2", "source": "organization"}],
+        },
+    )
+    sheet = _sheet(
+        tmp_path,
+        {
+            "rows": [
+                {
+                    "model": "gw-4o",
+                    "provider": "bifrost",
+                    "same_as": {"model": "gpt-4o", "provider": "openai"},
+                }
+            ]
+        },
+    )
+
+    code, out = run("save", sheet, "--expected-version", "6", "--rows-sha256", _sha256(sheet))
+
+    assert code == 0, out
+    assert (
+        "gw-4o · bifrost: input 2 (yours) · custom rates: web_search_requests $8 per 1K requests"
+        in out
+    )
+
+
+def test_a_failing_row_or_field_reports_its_own_error_and_not_the_others(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    opik.answer(method="GET", path=PRICES, status=200, body=RATED)
+    sheet = _sheet(
+        tmp_path,
+        {
+            "fields": [
+                {"key": "image_count", "label": "Images", "unit": "image", "per": 1},
+                {"key": "clip_seconds", "label": "", "unit": "second", "per": 1},
+            ],
+            "rows": [
+                {
+                    "ref": "r1",
+                    "model": "acme-x",
+                    "provider": "acme",
+                    "rates": {
+                        "image_count": {"price": 1, "per": 1},
+                        "web_search_requests": {"price": "2000000", "per": 1},
+                    },
+                },
+                {
+                    "ref": "r2",
+                    "model": "acme-y",
+                    "provider": "acme",
+                    "rates": {"clip_seconds": {"price": 1, "per": 1}},
+                },
+            ],
+        },
+    )
+
+    code, out = run("preview", sheet)
+
+    assert code == 2, out
+    assert "web_search_requests is over $1,000,000 per 1K requests" in out
+    assert "ERROR    [field clip_seconds]\n         no label" in out
+    assert "no row rates image_count" not in out, "r1 rates it, and r1's own error is shown"
+    assert "no field reads clip_seconds" not in out, "the field's own error is shown"
+    assert "(no model)" not in out
+    assert "Token prices are dollars per 1M tokens." in out
+
+
+def test_the_preview_says_when_a_fields_label_or_key_prefix_is_not_saved_as_written(
+    opik: StubOpik, run: RunScript, tmp_path: Path
+) -> None:
+    images = {"field_key": "image_count", "label": "Images", "unit": "image", "rate_per": 1}
+    after = {**ACME_X, "custom_rates": [{"field_key": "image_count", "rate": "0.04"}]}
+    opik.answer(method="GET", path=PRICES, status=200, body=RATED)
+    opik.answer(
+        method="PUT",
+        path=f"{PRICES}?dry_run=true",
+        status=200,
+        body={
+            **NOTHING_CHANGED,
+            "updated": [{"before": ACME_X, "after": after}],
+            "unchanged": 1,
+            "fields_created": [{**images, "category": "image"}],
+        },
+    )
+    sheet = _sheet(
+        tmp_path,
+        {
+            "fields": [
+                {"key": "web_search_requests", "label": "Searches", "unit": "request", "per": 1000},
+                {"key": "original_usage.image_count", "label": "Images", "unit": "image", "per": 1},
+            ],
+            "rows": [
+                {
+                    "ref": "B3",
+                    "model": "acme-x",
+                    "provider": "acme",
+                    "rates": {"image_count": {"price": "0.04", "per": 1}},
+                }
+            ],
+        },
+    )
+
+    code, out = run("preview", sheet)
+
+    assert code == 0, out
+    body = _put_body(opik.sent(method="PUT", path=f"{PRICES}?dry_run=true")[0])
+    fields = body["fields"]
+    assert isinstance(fields, list)
+    assert [(item["field_key"], item["label"]) for item in fields] == [
+        ("web_search_requests", "Web searches"),
+        ("image_count", "Images"),
+    ]
+    warnings = out.split("Warnings")[1]
+    assert (
+        '[field web_search_requests] web_search_requests is already a field, labelled "Web '
+        'searches". The label "Searches" is ignored: change it in the Cost center.'
+    ) in warnings
+    assert "[field image_count] original_usage.image_count is saved as image_count" in warnings
