@@ -109,19 +109,39 @@ async def test_a_failed_save_is_a_backend_error_not_a_success(status: int) -> No
 
 
 @pytest.mark.anyio
-async def test_a_workspace_dashboards_widget_edit_is_saved_on_the_workspace_path() -> None:
-    stored = _dashboard([_note("w1")], [{"i": "w1", "x": 0, "y": 0, "w": 2, "h": 4}])
+async def test_a_workspace_dashboards_config_edit_is_saved_on_the_workspace_path() -> None:
+    stored = _dashboard(
+        [
+            {
+                "id": "w1",
+                "type": "project_metrics",
+                "title": "T",
+                "config": {"metricType": "TRACE_COUNT", "projectIds": [PROJECT_ID]},
+            }
+        ],
+        [{"i": "w1", "x": 0, "y": 0, "w": 2, "h": 4}],
+    )
     with respx.mock(base_url=OPIK_BASE, assert_all_called=False) as mock:
         mock.get(f"{WORKSPACE}/{DASHBOARD_ID}").mock(return_value=httpx.Response(200, json=stored))
+        mock.get(f"/v1/private/projects/{PROJECT_ID}").mock(
+            return_value=httpx.Response(200, json={"id": PROJECT_ID})
+        )
         patch = mock.patch(f"{WORKSPACE}/{DASHBOARD_ID}").mock(return_value=httpx.Response(204))
         out = await _write(
-            "dashboard.update", {"id": DASHBOARD_ID, "widgets": [{"id": "w1", "title": "T"}]}
+            "dashboard.update",
+            {"id": DASHBOARD_ID, "widgets": [{"id": "w1", "config": {"metricType": "COST"}}]},
         )
+        with pytest.raises(ValidationFailedError) as refusal:
+            await _write(
+                "dashboard.update",
+                {"id": DASHBOARD_ID, "widgets": [{"id": "w1", "config": {"projectIds": []}}]},
+            )
 
     body = json.loads(patch.calls[0].request.content)
-    assert body["config"]["sections"][0]["widgets"][0]["title"] == "T"
-    assert out["changed"] == ["widget 'T': retitled 'T'"]
+    assert body["config"]["sections"][0]["widgets"][0]["config"]["metricType"] == "COST"
+    assert out["changed"] == ["widget 'T': config metricType changed"]
     assert patch.call_count == 1
+    assert _codes(refusal.value) == ["project_choice_missing"]
 
 
 @pytest.mark.parametrize(
@@ -221,6 +241,44 @@ async def test_a_create_naming_a_project_id_the_backend_refuses_is_a_backend_err
 
 def _with(widget: Json) -> Json:
     return _dashboard([widget], [{"i": widget["id"], "x": 0, "y": 0, "w": 6, "h": 6}])
+
+
+@pytest.mark.parametrize(
+    ("widget", "change", "expected"),
+    [
+        (
+            {"id": "w", "type": "text_markdown", "title": "N", "config": {"content": "old"}},
+            {"content": "new"},
+            {"content": "new"},
+        ),
+        (
+            {
+                "id": "w",
+                "type": "experiment_leaderboard",
+                "title": "L",
+                "config": {"maxRows": 10, "selectedColumns": ["name"]},
+            },
+            {"maxRows": 20, "sorting": [{"id": "name", "desc": True}]},
+            {"maxRows": 20, "selectedColumns": ["name"], "sorting": [{"id": "name", "desc": True}]},
+        ),
+    ],
+    ids=["a note's content", "a leaderboard's rows and sorting"],
+)
+@pytest.mark.anyio
+async def test_a_partial_config_change_keeps_the_fields_it_did_not_send(
+    widget: Json, change: Json, expected: Json
+) -> None:
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        mock.get(f"{WORKSPACE}/{DASHBOARD_ID}").mock(
+            return_value=httpx.Response(200, json=_with(widget))
+        )
+        patch = mock.patch(f"{WORKSPACE}/{DASHBOARD_ID}").mock(return_value=httpx.Response(204))
+        await _write(
+            "dashboard.update", {"id": DASHBOARD_ID, "widgets": [{"id": "w", "config": change}]}
+        )
+
+    sent = json.loads(patch.calls.last.request.content)["config"]["sections"][0]["widgets"][0]
+    assert sent["config"] == expected
 
 
 @pytest.mark.anyio

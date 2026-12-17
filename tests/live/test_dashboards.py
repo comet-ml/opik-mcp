@@ -145,3 +145,58 @@ async def test_an_update_moves_resizes_and_removes_widgets_and_returns_what_went
     placed = {w["id"]: w["layout"] for w in sections[1]["widgets"]}
     assert placed[moved]["w"] == 3
     assert placed[moved]["h"] == 5
+
+
+async def test_every_built_in_widget_type_is_created_and_reads_back_placed(
+    mcp: Live, manifest: Manifest, run_prefix: str, backend: Backend
+) -> None:
+    out = await mcp.write(
+        "dashboard.create",
+        {
+            "name": f"{run_prefix}-widgets-board",
+            "project_id": _write_project(backend, run_prefix),
+            "widgets": [
+                {
+                    "type": "project_metrics",
+                    "title": "Traces",
+                    "config": {"metricType": "TRACE_COUNT"},
+                },
+                {
+                    "type": "project_stats_card",
+                    "title": "Errors",
+                    "config": {"metric": "error_count"},
+                },
+                {"type": "text_markdown", "title": "Notes", "config": {"content": "Read me."}},
+                {
+                    "type": "experiments_feedback_scores",
+                    "title": "Scores",
+                    "config": {
+                        "filters": [
+                            {
+                                "field": "experiment_ids",
+                                "operator": "=",
+                                "value": [manifest.baseline.id],
+                            }
+                        ]
+                    },
+                },
+                {"type": "experiment_leaderboard", "title": "Leaders"},
+            ],
+        },
+    )
+    created = out["backend_body"]
+    assert isinstance(created, dict)
+
+    record = (await mcp.read("dashboard", str(created["id"]))).record()
+    _, types = _structure(record)
+    assert types == [
+        "project_metrics",
+        "project_stats_card",
+        "text_markdown",
+        "experiments_feedback_scores",
+        "experiment_leaderboard",
+    ]
+    sections = record["sections"]
+    assert isinstance(sections, list)
+    places = [(w["layout"]["x"], w["layout"]["y"]) for w in sections[0]["widgets"]]
+    assert len(set(places)) == len(places)

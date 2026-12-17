@@ -14,7 +14,6 @@ from opik_mcp.client.opik import OpikClient
 from opik_mcp.config import Settings
 from opik_mcp.writes.dispatch import run_write
 from opik_mcp.writes.errors import ValidationFailedError
-from opik_mcp.writes.operations.dashboard.models import WIDGET_CONTENT_NOT_YET
 
 OPIK_BASE = "https://opik.test"
 WORKSPACE = "/v1/private/dashboards"
@@ -223,8 +222,17 @@ async def test_a_dry_run_reads_nothing_and_says_what_it_did_not_check() -> None:
         ("dashboard.update", {"id": DASHBOARD_ID, "remove_sections": ["s-1"]}, True),
         ("dashboard.create", {"name": "D", "project_id": PROJECT_ID}, False),
         ("dashboard.create", {"name": "D", "project_name": "support-bot"}, True),
+        (
+            "dashboard.create",
+            {
+                "name": "D",
+                "workspace": True,
+                "widgets": [{"type": "text_markdown", "title": "N", "config": {"content": "x"}}],
+            },
+            True,
+        ),
     ],
-    ids=["update name only", "update config", "create by id", "create by name"],
+    ids=["update name only", "update config", "create by id", "create by name", "create widgets"],
 )
 @pytest.mark.anyio
 async def test_a_dry_run_notes_only_where_the_live_request_differs(
@@ -364,6 +372,75 @@ async def test_an_empty_description_clears_it_and_counts_as_a_change() -> None:
     assert out["changed"] == ["description cleared"]
 
 
+@pytest.mark.parametrize(
+    ("sent_type", "code"), [("text_markdown", None), ("view", "widget_type_fixed")]
+)
+@pytest.mark.anyio
+async def test_a_widgets_own_type_sent_back_is_ignored_and_another_refused(
+    sent_type: str, code: str | None
+) -> None:
+    with respx.mock(base_url=OPIK_BASE, assert_all_called=False) as mock:
+        mock.get(f"{WORKSPACE}/{DASHBOARD_ID}").mock(
+            return_value=httpx.Response(200, json=_stored())
+        )
+        patch = mock.patch(f"{WORKSPACE}/{DASHBOARD_ID}").mock(return_value=httpx.Response(204))
+        data: dict[str, object] = {
+            "id": DASHBOARD_ID,
+            "widgets": [{"id": "w-text", "type": sent_type, "title": "New"}],
+        }
+        if code is None:
+            out = await _write("dashboard.update", data)
+            assert out["changed"] == ["widget 'New': retitled 'New'"]
+            return
+        with pytest.raises(ValidationFailedError) as refusal:
+            await _write("dashboard.update", data)
+
+    assert not patch.called
+    assert _codes(refusal.value) == [code]
+    assert "remove" not in str(refusal.value.to_dict()["message"]).lower()
+
+
+@pytest.mark.anyio
+async def test_a_row_with_a_key_the_server_does_not_take_is_refused_naming_it() -> None:
+    stored = _stored()
+    config = cast("dict[str, list[dict[str, list[object]]]]", stored["config"])
+    section = config["sections"][0]
+    section["widgets"].append(
+        {
+            "id": "w-cost",
+            "type": "project_metrics",
+            "title": "Cost",
+            "config": {"metricType": "COST"},
+        }
+    )
+    section["layout"].append({"i": "w-cost", "x": 0, "y": 4, "w": 2, "h": 4})
+    with respx.mock(base_url=OPIK_BASE, assert_all_called=False) as mock:
+        mock.get(f"{WORKSPACE}/{DASHBOARD_ID}").mock(return_value=httpx.Response(200, json=stored))
+        patch = mock.patch(f"{WORKSPACE}/{DASHBOARD_ID}")
+        with pytest.raises(ValidationFailedError) as refusal:
+            await _write(
+                "dashboard.update",
+                {
+                    "id": DASHBOARD_ID,
+                    "widgets": [
+                        {
+                            "id": "w-cost",
+                            "config": {
+                                "traceFilters": [
+                                    {"field": "name", "operator": "=", "value": "x", "xRow": 1}
+                                ]
+                            },
+                        }
+                    ],
+                },
+            )
+
+    assert not patch.called
+    message = str(refusal.value.to_dict()["message"])
+    assert "xRow" in message
+    assert "a filter row takes field, operator, key, value" in message
+
+
 @pytest.mark.anyio
 async def test_a_widget_stored_without_a_place_is_given_one_when_its_section_is_touched() -> None:
     stored = _stored()
@@ -417,30 +494,127 @@ async def test_an_older_dashboard_is_refused_with_the_read_that_gives_its_link()
     assert f"read('dashboard', '{DASHBOARD_ID}')" in str(refusal.value.to_dict()["message"])
 
 
+@pytest.mark.anyio
+async def test_an_empty_stored_project_id_is_not_looked_up() -> None:
+    stored = _stored()
+    config = cast("dict[str, list[dict[str, list[object]]]]", stored["config"])
+    config["sections"][0]["widgets"].append(
+        {
+            "id": "w-card",
+            "type": "project_stats_card",
+            "title": "Card",
+            "config": {"projectId": "", "source": "traces", "metric": "trace_count"},
+        }
+    )
+    config["sections"][0]["layout"].append({"i": "w-card", "x": 0, "y": 4, "w": 1, "h": 2})
+    with respx.mock(base_url=OPIK_BASE, assert_all_called=False) as mock:
+        mock.get(f"{PROJECT}/{DASHBOARD_ID}").mock(return_value=httpx.Response(200, json=stored))
+        mock.get(f"{WORKSPACE}/{DASHBOARD_ID}").mock(return_value=httpx.Response(404))
+        lookup = mock.get(url__regex=r".*/v1/private/projects/.*")
+        mock.patch(f"{PROJECT}/{DASHBOARD_ID}").mock(return_value=httpx.Response(204))
+        await _write(
+            "dashboard.update",
+            {
+                "id": DASHBOARD_ID,
+                "widgets": [{"id": "w-card", "config": {"metric": "error_count"}}],
+            },
+        )
+
+    assert not lookup.called
+
+
+@pytest.mark.anyio
+async def test_a_new_widgets_row_with_an_unknown_key_is_refused_naming_it() -> None:
+    with pytest.raises(ValidationFailedError) as refusal:
+        await _write(
+            "dashboard.create",
+            {
+                "name": "d",
+                "project_id": PROJECT_ID,
+                "widgets": [
+                    {
+                        "type": "experiment_leaderboard",
+                        "title": "L",
+                        "config": {"sorting": [{"id": "name", "xRow": 1}]},
+                    }
+                ],
+            },
+            dry_run=True,
+        )
+
+    message = json.dumps(refusal.value.to_dict())
+    assert "xRow" in message
+    assert "a sort row takes id, desc" in message
+
+
 @pytest.mark.parametrize(
-    ("operation", "data"),
+    ("widget", "code"),
     [
         (
-            "dashboard.create",
-            {"name": "D", "workspace": True, "widgets": [{"type": "text_markdown"}]},
+            {
+                "type": "project_metrics",
+                "title": "Cost",
+                "config": {"metricType": "COST", "breakdown": {"field": "model"}},
+            },
+            "breakdown_not_for_metric",
         ),
-        ("dashboard.update", {"id": DASHBOARD_ID, "widgets": [{"type": "text_markdown"}]}),
-        ("dashboard.update", {"id": DASHBOARD_ID, "widgets": [{"id": "w-text", "config": {}}]}),
         (
-            "dashboard.update",
-            {"id": DASHBOARD_ID, "widgets": [{"id": "w-text", "type": "text_markdown"}]},
+            {
+                "type": "text_markdown",
+                "title": "N",
+                "config": {"content": "x"},
+                "size": {"w": 1, "h": 1},
+            },
+            "size_out_of_range",
+        ),
+        (
+            {
+                "type": "project_metrics",
+                "title": "T",
+                "config": {"traceFilters": [{"field": "nope", "operator": "=", "value": "a"}]},
+            },
+            "filter_field_unknown",
         ),
     ],
-    ids=["create with widgets", "new widget", "config edit", "type sent"],
+    ids=["breakdown for another metric", "below the minimum size", "unknown filter field"],
 )
 @pytest.mark.anyio
-async def test_adding_a_widget_or_editing_its_config_is_refused_as_not_available(
-    operation: str, data: dict[str, object]
+async def test_an_update_dry_run_refuses_a_new_widget_a_create_would_refuse(
+    widget: dict[str, object], code: str
 ) -> None:
-    with respx.mock(base_url=OPIK_BASE) as mock:
+    with respx.mock(base_url=OPIK_BASE, assert_all_called=False) as mock:
         with pytest.raises(ValidationFailedError) as refusal:
-            await _write(operation, data)
+            await _write(
+                "dashboard.update", {"id": DASHBOARD_ID, "widgets": [widget]}, dry_run=True
+            )
         assert not mock.calls
 
-    messages = [issue["message"] for issue in refusal.value.to_dict()["issues"]]
-    assert messages == [WIDGET_CONTENT_NOT_YET]
+    assert _codes(refusal.value) == [code]
+
+
+@pytest.mark.parametrize("key", ["projectIds", "allProjects"])
+@pytest.mark.anyio
+async def test_a_null_project_key_clears_the_project_choice(key: str) -> None:
+    stored = _stored()
+    config = cast("dict[str, list[dict[str, list[object]]]]", stored["config"])
+    config["sections"][0]["widgets"].append(
+        {
+            "id": "w-cost",
+            "type": "project_metrics",
+            "title": "Cost",
+            "config": {"metricType": "COST", "projectIds": [PROJECT_ID], "allProjects": False},
+        }
+    )
+    config["sections"][0]["layout"].append({"i": "w-cost", "x": 0, "y": 4, "w": 2, "h": 4})
+    with respx.mock(base_url=OPIK_BASE, assert_all_called=False) as mock:
+        mock.get(f"{WORKSPACE}/{DASHBOARD_ID}").mock(return_value=httpx.Response(404))
+        mock.get(f"{PROJECT}/{DASHBOARD_ID}").mock(return_value=httpx.Response(200, json=stored))
+        patch = mock.patch(f"{PROJECT}/{DASHBOARD_ID}").mock(return_value=httpx.Response(204))
+        await _write(
+            "dashboard.update",
+            {"id": DASHBOARD_ID, "widgets": [{"id": "w-cost", "config": {key: None}}]},
+        )
+
+    sent = cast("dict[str, list[dict[str, list[dict[str, object]]]]]", _sent(patch)["config"])
+    widget_config = cast("dict[str, object]", sent["sections"][0]["widgets"][-1]["config"])
+    assert (widget_config.get("projectIds"), widget_config.get("allProjects")) == ([], False)

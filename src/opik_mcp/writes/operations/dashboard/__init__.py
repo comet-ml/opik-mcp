@@ -1,4 +1,4 @@
-"""Dashboards: create one, and change its name, description, sections and widget layout."""
+"""Dashboards: create one, and change its name, description, sections and widgets."""
 
 # The backend stores a dashboard's config as one document, checks nothing in it and
 # has no per-widget endpoint, so an update reads it, applies the change here and sends
@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Final
 from pydantic import BaseModel
 
 from opik_mcp.client.dashboard import DASHBOARD_PATHS
-from opik_mcp.client.errors import OpikNotFoundError
+from opik_mcp.client.errors import OpikNotFoundError, OpikValidationError
 from opik_mcp.client.opik import OpikClient
 from opik_mcp.client.protocols import DashboardKind
 from opik_mcp.config import Settings
@@ -25,11 +25,19 @@ from opik_mcp.writes.operations.dashboard.base import Json
 from opik_mcp.writes.operations.dashboard.edit import (
     Created,
     EditRefused,
+    EditResult,
     Prepared,
     apply_update,
     new_config,
 )
-from opik_mcp.writes.operations.dashboard.models import DashboardCreate, DashboardUpdate
+from opik_mcp.writes.operations.dashboard.models import (
+    CustomWidgetRequest,
+    DashboardCreate,
+    DashboardUpdate,
+    Position,
+    WidgetChange,
+)
+from opik_mcp.writes.operations.dashboard.wording import CUSTOM_WIDGETS_COMING_SOON
 from opik_mcp.writes.wire import BuildContext, WireRequest, refuse
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -45,10 +53,12 @@ UPDATE_PATH_NOTE: Final = (
 )
 UPDATE_CONFIG_NOTE: Final = (
     "The live body also carries the dashboard's whole config with this change applied. "
-    "Widget ids, section ids and overlaps are checked when the update is sent, and its "
-    "answer lists what changed and the full settings of anything removed."
+    "Widget ids, section ids, overlaps and the config fields of existing widgets are "
+    "checked when the update is sent, and its answer lists what changed and the full "
+    "settings of anything removed."
 )
 DEFAULT_SECTION: Final = "Overview"
+KINDS: Final[tuple[DashboardKind, ...]] = ("project", "workspace")
 
 
 DASHBOARD_CREATE_EXAMPLE: Final[dict[str, object]] = {
@@ -56,6 +66,15 @@ DASHBOARD_CREATE_EXAMPLE: Final[dict[str, object]] = {
     "description": "Cost and quality of the support bot.",
     "project_name": "support-bot",
     "sections": [{"title": "Overview"}, {"title": "Cost"}],
+    "widgets": [
+        {"type": "project_stats_card", "title": "Traces", "section": "Overview"},
+        {
+            "type": "project_metrics",
+            "title": "Daily cost",
+            "section": "Cost",
+            "config": {"metricType": "COST", "chartType": "bar"},
+        },
+    ],
 }
 
 DASHBOARD_UPDATE_EXAMPLE: Final[dict[str, object]] = {
@@ -63,8 +82,17 @@ DASHBOARD_UPDATE_EXAMPLE: Final[dict[str, object]] = {
     "name": "Support quality (weekly)",
     "sections": [{"title": "Latency"}],
     "widgets": [
-        {"id": "w-cost", "section": "Latency", "title": "Daily cost"},
+        {"id": "w-cost", "section": "Latency", "config": {"chartType": "line"}},
         {"id": "w-notes", "size": {"w": 4, "h": 4}},
+        {
+            "type": "project_metrics",
+            "title": "p50 latency",
+            "section": "Latency",
+            "config": {
+                "metricType": "DURATION",
+                "traceFilters": [{"field": "tags", "operator": "contains", "value": "prod"}],
+            },
+        },
     ],
     "remove_widgets": ["w-old"],
 }
@@ -124,9 +152,66 @@ def _update_item(items: list[BaseModel]) -> DashboardUpdate:
 # --- dashboard.create ---------------------------------------------------------
 
 
+def validate_widgets(
+    op: WriteOperation, items: list[BaseModel], *, is_batch: bool, example: dict[str, object]
+) -> None:
+    """A custom widget asked for is refused with the one sentence about it,
+    before anything is read or sent."""
+    del is_batch, example
+    item = items[0]
+    widgets = getattr(item, "widgets", None) or []
+    for index, widget in enumerate(widgets):
+        if isinstance(widget, CustomWidgetRequest):
+            raise refuse(
+                op, f"widgets[{index}].type", CUSTOM_WIDGETS_COMING_SOON, "custom_widget_content"
+            )
+
+
+def _built(op: WriteOperation, item: DashboardCreate) -> EditResult:
+    titles = [section.title for section in item.sections or []] or [DEFAULT_SECTION]
+    try:
+        return new_config(titles, list(item.widgets or []), kind=item.kind)
+    except EditRefused as error:
+        raise refuse(op, error.field_path, error.message, error.code) from error
+
+
+async def _check_references(op: WriteOperation, client: OpikClient, edit: EditResult) -> None:
+    """Every project and experiment a new or changed widget names exists; one
+    that does not is refused before the write, since the widget would show nothing."""
+    checked: set[str] = set()
+    for path, refs in edit.references:
+        for project_id in refs.projects:
+            if project_id in checked:
+                continue
+            checked.add(project_id)
+            try:
+                await client.get_project(project_id)
+            except OpikNotFoundError as error:
+                raise refuse(
+                    op,
+                    path,
+                    f"No project {project_id} in this workspace; list('project') shows them.",
+                    "project_not_found",
+                ) from error
+        for experiment_id in refs.experiments:
+            if experiment_id in checked:
+                continue
+            checked.add(experiment_id)
+            try:
+                await client.get_experiment(experiment_id)
+            except (OpikNotFoundError, OpikValidationError) as error:
+                raise refuse(
+                    op,
+                    path,
+                    f"No experiment {experiment_id} in this workspace; list('experiment') "
+                    "shows them.",
+                    "experiment_not_found",
+                ) from error
+
+
 async def prepare_create(op: WriteOperation, items: list[BaseModel], client: OpikClient) -> Created:
-    """The project's id (``None`` for a workspace dashboard); a project name is resolved so a
-    misspelled one is refused, not created."""
+    """The project's id (``None`` for a workspace dashboard) and the config placed and checked;
+    a project name is resolved so a misspelled one is refused, not created."""
     item = _create_item(items)
     project: str | None = None
     if item.project_id is not None:
@@ -136,14 +221,16 @@ async def prepare_create(op: WriteOperation, items: list[BaseModel], client: Opi
             project = await resolve_project_id(client, str(item.project_name))
         except EntityArgValidationError as error:
             raise refuse(op, "project_name", str(error), "project_scope_missing") from error
-    return Created(project_id=project)
+    built = _built(op, item)
+    await _check_references(op, client, built)
+    return Created(project_id=project, built=built)
 
 
-def build_create(_op: WriteOperation, items: list[BaseModel], ctx: BuildContext) -> WireRequest:
+def build_create(op: WriteOperation, items: list[BaseModel], ctx: BuildContext) -> WireRequest:
     item = _create_item(items)
     found = _found(ctx.prepared, Created)
-    titles = [section.title for section in item.sections or []] or [DEFAULT_SECTION]
-    body: dict[str, object] = {"name": item.name, "config": new_config(titles)}
+    built = found.built if found is not None else _built(op, item)
+    body: dict[str, object] = {"name": item.name, "config": built.config}
     if item.description is not None:
         body["description"] = item.description
     if item.kind == "project":
@@ -174,6 +261,8 @@ def decorate_create(
     )
     out["backend_body"] = summary
     out.update(dashboard_links(settings, summary))
+    if found is not None:
+        out["changed"] = found.built.changed
 
 
 # --- dashboard.update ---------------------------------------------------------
@@ -233,11 +322,13 @@ async def prepare_update(
     if item.touches_config:
         config = _editable_config(op, record.get("config"), dashboard_id=dashboard_id)
         try:
-            edit = apply_update(config, item)
+            edit = apply_update(config, item, kind=kind)
         except EditRefused as error:
             raise refuse(op, error.field_path, error.message, error.code) from error
         if not edit.changed:
             edit = None
+        else:
+            await _check_references(op, client, edit)
     name = item.name if item.name is not None and item.name != record.get("name") else None
     description = (
         item.description
@@ -255,9 +346,32 @@ async def prepare_update(
     return Prepared(kind=kind, project_id=project, edit=edit, name=name, description=description)
 
 
-def build_update(_op: WriteOperation, items: list[BaseModel], ctx: BuildContext) -> WireRequest:
+def _check_new_widgets(op: WriteOperation, item: DashboardUpdate) -> None:
+    """A dry run reads no dashboard, but a new widget needs none: it is checked as a create
+    checks it, on either kind of dashboard, by its config, size and column."""
+    for index, entry in enumerate(item.widgets or []):
+        if isinstance(entry, WidgetChange | CustomWidgetRequest):
+            continue
+        # The column range needs no stored widget; the row and overlaps do.
+        column = Position(x=entry.position.x, y=0) if entry.position is not None else None
+        alone = entry.model_copy(update={"section": None, "position": column})
+        refusals: list[EditRefused] = []
+        for kind in KINDS:
+            try:
+                new_config([DEFAULT_SECTION], [alone], kind=kind)
+            except EditRefused as error:
+                refusals.append(error)
+        if len(refusals) == len(KINDS):
+            refused = refusals[0]
+            path = refused.field_path.replace("widgets[0]", f"widgets[{index}]", 1)
+            raise refuse(op, path, refused.message, refused.code)
+
+
+def build_update(op: WriteOperation, items: list[BaseModel], ctx: BuildContext) -> WireRequest:
     item = _update_item(items)
     prepared = _found(ctx.prepared, Prepared)
+    if prepared is None:
+        _check_new_widgets(op, item)
     # A dry run reads nothing, so it shows what was sent; the live call sends only
     # what differs from the stored dashboard.
     name = prepared.name if prepared is not None else item.name
@@ -280,12 +394,15 @@ def dry_run_note(_op: WriteOperation, items: list[BaseModel], _prepared: object)
         return " ".join([UPDATE_PATH_NOTE, *([UPDATE_CONFIG_NOTE] if item.touches_config else [])])
     if not isinstance(item, DashboardCreate):
         return None
-    if item.project_id is None and item.project_name:
-        return (
+    notes: list[str] = []
+    if getattr(item, "project_id", None) is None and getattr(item, "project_name", None):
+        notes.append(
             "project_name is resolved to the project's UUID at execution; the live body "
             "will carry that id."
         )
-    return None
+    if item.widgets:
+        notes.append("The projects and experiments the widgets name are checked at execution.")
+    return " ".join(notes) or None
 
 
 def decorate_update(
@@ -330,4 +447,5 @@ __all__ = [
     "models",
     "prepare_create",
     "prepare_update",
+    "validate_widgets",
 ]

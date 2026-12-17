@@ -875,8 +875,8 @@ backend response.
 | `agent_insights_issue.reopen` | Put a resolved or closed Diagnostics issue back on the open list. |
 | `annotation_queue.create` | Create a project's annotation queue, optionally with a custom annotator view and an automation that routes matching traces or threads in. |
 | `annotation_queue.update` | Change an annotation queue; set, replace or clear its annotator view; replace, stop or restart its automation. |
-| `dashboard.create` | Create a workspace or project dashboard, with its sections. |
-| `dashboard.update` | Change a dashboard: name, description, sections; move, resize, retitle or remove any widget. |
+| `dashboard.create` | Create a workspace or project dashboard, with its sections and built-in widgets. |
+| `dashboard.update` | Change a dashboard: name, description, sections; add or edit built-in widgets; move, resize or remove any widget. |
 
 ```python
 write(

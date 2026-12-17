@@ -1,0 +1,56 @@
+{
+  "version": 4,
+  "sections": [
+    {
+      "id": "s-1",
+      "title": "Overview",
+      "widgets": [
+        {
+          "id": "w-l",
+          "type": "experiment_leaderboard",
+          "title": "L",
+          "config": {
+            "maxRows": 10
+          }
+        },
+        {
+          "id": "w-t",
+          "type": "text_markdown",
+          "title": "T",
+          "config": {
+            "content": "x"
+          }
+        },
+        {
+          "id": "w-s",
+          "type": "experiments_feedback_scores",
+          "title": "S",
+          "config": {}
+        }
+      ],
+      "layout": [
+        {
+          "i": "w-l",
+          "x": 0,
+          "y": 0,
+          "w": 6,
+          "h": 6
+        },
+        {
+          "i": "w-t",
+          "x": 0,
+          "y": 6,
+          "w": 2,
+          "h": 4
+        },
+        {
+          "i": "w-s",
+          "x": 2,
+          "y": 6,
+          "w": 2,
+          "h": 4
+        }
+      ]
+    }
+  ]
+}

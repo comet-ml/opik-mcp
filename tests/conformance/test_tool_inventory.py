@@ -141,6 +141,10 @@ from opik_mcp.server import mcp
 #   23,978  OPIK-9266 PR 3, create and update: `dashboard.create` and
 #           `dashboard.update` join the write and schema enums and the write
 #           description. +273 bytes (write +235, schema +38).
+#   24,013  OPIK-9266 PR 4, the five widgets: the two descriptions say
+#           widgets are added and edited; the fields sit behind schema().
+#           +35 bytes. The `write` description's dashboard lines start past
+#           the 2,048-character cut some hosts apply.
 #
 # The ceiling used to sit ~400 bytes above the measurement. That proved to be
 # the wrong slack: it was hit three times inside one ticket, and each time the
