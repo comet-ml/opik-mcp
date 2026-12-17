@@ -177,6 +177,8 @@ def test_setup_sentry_initializes_and_binds_scope(monkeypatch: pytest.MonkeyPatc
     # No performance tracing — Sentry is purely for error events here.
     assert kwargs["traces_sample_rate"] == 0.0
     assert kwargs["send_default_pii"] is False
+    # Locals would carry trace and prompt text out of the deployment.
+    assert kwargs["include_local_variables"] is False
     assert callable(kwargs["before_send"])
 
     tags = dict(tag_calls)

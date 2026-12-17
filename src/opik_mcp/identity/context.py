@@ -48,6 +48,11 @@ inbound_authorization: ContextVar[str | None] = ContextVar("inbound_authorizatio
 # any downstream call. ``None`` means "fall back to settings.comet_workspace".
 inbound_workspace: ContextVar[str | None] = ContextVar("inbound_workspace", default=None)
 
+# Opik UI address the inbound request came in on (scheme, host and path prefix
+# from the proxy headers), set only under OPIK_MCP_AUTH=none with no public URL
+# configured. Used for links alone; it never routes a request.
+inbound_ui_base: ContextVar[str | None] = ContextVar("inbound_ui_base", default=None)
+
 # OAuth-authorized workspace *name*, resolved from the opaque bearer via
 # ``identity.oauth.introspect_oauth_token`` (the same call that validates it).
 # Consumed ONLY for display: the instructions blob (``instructions.

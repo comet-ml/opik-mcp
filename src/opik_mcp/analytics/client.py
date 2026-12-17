@@ -25,6 +25,7 @@ from opik_mcp.analytics.identity import (
     get_install_id,
     install_id_kind,
 )
+from opik_mcp.analytics.installation import OpikInstallation
 from opik_mcp.config import (
     DEFAULT_WORKSPACE,
     Settings,
@@ -77,6 +78,7 @@ class AnalyticsClient:
                 pool=settings.opik_mcp_analytics_total_timeout_s,
             )
         )
+        self._installation = OpikInstallation(settings, self._http)
         self._queue: queue.Queue[Any] = queue.Queue(maxsize=max_queue_size)
         self._worker: threading.Thread | None = None
         self._closed = False
@@ -182,9 +184,26 @@ class AnalyticsClient:
             try:
                 if event is _QUEUE_SENTINEL:
                     return
+                # Here and not in _build_event: it can call Opik, and a tool call
+                # must not wait for that.
+                self._stamp_installation_id(event)
                 self._dispatch_with_retry(event)
             finally:
                 self._queue.task_done()
+
+    def _stamp_installation_id(self, event: dict[str, object]) -> None:
+        installation_id = self._installation.id()
+        properties = event["event_properties"]
+        if installation_id is None or not isinstance(properties, dict):
+            return
+        # With no sign-in, ``user_id`` holds the install id.
+        if properties["user_id_kind"] == "install_id":
+            event["user_id"] = installation_id
+        properties["install_id"] = installation_id
+        properties["install_id_kind"] = "opik"
+        if "install_id_freshly_generated" in properties:
+            # It was about the id file, and a new container is not a new install.
+            properties["install_id_freshly_generated"] = "false"
 
     def _dispatch_with_retry(self, event: dict[str, Any]) -> None:
         """POST one event, retrying transient failures per ``_retry_backoff_s``.
@@ -261,6 +280,8 @@ class AnalyticsClient:
             # Tells comet-stats to mark `on_prem=False` and skip IP enrichment;
             # matches the `OLLIE_SOURCE` / opik.sh convention.
             common["source"] = self._settings.opik_mcp_analytics_source
+        if self._settings.opik_mcp_deployment:
+            common["deployment"] = self._settings.opik_mcp_deployment
         # Process-stable Opik destination class (computed once in __init__),
         # stamped on every event so BI can split cloud / self-hosted without
         # joining back to server_started.

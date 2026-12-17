@@ -96,7 +96,7 @@ def oauth_configured(settings: Settings) -> str:
 
 def dns_rebinding_protection(settings: Settings) -> str:
     """bool-string: is the Host/Origin DNS-rebinding guard enabled?"""
-    return str(settings.opik_mcp_dns_rebinding_protection).lower()
+    return str(settings.dns_rebinding_protection_enabled).lower()
 
 
 def allowed_hosts_is_default(settings: Settings) -> str:

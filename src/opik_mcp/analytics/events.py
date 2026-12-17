@@ -315,7 +315,11 @@ UserIdKind = Literal["comet_user", "install_id"]
 # ``install_id_kind = 'fallback'`` or it is silently reporting an aggregate as an
 # individual. ``install_id`` itself is unchanged, so no existing tile moves until
 # it opts in.
-InstallIdKind = Literal["file", "fallback"]
+#
+# "opik" is the id of the open-source Opik this server belongs to, the one its
+# backend reports under (``installation.OpikInstallation``). It survives container
+# restarts and read-only file systems, where "file" and "fallback" do not.
+InstallIdKind = Literal["file", "fallback", "opik"]
 
 # ``identity_lookup``: why ``user_id_kind`` came out the way it did. Exists because
 # "anonymous" has two causes that must not be added together, and which were

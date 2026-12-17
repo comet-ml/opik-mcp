@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import re
 from functools import lru_cache
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal, Self
 from urllib.parse import urlparse
 from uuid import UUID
 
-from pydantic import AliasChoices, Field, field_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from opik_mcp.error_kinds import ErrorKind
@@ -90,7 +90,13 @@ class MissingConfigError(RuntimeError):
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(extra="ignore", case_sensitive=False, populate_by_name=True)
+    model_config = SettingsConfigDict(
+        extra="ignore",
+        case_sensitive=False,
+        populate_by_name=True,
+        # A refused config is logged; its values include the API key.
+        hide_input_in_errors=True,
+    )
 
     opik_api_key: str | None = None
     # Workspace name. OPIK_WORKSPACE is the primary env var (matches the Opik
@@ -179,14 +185,60 @@ class Settings(BaseSettings):
 
     opik_mcp_reload: bool = False
 
+    # "none" serves HTTP requests that carry no Authorization header and forwards
+    # them to Opik without one. Only for open-source Opik, whose backend has no
+    # auth: anyone who can reach the server reaches the data, as with its REST API.
+    opik_mcp_auth: Literal["required", "none"] = "required"
+
+    # The Opik UI address users open, such as https://opik.example.com, for links.
+    # Unset with OPIK_MCP_AUTH=none, links follow the address each request came in on.
+    opik_mcp_public_ui_url: str | None = None
+
+    # Stamped on every analytics event as ``deployment`` when set, to tell events of
+    # a packaged install apart (the open-source Opik stack sets "oss-hosted").
+    opik_mcp_deployment: str | None = None
+
     @field_validator("opik_mcp_http_path", mode="before")
     @classmethod
-    def _require_leading_slash(cls, v: Any) -> Any:
+    def _require_leading_slash(cls, v: object) -> object:
         # Starlette routes must be absolute; fail loudly at startup rather than
         # mount the transport at a path no client can reach.
         if isinstance(v, str) and v and not v.startswith("/"):
             raise ValueError(f"OPIK_MCP_HTTP_PATH must start with '/': got {v!r}")
         return v
+
+    @field_validator("opik_mcp_public_ui_url")
+    @classmethod
+    def _require_absolute_ui_url(cls, value: str | None) -> str | None:
+        if not value:
+            return None
+        parsed = urlparse(value)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise ValueError("OPIK_MCP_PUBLIC_UI_URL must start with http:// or https://")
+        return value
+
+    @model_validator(mode="after")
+    def _no_auth_excludes_oauth(self) -> Self:
+        # Without this, a config that copies the open-source values next to an
+        # Authorization Server would serve every unauthenticated caller.
+        if self.opik_mcp_auth == "none" and self.opik_mcp_as_url:
+            raise ValueError(
+                "OPIK_MCP_AUTH=none cannot be combined with OPIK_MCP_AS_URL: unset one of them"
+            )
+        # Every anonymous caller would act with this key.
+        if self.opik_mcp_auth == "none" and self.opik_api_key:
+            raise ValueError(
+                "OPIK_MCP_AUTH=none cannot be combined with OPIK_API_KEY: unset one of them"
+            )
+        return self
+
+    @property
+    def dns_rebinding_protection_enabled(self) -> bool:
+        # With no auth, the server cannot know the hosts users reach it by (a server
+        # IP, any domain), so it checks Host only against a list someone wrote.
+        if self.opik_mcp_auth == "none" and "opik_mcp_allowed_hosts" not in self.model_fields_set:
+            return False
+        return self.opik_mcp_dns_rebinding_protection
 
     @property
     def allowed_hosts_list(self) -> list[str]:
