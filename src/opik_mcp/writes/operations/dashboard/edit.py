@@ -8,7 +8,7 @@ import time
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import cast
+from typing import Final, cast
 
 from opik_mcp.client.protocols import DashboardKind
 from opik_mcp.read_list.entities.dashboard.structure import CURRENT_CONFIG_VERSION
@@ -38,8 +38,11 @@ from opik_mcp.writes.operations.dashboard.widgets import (
     references,
     stored_config,
     unused_filter_lists,
+    waits_for_a_percentile,
 )
 from opik_mcp.writes.operations.dashboard.wording import CUSTOM_WIDGETS_COMING_SOON
+
+_DECIDES_THE_WAIT: Final = ("metricType", "breakdown", "durationMetrics")
 
 
 @dataclass
@@ -56,6 +59,23 @@ class EditResult:
     """Per widget id, the config fields a new metric or run pick reset, as the editor does."""
     notes: list[str] = field(default_factory=list)
     """What the call asked for that took effect differently; never a change by itself."""
+
+    def note_waiting_breakdown(
+        self,
+        title: object,
+        config: Mapping[str, object],
+        stored: Mapping[str, object] | None = None,
+    ) -> None:
+        """Said when the call makes the chart wait, not on every later edit of it."""
+        if stored is not None and all(
+            stored.get(key) == config.get(key) for key in _DECIDES_THE_WAIT
+        ):
+            return
+        if waits_for_a_percentile(config):
+            self.notes.append(
+                f"widget {title!r}: its breakdown applies once one durationMetrics percentile "
+                "is picked; until then the chart shows no breakdown"
+            )
 
 
 @dataclass(frozen=True)
@@ -515,9 +535,14 @@ def _apply_content(
         except EditRefused as error:
             raise error.under(where) from error
         widget["config"] = config
+        result.note_waiting_breakdown(
+            change.title or widget.get("title"), config, stored=stored_config_
+        )
         if resets:
             result.resets[widget.get("id")] = resets
-        result.references.append((f"{where}.config", references(config)))
+        result.references.append(
+            (f"{where}.config", references(config).without(references(stored_config_)))
+        )
     if change.title is not None:
         widget["title"] = change.title
     # A missing, null or empty subtitle all show nothing, so none of them replaces another.
@@ -671,6 +696,7 @@ def _add_widget(
         "config": config,
     }
     result.references.append((f"{where}.config", references(config)))
+    result.note_waiting_breakdown(new.title, config)
     return _Placement(
         target=target,
         widget_id=widget_id,
@@ -814,9 +840,11 @@ def describe_changes(
         label = _widget_label(widget, shared)
         if widget_id not in old_widgets:
             at = f" at x {place.get('x')}, y {place.get('y')}" if place else ""
-            lines.append(
-                f"widget {label} ({widget.get('type')}) added to {section.get('title')!r}{at}"
+            named_by_id = label.endswith(f"{widget_id})") or label == repr(widget_id)
+            kind_and_id = (
+                widget.get("type") if named_by_id else f"{widget.get('type')}, id {widget_id}"
             )
+            lines.append(f"widget {label} ({kind_and_id}) added to {section.get('title')!r}{at}")
             continue
         parts = _widget_changes(
             old_widgets[widget_id],

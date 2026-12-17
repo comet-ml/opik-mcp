@@ -81,7 +81,7 @@ dashboard link of either kind, or a name.
 - `sections` are titles in order, each its own; the default is one section,
   Overview, as the UI makes. `widgets` take the same form as a new widget in
   an update. The answer has the link and `changed`, one line per widget added
-  with its place.
+  with its type, id and place.
 
 `write('dashboard.update', …)` changes a dashboard by id, its UUID only: a
 name, link or opik:// URI is refused saying to find the id with
@@ -161,10 +161,10 @@ the live request differs from the preview:
 an update always says the path shown is a workspace dashboard's and a project's
 is known only once the dashboard is read; one that touches sections or widgets
 also says the live body carries the whole config with the change applied, and
-that ids, sections, overlaps and the config fields of existing widgets are
-checked when it is sent. A create says a `project_name` becomes the project's
-id, and that the projects and experiments its widgets name are checked when it
-is sent.
+that ids, sections, overlaps, the config fields of existing widgets and the
+rules that depend on the dashboard's kind are checked when it is sent. A
+create says a `project_name` becomes the project's id, and that the projects
+and experiments its widgets name are checked when it is sent.
 
 ### Widgets
 
@@ -185,7 +185,15 @@ returns every field of each type with an example.
   duration or time column `=`, `>`, `>=`, `<`, `<=`; tags `contains`); the
   schema offers only operators some column takes. A number, cost, duration or
   score column takes a finite number, a time column an ISO 8601 time, and a
-  value of only spaces is no value. Picks (`feedbackScores`,
+  value of only spaces is no value. A `custom` filter's key is a path into the
+  input or output, as the UI's `CUSTOM_FILTER_VALIDATION_REGEXP` takes it
+  (`filter_key_invalid`), and a span `type` filter takes `general`, `tool`,
+  `llm` or `guardrail`. These two apply to rows a call adds or changes: a
+  stored row sent back unchanged, in any form, is kept. A leaderboard's `selectedColumns` are its editor's
+  fixed columns, `feedback_scores.<name>`, `experiment_scores.<name>` or
+  `metadata.<key>`. The score names, usage keys and leaderboard columns
+  point at `read('project', …)` or `list('experiment')` for their values.
+  Picks (`feedbackScores`,
   `durationMetrics`, `usageMetrics`) name each item once, and `rankingMetric`
   is `feedback_scores.<name>` or `experiment_scores.<name>`. A value is stored
   as the UI stores what was typed, as text: `2` as `"2"`, `true` as `"true"`.
@@ -222,8 +230,18 @@ returns every field of each type with an example.
   dashboard code. Outside a config, a value of the wrong type (text for a
   number, a list for an object) gets Pydantic's own code (`string_type`,
   `list_type`, …), which no write operation lists; inside a config, and for a
-  config that is not an object, it is `config_value_invalid`. A refusal
-  repeats at most 64 characters of what was sent. A new widget without a `type` is
+  config that is not an object, it is `config_value_invalid`. Inside a
+  widget's config, a refusal repeats at most 64 characters of any value, key
+  or name that was sent, and lists at most five of them; outside it (section
+  and widget ids, a widget's type, a filter's field, a stats card's metric,
+  experiment ids, unknown fields of the call itself) the sent text is
+  repeated as sent. A config refusal names the full path of each problem (a filter row by
+  its place in the list) and lists up to five independent ones per widget
+  config, on a create as on an edit, with a count of the rest; a value no
+  member of a field's type takes is one problem (a list of non-text items is
+  one per item), unknown top-level fields are one, an unknown nested key lists
+  the fields of the object it is in, and a project name sent as `projectId` or
+  `projectIds` points at `list('project')`. A new widget without a `type` is
   `widget_type_missing`, naming the five types; a `type` sent alone for an
   existing widget is `widget_type_fixed`.
 - `experiment_ids` takes `=` or `in`, stored as the UI's `=`; `dataset_id`
@@ -236,8 +254,9 @@ returns every field of each type with an example.
   is a choice, and `allProjects: false` or an empty `projectIds` beside a real
   choice is none, so a read's config, with its project edited, can be sent
   back as is; two real choices are refused (`project_choice_conflict`). A
-  `projectId` is stored as `projectIds: [id]` with `allProjects: false`, and
-  `changed` lists those keys. On a project's dashboard the page shows its own
+  `projectId` is stored as `projectIds: [id]` with `allProjects: false`, a
+  project named twice in `projectIds` is stored once, and `changed` lists those
+  keys. On a project's dashboard the page shows its own
   project whatever a widget stores (`resolveProjectSelection` pins to the
   runtime project), so a widget there may name another project or
   `allProjects` without effect.
@@ -265,7 +284,23 @@ returns every field of each type with an example.
   `changed` names them as reset.
 - A feedback-score, duration or token-usage chart breaks down one series only:
   a breakdown needs exactly one pick of that kind
-  (`breakdown_needs_one_pick`), as the editor clears it otherwise.
+  (`breakdown_needs_one_pick`), as the editor clears it otherwise. A duration
+  chart with a breakdown and no percentile is taken, since the UI's own Trace
+  duration chart is stored that way: the chart draws without the breakdown
+  until one percentile is picked, and the answer says so when the call sets
+  the metric, the breakdown or the percentiles. That line is a note: it never
+  makes a call that changes nothing into a change. A breakdown's
+  `subMetric` is not taken from the caller: the chart sets it from the single
+  pick at query time, and a stored one stays as stored.
+- A stats card's `total_estimated_cost`, `usage.*`, `tags` and
+  `feedback_scores.<name>` are averages per trace, or per span with source
+  spans, and with source traces `span_count` and `llm_span_count` are averages
+  per trace; `total_estimated_cost_sum` and the other counts are totals;
+  `SPAN_TOKEN_USAGE` totals one usage key over spans and is the only card
+  metric across several projects. The schema says which is which.
+- The projects and experiments a call checks are the ones it adds: a widget
+  whose stored filter names a deleted record can still be edited. The
+  experiments are looked up in one call.
 - The editors' pairings are one function, `violations(type, config, kind)`,
   which lists every one a whole config breaks, each with the config keys that
   decide it (a chart's breakdown: `metricType` and `breakdown`; a chart's
@@ -299,7 +334,8 @@ returns every field of each type with an example.
   one, or sending a `config` for one (an empty one too; `null` means none
   sent), is refused with one fixed sentence:
   "Custom widgets are coming soon to Opik MCP. For now, create and edit them
-  with Ollie in Opik."
+  with Ollie in Opik." The schema does not offer the custom types; they are
+  taken in only to be refused with that sentence.
 
 ### Layout
 
@@ -358,8 +394,8 @@ A section's layout is the UI's six-column grid.
 
 - The surface grows only by the entity and operation names and a clause each
   on `read`, `list` and `write`; the widget fields sit behind `schema()`.
-- `schema('dashboard.create')` answers about 12 KB and
-  `schema('dashboard.update')` about 14 KB, sent as compact JSON. A new
+- `schema('dashboard.create')` answers about 12.6 KB and
+  `schema('dashboard.update')` about 14.5 KB, sent as compact JSON. A new
   widget is one shape whose `allOf` names the config each type takes, and the
   schema carries no per-property titles.
 - A read of a dashboard with nine chart and stat widgets is about 1,300
