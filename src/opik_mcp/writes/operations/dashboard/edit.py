@@ -8,7 +8,7 @@ import time
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import cast
+from typing import Final, cast
 
 from opik_mcp.client.protocols import DashboardKind
 from opik_mcp.read_list.entities.dashboard.structure import CURRENT_CONFIG_VERSION
@@ -38,8 +38,11 @@ from opik_mcp.writes.operations.dashboard.widgets import (
     references,
     stored_config,
     unused_filter_lists,
+    waits_for_a_percentile,
 )
 from opik_mcp.writes.operations.dashboard.wording import CUSTOM_WIDGETS_COMING_SOON
+
+_DECIDES_THE_WAIT: Final = ("metricType", "breakdown", "durationMetrics")
 
 
 @dataclass
@@ -54,6 +57,25 @@ class EditResult:
     """What each new or changed config names that must exist, by its field path."""
     resets: dict[object, list[str]] = field(default_factory=dict)
     """Per widget id, the config fields a new metric or run pick reset, as the editor does."""
+    notes: list[str] = field(default_factory=list)
+    """What the call asked for that took effect differently; never a change by itself."""
+
+    def note_waiting_breakdown(
+        self,
+        title: object,
+        config: Mapping[str, object],
+        stored: Mapping[str, object] | None = None,
+    ) -> None:
+        """Said when the call makes the chart wait, not on every later edit of it."""
+        if stored is not None and all(
+            stored.get(key) == config.get(key) for key in _DECIDES_THE_WAIT
+        ):
+            return
+        if waits_for_a_percentile(config):
+            self.notes.append(
+                f"widget {title!r}: its breakdown applies once one durationMetrics percentile "
+                "is picked; until then the chart shows no breakdown"
+            )
 
 
 @dataclass(frozen=True)
@@ -90,6 +112,9 @@ class _Board:
             section["layout"] = objects(section.get("layout"))
         self.sections = sections
         self.touched: set[int] = set()
+        self.packed_up: list[tuple[str, int, int]] = []
+        """Each widget asked for below the others: its id, the row asked and the row it sits
+        at; said in the answer, never a change by itself."""
 
     def section_by_id(self, section_id: str) -> Json | None:
         return next((section for section in self.sections if section.get("id") == section_id), None)
@@ -184,12 +209,6 @@ def _end_titles(board: _Board, update: DashboardUpdate, removed: frozenset[objec
             named.add(change.id)
         if change.id is None:
             titles[("new", index)] = change.title
-        elif board.section_by_id(change.id) is None:
-            raise EditRefused(
-                f"{where}.id",
-                message=f"No section with id {change.id!r}. Its sections: {board.section_names()}.",
-                code="section_not_found",
-            )
         elif change.id in removed:
             raise EditRefused(
                 f"{where}.id",
@@ -296,10 +315,17 @@ def _remove_sections(board: _Board, section_ids: list[str], result: EditResult) 
         section = board.section_by_id(section_id)
         if section is None:
             continue
-        for widget in objects(section.get("widgets")):
-            result.removed_widgets.append(
-                _removed(section, widget=widget, entry=_layout_entry(section, widget.get("id")))
-            )
+        # Listed, not returned whole: the call named the section, not its widgets,
+        # and their configs would make the answer as long as the section.
+        result.removed_widgets += [
+            {
+                "section": section.get("title"),
+                "id": widget.get("id"),
+                "type": widget.get("type"),
+                "title": widget.get("title"),
+            }
+            for widget in objects(section.get("widgets"))
+        ]
         result.removed_sections.append({"id": section.get("id"), "title": section.get("title")})
         board.sections.remove(section)
     if not board.sections:
@@ -444,30 +470,25 @@ def _bottom(entry: Json) -> int:
 def _check_asked_held(
     board: _Board, asked: list[_Placement], placing: Mapping[str, _Placement]
 ) -> None:
-    """After compaction every asked-for place must still hold: an exact position is
-    taken or refused, never moved."""
+    """After compaction every asked-for place must still hold, except that a widget asked
+    for below the others sits where the grid packs it, and the answer says so; a place
+    another change pushes a widget into is refused."""
     for placement in asked:
         x, y = cast("tuple[int, int]", placement.position)
         final = _layout_entry(placement.target, placement.widget_id)
         if final is None or final.get("y") == y:
             continue
         final_y = final.get("y")
-        floated = isinstance(final_y, int) and final_y < y
-        in_the_way = [] if floated else overlapping(placement.entry_at(x, y), _others(placement))
-        if in_the_way:
-            raise EditRefused(
-                f"{placement.where}.position",
-                message=f"Widget {placement.named()} cannot stay at x {x}, y {y}: the other "
-                f"changes in this call push {_names(board, in_the_way, placing)} into that "
-                f"place. Ask for y {final_y}, or leave position out.",
-                code="widgets_overlap",
-            )
+        if isinstance(final_y, int) and final_y < y:
+            board.packed_up.append((placement.widget_id, y, final_y))
+            continue
+        in_the_way = overlapping(placement.entry_at(x, y), _others(placement))
         raise EditRefused(
             f"{placement.where}.position",
-            message=f"Widget {placement.named()} at x {x}, y {y} would float up to y "
-            f"{final_y}: the grid packs widgets upward, so nothing holds it lower. Ask for y "
-            f"{final_y}, or leave position out.",
-            code="position_out_of_range",
+            message=f"Widget {placement.named()} cannot stay at x {x}, y {y}: the other "
+            f"changes in this call push {_names(board, in_the_way, placing)} into that "
+            f"place. Ask for y {final_y}, or leave position out.",
+            code="widgets_overlap",
         )
 
 
@@ -514,9 +535,14 @@ def _apply_content(
         except EditRefused as error:
             raise error.under(where) from error
         widget["config"] = config
+        result.note_waiting_breakdown(
+            change.title or widget.get("title"), config, stored=stored_config_
+        )
         if resets:
             result.resets[widget.get("id")] = resets
-        result.references.append((f"{where}.config", references(config)))
+        result.references.append(
+            (f"{where}.config", references(config).without(references(stored_config_)))
+        )
     if change.title is not None:
         widget["title"] = change.title
     # A missing, null or empty subtitle all show nothing, so none of them replaces another.
@@ -670,6 +696,7 @@ def _add_widget(
         "config": config,
     }
     result.references.append((f"{where}.config", references(config)))
+    result.note_waiting_breakdown(new.title, config)
     return _Placement(
         target=target,
         widget_id=widget_id,
@@ -749,8 +776,33 @@ def _widget_changes(
 
 
 def _widget_label(widget: Json, shared_titles: set[object]) -> str:
+    """How every line of an answer names a widget: by its title, with its id when another
+    widget has that title, and by its id alone when it has none."""
     title = widget.get("title")
+    if not title:
+        return repr(widget.get("id"))
     return f"{title!r} ({widget.get('id')})" if title in shared_titles else repr(title)
+
+
+def _shared_titles(before: Mapping[str, object], after: Mapping[str, object]) -> set[object]:
+    ids_by_title: dict[object, set[object]] = {}
+    for widgets in (_widgets_by_id(before), _widgets_by_id(after)):
+        for widget_id, (_, widget, _) in widgets.items():
+            ids_by_title.setdefault(widget.get("title"), set()).add(widget_id)
+    return {title for title, ids in ids_by_title.items() if len(ids) > 1}
+
+
+def _packed_up_lines(
+    board: _Board, before: Mapping[str, object], after: Mapping[str, object]
+) -> list[str]:
+    shared = _shared_titles(before, after)
+    widgets = _widgets_by_id(after)
+    return [
+        f"widget {_widget_label(widgets[widget_id][1], shared)}: asked for y {asked}, sits at "
+        f"y {sits}, since the grid packs widgets upward"
+        for widget_id, asked, sits in board.packed_up
+        if widget_id in widgets
+    ]
 
 
 def describe_changes(
@@ -782,19 +834,17 @@ def describe_changes(
         if sid not in new_sections
     ]
     old_widgets, new_widgets = _widgets_by_id(before), _widgets_by_id(after)
-    ids_by_title: dict[object, set[object]] = {}
-    for widgets in (old_widgets, new_widgets):
-        for widget_id, (_, widget, _) in widgets.items():
-            ids_by_title.setdefault(widget.get("title"), set()).add(widget_id)
-    shared = {title for title, ids in ids_by_title.items() if len(ids) > 1}
+    shared = _shared_titles(before, after)
     for widget_id, now in new_widgets.items():
         section, widget, place = now
         label = _widget_label(widget, shared)
         if widget_id not in old_widgets:
             at = f" at x {place.get('x')}, y {place.get('y')}" if place else ""
-            lines.append(
-                f"widget {label} ({widget.get('type')}) added to {section.get('title')!r}{at}"
+            named_by_id = label.endswith(f"{widget_id})") or label == repr(widget_id)
+            kind_and_id = (
+                widget.get("type") if named_by_id else f"{widget.get('type')}, id {widget_id}"
             )
+            lines.append(f"widget {label} ({kind_and_id}) added to {section.get('title')!r}{at}")
             continue
         parts = _widget_changes(
             old_widgets[widget_id],
@@ -812,6 +862,20 @@ def describe_changes(
     return lines
 
 
+def _sections_by_id(board: _Board, update: DashboardUpdate) -> DashboardUpdate:
+    """The update with each renamed section named by its id, whether it was sent by its id or
+    by a title one section has."""
+    if not update.sections:
+        return update
+    changes = []
+    for index, change in enumerate(update.sections):
+        if change.id is not None and board.section_by_id(change.id) is None:
+            found = board.section_for(change.id, where=f"sections[{index}].id", removed=frozenset())
+            change = change.model_copy(update={"id": found.get("id")})
+        changes.append(change)
+    return update.model_copy(update={"sections": changes})
+
+
 def apply_update(
     config: Mapping[str, object], update: DashboardUpdate, *, kind: DashboardKind
 ) -> EditResult:
@@ -819,6 +883,7 @@ def apply_update(
     or ``EditRefused``."""
     board = _Board(config)
     result = EditResult(config=board.config)
+    update = _sections_by_id(board, update)
     removed_sections, _ = _resolve(board, update)
     _remove_widgets(board, list(update.remove_widgets or []), result)
     _apply_sections(board, update)
@@ -856,6 +921,7 @@ def apply_update(
     result.changed.extend(
         describe_changes(config, after=board.config, resets=result.resets, kind=kind)
     )
+    result.notes.extend(_packed_up_lines(board, config, board.config))
     board.config["lastModified"] = int(time.time() * 1000)
     return result
 
@@ -883,6 +949,7 @@ def new_config(
         ],
     )
     result.changed.extend(describe_changes(empty, after=board.config, kind=kind))
+    result.notes.extend(_packed_up_lines(board, empty, board.config))
     board.config["lastModified"] = int(time.time() * 1000)
     return result
 

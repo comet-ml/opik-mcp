@@ -26,8 +26,9 @@ widget, but they are created, and their config edited, with Ollie in Opik.
   list endpoint already returns.
 - The page ends with the template of a row's UI link, chosen by the page's
   kind: a workspace dashboard opens at the workspace address even when its
-  record names a project. A workspace page also says that a project's
-  dashboards are listed with `project_name`.
+  record names a project. A workspace page, empty or not, also says it holds
+  workspace dashboards only and that a project's are listed with
+  `project_name`.
 
 `read('dashboard', id)` takes a UUID, `opik://dashboards/<id>`, a pasted
 dashboard link of either kind, or a name.
@@ -37,23 +38,30 @@ dashboard link of either kind, or a name.
   project path, then looks up the project's name: up to three calls. A miss on
   both is one "not found" with the `list` call to use. A list row is the whole
   record, so a name that matches one dashboard is read from the search's row:
-  one call for a workspace name, three with `project_name` or in the
-  one-project fallback. The root passes what a search learned to the fetch
-  through a candidate's `fetch_args`. The project's stored name goes with a
-  row only when the row belongs to the project searched (the backend's project
-  list also returns dashboards that have no project); otherwise the fetch looks
-  it up, so a name read answers exactly as an id read does.
-- A name is looked up among the workspace's dashboards, or the project's when
-  the call names one. With no project named and no workspace match, a
-  workspace with exactly one project is searched there, and a miss there names
-  both places searched and the project's id. Otherwise the miss says to pass
-  the project; a read never searches every project. Several
-  matches come back as candidates to retry by id.
-- The answer is the structure only: name, description, kind, project, created
-  and updated time and user, `config_version`, and each section with its
-  widgets. A widget is returned as stored (`id`, `type`, `title`, `config`,
-  any other key) with its `layout` entry `{x, y, w, h}`. No widget value is
-  computed and no query runs; a custom widget shows its stored config only.
+  two or three calls, the two searches (with a project, the one search and
+  resolving a `project_name`), then one more for the project's name when the
+  dashboard names a project. The root passes what
+  a search learned to the fetch through a candidate's `fetch_args`, and the
+  fetch looks the project's name up from the row's own project, so a name read
+  answers exactly as an id read does.
+- A name is looked up among the project's dashboards when the call names one.
+  Otherwise two calls search the workspace's dashboards and every project's
+  (the backend lists them without a `project_id`), and a miss names both
+  places searched. Each search takes up to 100 matches, since the backend
+  lists the newest first and names share prefixes. A name matched exactly,
+  ignoring case, wins wherever it sits; several exact matches, the same name in
+  the workspace and a project included, come back as candidates and nothing
+  else. With no exact match, every match is a candidate, and a search that
+  holds more matches than it returned says how many there are and shows the
+  newest ten. A candidate from a search of every place says where it is:
+  `workspace`, `project <id>`, or no project.
+- The answer is the structure: name, description, kind, project,
+  created and updated time and user, `config_version`, and each section with
+  its widgets. A widget is returned as stored (`id`, `type`, `title`,
+  `config`, any other key) with its `layout` entry `{x, y, w, h}`. No widget
+  value is computed and no query runs; a custom widget shows its stored config
+  only. The configs stay in the default read: for nine chart and stat widgets
+  they are about 200 of 1,300 tokens, and an edit needs them.
 - A config is returned as stored, with a `configNote` that says what the Opik
   UI does with it on open (`migrateDashboardConfig`): one with no version or a
   whole version below 4 is an older format it upgrades; one that is not an
@@ -73,7 +81,7 @@ dashboard link of either kind, or a name.
 - `sections` are titles in order, each its own; the default is one section,
   Overview, as the UI makes. `widgets` take the same form as a new widget in
   an update. The answer has the link and `changed`, one line per widget added
-  with its place.
+  with its type, id and place.
 
 `write('dashboard.update', …)` changes a dashboard by id, its UUID only: a
 name, link or opik:// URI is refused saying to find the id with
@@ -83,9 +91,9 @@ every value the dashboard already has, is refused (`update_empty`) and sends
 nothing. An empty `description` clears the stored one.
 
 - `name`, `description`.
-- `sections`: an entry with an `id` renames that section, one without adds a
-  section. `remove_sections` removes sections and their widgets. The last
-  section cannot be removed.
+- `sections`: an entry with an `id` renames that section, named by its id or
+  a title one section has; one without adds a section. `remove_sections`
+  removes sections and their widgets. The last section cannot be removed.
 - `widgets`: an entry with an `id` changes that widget: its `section` (move),
   `size`, `position`, `title`, `subtitle`, or a partial `config` whose fields
   replace the stored ones. An entry without an `id` is a new widget of one of
@@ -102,6 +110,10 @@ nothing. An empty `description` clears the stored one.
   widget named twice, or both changed and removed, is refused
   (`widget_repeated`). Removing an id the stored config repeats removes every
   copy, and `removed_widgets` lists each.
+- Every change to one dashboard goes in one call, and
+  `schema('dashboard.update')` says so: two calls on the same dashboard at once
+  both read it and the second overwrites the first. One call takes any number
+  of changes.
 
 The call is resolved against the state it ends in. What an update does, in
 order:
@@ -132,22 +144,27 @@ added, renamed or removed; per widget its section, title, subtitle (set or
 cleared), the config fields the call changed apart from those a new metric or
 run pick reset as the editor does, its size and its place after compaction,
 including a neighbour a resize pushed, or the place a widget stored without one
-was given; a title two widgets share is followed by the widget's id),
-`removed_widgets` with each removed widget's full settings,
-its layout entry and section, `removed_sections`, and a note to reload the
+was given; a title two widgets share is followed by the widget's id), after
+it a line for each widget asked for below the others with the row it sits at
+(a note only: a call whose widgets all pack back to where they were changes
+nothing and is `update_empty`), `removed_widgets` with each widget
+`remove_widgets` named in full (settings, layout entry and section) and each
+widget of a removed section by section, id, type and title,
+`removed_sections`, and a note to reload the
 dashboard if it is open in a browser. A dry run makes no read. It checks the
 input, including every size and column, and each new widget as a create
 checks it on either kind of dashboard. It does not check a widget's section or
 row, whether a widget covers another (two new widgets at one place included),
 an existing widget's size against its type's minimum, or a config edit of an
-existing widget, since those need the stored dashboard. Its note says where the live request differs from the preview:
+existing widget, since those need the stored dashboard. Its note says where
+the live request differs from the preview:
 an update always says the path shown is a workspace dashboard's and a project's
 is known only once the dashboard is read; one that touches sections or widgets
 also says the live body carries the whole config with the change applied, and
-that ids, sections, overlaps and the config fields of existing widgets are
-checked when it is sent. A create says a `project_name` becomes the project's
-id, and that the projects and experiments its widgets name are checked when it
-is sent.
+that ids, sections, overlaps, the config fields of existing widgets and the
+rules that depend on the dashboard's kind are checked when it is sent. A
+create says a `project_name` becomes the project's id, and that the projects
+and experiments its widgets name are checked when it is sent.
 
 ### Widgets
 
@@ -168,7 +185,15 @@ returns every field of each type with an example.
   duration or time column `=`, `>`, `>=`, `<`, `<=`; tags `contains`); the
   schema offers only operators some column takes. A number, cost, duration or
   score column takes a finite number, a time column an ISO 8601 time, and a
-  value of only spaces is no value. Picks (`feedbackScores`,
+  value of only spaces is no value. A `custom` filter's key is a path into the
+  input or output, as the UI's `CUSTOM_FILTER_VALIDATION_REGEXP` takes it
+  (`filter_key_invalid`), and a span `type` filter takes `general`, `tool`,
+  `llm` or `guardrail`. These two apply to rows a call adds or changes: a
+  stored row sent back unchanged, in any form, is kept. A leaderboard's `selectedColumns` are its editor's
+  fixed columns, `feedback_scores.<name>`, `experiment_scores.<name>` or
+  `metadata.<key>`. The score names, usage keys and leaderboard columns
+  point at `read('project', …)` or `list('experiment')` for their values.
+  Picks (`feedbackScores`,
   `durationMetrics`, `usageMetrics`) name each item once, and `rankingMetric`
   is `feedback_scores.<name>` or `experiment_scores.<name>`. A value is stored
   as the UI stores what was typed, as text: `2` as `"2"`, `true` as `"true"`.
@@ -205,8 +230,18 @@ returns every field of each type with an example.
   dashboard code. Outside a config, a value of the wrong type (text for a
   number, a list for an object) gets Pydantic's own code (`string_type`,
   `list_type`, …), which no write operation lists; inside a config, and for a
-  config that is not an object, it is `config_value_invalid`. A refusal
-  repeats at most 64 characters of what was sent. A new widget without a `type` is
+  config that is not an object, it is `config_value_invalid`. Inside a
+  widget's config, a refusal repeats at most 64 characters of any value, key
+  or name that was sent, and lists at most five of them; outside it (section
+  and widget ids, a widget's type, a filter's field, a stats card's metric,
+  experiment ids, unknown fields of the call itself) the sent text is
+  repeated as sent. A config refusal names the full path of each problem (a filter row by
+  its place in the list) and lists up to five independent ones per widget
+  config, on a create as on an edit, with a count of the rest; a value no
+  member of a field's type takes is one problem (a list of non-text items is
+  one per item), unknown top-level fields are one, an unknown nested key lists
+  the fields of the object it is in, and a project name sent as `projectId` or
+  `projectIds` points at `list('project')`. A new widget without a `type` is
   `widget_type_missing`, naming the five types; a `type` sent alone for an
   existing widget is `widget_type_fixed`.
 - `experiment_ids` takes `=` or `in`, stored as the UI's `=`; `dataset_id`
@@ -219,8 +254,9 @@ returns every field of each type with an example.
   is a choice, and `allProjects: false` or an empty `projectIds` beside a real
   choice is none, so a read's config, with its project edited, can be sent
   back as is; two real choices are refused (`project_choice_conflict`). A
-  `projectId` is stored as `projectIds: [id]` with `allProjects: false`, and
-  `changed` lists those keys. On a project's dashboard the page shows its own
+  `projectId` is stored as `projectIds: [id]` with `allProjects: false`, a
+  project named twice in `projectIds` is stored once, and `changed` lists those
+  keys. On a project's dashboard the page shows its own
   project whatever a widget stores (`resolveProjectSelection` pins to the
   runtime project), so a widget there may name another project or
   `allProjects` without effect.
@@ -248,7 +284,23 @@ returns every field of each type with an example.
   `changed` names them as reset.
 - A feedback-score, duration or token-usage chart breaks down one series only:
   a breakdown needs exactly one pick of that kind
-  (`breakdown_needs_one_pick`), as the editor clears it otherwise.
+  (`breakdown_needs_one_pick`), as the editor clears it otherwise. A duration
+  chart with a breakdown and no percentile is taken, since the UI's own Trace
+  duration chart is stored that way: the chart draws without the breakdown
+  until one percentile is picked, and the answer says so when the call sets
+  the metric, the breakdown or the percentiles. That line is a note: it never
+  makes a call that changes nothing into a change. A breakdown's
+  `subMetric` is not taken from the caller: the chart sets it from the single
+  pick at query time, and a stored one stays as stored.
+- A stats card's `total_estimated_cost`, `usage.*`, `tags` and
+  `feedback_scores.<name>` are averages per trace, or per span with source
+  spans, and with source traces `span_count` and `llm_span_count` are averages
+  per trace; `total_estimated_cost_sum` and the other counts are totals;
+  `SPAN_TOKEN_USAGE` totals one usage key over spans and is the only card
+  metric across several projects. The schema says which is which.
+- The projects and experiments a call checks are the ones it adds: a widget
+  whose stored filter names a deleted record can still be edited. The
+  experiments are looked up in one call.
 - The editors' pairings are one function, `violations(type, config, kind)`,
   which lists every one a whole config breaks, each with the config keys that
   decide it (a chart's breakdown: `metricType` and `breakdown`; a chart's
@@ -282,7 +334,8 @@ returns every field of each type with an example.
   one, or sending a `config` for one (an empty one too; `null` means none
   sent), is refused with one fixed sentence:
   "Custom widgets are coming soon to Opik MCP. For now, create and edit them
-  with Ollie in Opik."
+  with Ollie in Opik." The schema does not offer the custom types; they are
+  taken in only to be refused with that sentence.
 
 ### Layout
 
@@ -306,26 +359,33 @@ A section's layout is the UI's six-column grid.
      column is lowest, so a gap under a widget is not filled. Existing ones go in
      their dashboard order, then new ones in the call's order. So a create with
      one widget fixed at (0, 4) and another without a position puts the second
-     beside the first, and the first then floats up and is refused, saying to
-     ask for y 0 or leave its position out.
+     beside the first, and the first then floats up to y 0, which the answer
+     says.
   4. The touched sections are compacted. A widget given an exact position must
-     still be at it: one the other changes would push down is refused
-     (`widgets_overlap`) naming what is in the way, and one the grid would
-     float up is refused (`position_out_of_range`); both say the row to ask
-     for.
+     still be at its column: one the other changes would push down is refused
+     (`widgets_overlap`) naming what is in the way and the row to ask for, and
+     one asked for below the others sits where the grid packs it, which the
+     answer says. As react-grid-layout's `compactItem`, a widget starts no
+     lower than the bottom of those above it.
 - A resize without a position keeps the widget's `x` unless the new width
   runs past the sixth column, when `x` moves left just enough. Compaction then
-  settles the section top to bottom, left to right (stored order on a tie),
-  as the UI does: of two widgets that now overlap, the one later in that order
-  moves down, which can be the resized widget itself. A neighbour with an
+  settles the section top to bottom, left to right (stored order on a tie):
+  of two widgets that now overlap, the one later in that order moves down,
+  which can be the resized widget itself. A neighbour with an
   exact position in the same call is never moved: the call is refused, as in
   step 2.
 - Sizes are refused outside the type's minimum and the grid (6 columns, 12
   rows).
 - A section the update touches (a widget in it changed, added, moved or
-  removed, or the section renamed) is compacted upwards as the UI compacts it,
-  so the stored layout is the one the page renders and the page does not
-  rewrite it on open. A widget of such a section stored without a place gets
+  removed, or the section renamed) is compacted upwards. Where no widgets
+  overlap, this is the layout the UI's grid makes, so the page renders it as
+  stored. Where a
+  resize or a stored layout leaves widgets overlapping, the result can differ
+  from the UI's: react-grid-layout first pushes the later widgets down in a
+  cascade and lifts only a widget that no longer collides, while this server
+  places each widget at the first free row; the result never overlaps, and
+  the page keeps it, though a widget can end on another row than a drag in
+  the UI would give. A widget of such a section stored without a place gets
   the one the UI's grid gives it on load: x 0 below the others, at its type's
   minimum size (react-grid-layout adds a child it has no item for at the
   bottom, and the editor's `normalizeLayout` sizes it).
@@ -334,13 +394,13 @@ A section's layout is the UI's six-column grid.
 
 - The surface grows only by the entity and operation names and a clause each
   on `read`, `list` and `write`; the widget fields sit behind `schema()`.
-- `schema('dashboard.create')` answers about 33 KB and
-  `schema('dashboard.update')` about 38 KB: `schema()` sends every operation's
-  answer as indented JSON, about 2.7 times its compact size. A new
+- `schema('dashboard.create')` answers about 12.6 KB and
+  `schema('dashboard.update')` about 14.5 KB, sent as compact JSON. A new
   widget is one shape whose `allOf` names the config each type takes, and the
   schema carries no per-property titles.
-- A read of a dashboard with nine widgets is about 1,500 tokens, one with a
-  single widget about 400. A list row costs about 40 to 75 tokens by the
+- A read of a dashboard with nine chart and stat widgets is about 1,300
+  tokens, one with a single widget about 400. A list row costs about 40 to 75
+  tokens by the
   length of its name and description, a project's row more than a
   workspace's: forty workspace dashboards are about 1,700 to 2,600 tokens,
   forty of a project's about 2,300 to 3,100. A page holds 25 rows unless

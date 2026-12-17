@@ -14,6 +14,7 @@ from opik_mcp.client.opik import OpikClient
 from opik_mcp.config import Settings
 from opik_mcp.writes.dispatch import run_write
 from opik_mcp.writes.errors import ValidationFailedError
+from opik_mcp.writes.schema_tool import run_schema
 
 OPIK_BASE = "https://opik.test"
 WORKSPACE = "/v1/private/dashboards"
@@ -271,6 +272,23 @@ async def test_a_config_version_is_older_only_when_the_ui_would_migrate_it(
 
     (issue,) = refusal.value.to_dict()["issues"]
     assert issue["code"] == code
+
+
+@pytest.mark.anyio
+async def test_a_low_place_that_packs_back_to_the_widgets_place_sends_nothing() -> None:
+    with respx.mock(base_url=OPIK_BASE, assert_all_called=False) as mock:
+        mock.get(f"{WORKSPACE}/{DASHBOARD_ID}").mock(
+            return_value=httpx.Response(200, json=_stored())
+        )
+        patch = mock.patch(f"{WORKSPACE}/{DASHBOARD_ID}")
+        with pytest.raises(ValidationFailedError) as refusal:
+            await _write(
+                "dashboard.update",
+                {"id": DASHBOARD_ID, "widgets": [{"id": "w-text", "position": {"x": 2, "y": 8}}]},
+            )
+
+    assert not patch.called
+    assert refusal.value.to_dict()["issues"][0]["code"] == "update_empty"
 
 
 @pytest.mark.anyio
@@ -618,3 +636,13 @@ async def test_a_null_project_key_clears_the_project_choice(key: str) -> None:
     sent = cast("dict[str, list[dict[str, list[dict[str, object]]]]]", _sent(patch)["config"])
     widget_config = cast("dict[str, object]", sent["sections"][0]["widgets"][-1]["config"])
     assert (widget_config.get("projectIds"), widget_config.get("allProjects")) == ([], False)
+
+
+def test_the_update_schema_says_to_send_one_call_per_dashboard() -> None:
+    """Two updates of one dashboard at once both read it, and the second overwrites the
+    first; the schema is where an agent learns that before it sends them."""
+    description = str(run_schema("dashboard.update")["schema"].get("description", ""))
+
+    assert "one call" in description
+    assert "overwrites" in description
+    assert "\n" not in description

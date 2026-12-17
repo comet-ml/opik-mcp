@@ -124,7 +124,9 @@ def placed(
 
 def compact(layout: list[dict[str, object]]) -> list[dict[str, object]]:
     """Every entry moved up until it meets one above it, in the UI's order (top to bottom, left
-    to right); only ``y`` changes."""
+    to right); only ``y`` changes. As react-grid-layout's ``compactItem``, an entry starts no
+    lower than the bottom of those already settled, and one that collides jumps below what it
+    hits, so a stored ``y`` far down costs nothing."""
     settled: list[dict[str, object]] = []
     moved: dict[int, int] = {}
     for index in sorted(
@@ -132,13 +134,14 @@ def compact(layout: list[dict[str, object]]) -> list[dict[str, object]]:
         key=lambda position: (_int(layout[position], "y"), _int(layout[position], "x")),
     ):
         item = dict(layout[index])
-        item["y"] = max(_int(item, "y"), 0)
+        bottom = max((_int(other, "y") + _int(other, "h") for other in settled), default=0)
+        item["y"] = min(max(_int(item, "y"), 0), bottom)
         while _int(item, "y") > 0 and not any(
             _overlap({**item, "y": _int(item, "y") - 1}, other) for other in settled
         ):
             item["y"] = _int(item, "y") - 1
-        while any(_overlap(item, other) for other in settled):
-            item["y"] = _int(item, "y") + 1
+        while hit := next((other for other in settled if _overlap(item, other)), None):
+            item["y"] = _int(hit, "y") + _int(hit, "h")
         settled.append(item)
         moved[index] = _int(item, "y")
     return [{**item, "y": moved[position]} for position, item in enumerate(layout)]

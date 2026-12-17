@@ -370,7 +370,7 @@ CLAIMS: tuple[Claim, ...] = (
     ),
     Claim(
         "dashboard",
-        "A read by id takes up to three calls, by name one to three",
+        "A read by id takes one to three calls, by name two or three",
         "dashboard_read_costs_up_to_three_calls",
     ),
     # -- agent_insights_issue --------------------------------------------------------- #
@@ -934,17 +934,21 @@ async def _dashboard_structure(drive: Driver) -> None:
 
 @probe("dashboard_read_costs_up_to_three_calls")
 async def _dashboard_read_cost(drive: Driver) -> None:
-    reads = (
-        {"id": PROJECT_DASHBOARD_ID},
-        {"id": WORKSPACE_DASHBOARD_ID},
-        {"id": "Support costs", "project_name": PROJECT_NAME},
-        {"id": "Workspace costs"},
+    # (read, calls the stub backend sees): the bounds the sentence states, and the exact
+    # count, so a read that grows a call fails here.
+    reads: tuple[tuple[dict[str, str], int], ...] = (
+        ({"id": PROJECT_DASHBOARD_ID}, 3),
+        ({"id": WORKSPACE_DASHBOARD_ID}, 1),
+        ({"id": "Support costs", "project_name": PROJECT_NAME}, 2),
+        ({"id": "Workspace costs"}, 2),
     )
-    for read in reads:
+    for read, expected in reads:
         before = len(drive.backend.requests)
         await drive.read_json(entity_type="dashboard", **read)
         calls = len(drive.backend.requests) - before
-        assert 1 <= calls <= 3, (read, calls)
+        by_name = read["id"] not in (PROJECT_DASHBOARD_ID, WORKSPACE_DASHBOARD_ID)
+        assert (2 <= calls <= 3) if by_name else (1 <= calls <= 3), (read, calls)
+        assert calls == expected, (read, calls)
 
 
 @probe("dashboard_lists_the_workspace_or_one_project")

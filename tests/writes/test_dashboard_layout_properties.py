@@ -216,15 +216,21 @@ def _outcome(
         return refusal.code
     made = copy.deepcopy(result.config)
     made.pop("lastModified", None)
+    packed_up = 0
     for entry in entries:
         if "position" in entry:
             asked = cast("Json", entry["position"])
             placed = next(
                 e for s in _sections(made) for e in _items(s, "layout") if e["i"] == entry["id"]
             )
-            assert (placed["x"], placed["y"]) == (asked["x"], asked["y"]), (
+            assert placed["x"] == asked["x"], f"{entry['id']} asked for {asked}, ended at {placed}"
+            assert cast("int", placed["y"]) <= cast("int", asked["y"]), (
                 f"{entry['id']} asked for {asked}, ended at {placed}"
             )
+            packed_up += placed["y"] != asked["y"]
+    assert len(result.notes) == packed_up, (
+        f"{packed_up} asked-for places were packed up, but the answer says {result.notes}"
+    )
     return made
 
 

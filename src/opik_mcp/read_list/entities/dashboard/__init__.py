@@ -60,7 +60,6 @@ async def fetch(
     *,
     record: dict[str, object] | None = None,
     kind: DashboardKind | None = None,
-    project_name: str | None = None,
 ) -> dict[str, object]:
     """The dashboard by id, on the workspace path then the project path, or from what a name
     search already found."""
@@ -81,8 +80,7 @@ async def fetch(
         "kind": kind,
         "project_id": record.get("project_id"),
     }
-    if project_name is None:
-        project_name = await _project_name(client, record.get("project_id"))
+    project_name = await _project_name(client, record.get("project_id"))
     if project_name is not None:
         answer["project_name"] = project_name
     answer |= {
@@ -141,16 +139,18 @@ def dashboard_links(settings: Settings, data: dict[str, object]) -> dict[str, st
     return {"url": url} if url is not None else {}
 
 
-_PROJECT_HINT: Final = "Project dashboards: list('dashboard', project_name=…)."
+_PROJECT_HINT: Final = (
+    "These are workspace dashboards only; project dashboards: list('dashboard', project_name=…)."
+)
 
 
 async def page_link_note(
     _client: OpikListClient, settings: Settings, ctx: PageContext
 ) -> str | None:
     """The template for a row's page, by the page's kind, never a project a row carries; a
-    workspace page also says where project dashboards are."""
+    workspace page, empty or not, also says where project dashboards are."""
     if ctx.is_empty:
-        return None
+        return None if ctx.project_id or ctx.project_name else _PROJECT_HINT
     if ctx.project_id or ctx.project_name:
         project_id = ctx.project_id or resolved_project()
         template = (
@@ -204,7 +204,7 @@ HANDLER = EntityHandler(
         "stored config and layout (x, y, w, h). "
         "A list returns the workspace's dashboards; project_id or project_name lists "
         "that project's. "
-        "A read by id takes up to three calls, by name one to three."
+        "A read by id takes one to three calls, by name two or three."
     ),
 )
 

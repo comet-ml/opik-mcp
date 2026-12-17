@@ -17,7 +17,12 @@ from opik_mcp.client.protocols import DashboardKind
 from opik_mcp.config import Settings
 from opik_mcp.writes.dispatch import run_write
 from opik_mcp.writes.errors import ValidationFailedError
-from opik_mcp.writes.operations.dashboard.edit import EditRefused, apply_update, new_config
+from opik_mcp.writes.operations.dashboard.edit import (
+    EditRefused,
+    apply_update,
+    describe_changes,
+    new_config,
+)
 from opik_mcp.writes.operations.dashboard.layout import BUILT_IN_TYPES, size_minimums, size_rule
 from opik_mcp.writes.operations.dashboard.models import (
     DashboardCreate,
@@ -334,7 +339,9 @@ async def test_an_experiment_a_widget_names_must_exist() -> None:
         mock.get(f"/v1/private/projects/{PROJECT_ID}").mock(
             return_value=httpx.Response(200, json={"id": PROJECT_ID})
         )
-        mock.get(f"/v1/private/experiments/{EXPERIMENT_ID}").mock(return_value=httpx.Response(404))
+        mock.get("/v1/private/experiments").mock(
+            return_value=httpx.Response(200, json={"content": [], "total": 0})
+        )
         with pytest.raises(ValidationFailedError) as refusal:
             await run_write(
                 operation="dashboard.create",
@@ -666,7 +673,7 @@ def test_a_resize_to_the_same_size_is_not_reported_as_a_change() -> None:
 @pytest.mark.anyio
 async def test_a_create_says_what_it_added() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.post("/v1/private/dashboards").mock(
+        post = mock.post("/v1/private/dashboards").mock(
             return_value=httpx.Response(201, json={"id": DASHBOARD_ID, "name": "d"})
         )
         out = await run_write(
@@ -682,16 +689,19 @@ async def test_a_create_says_what_it_added() -> None:
             settings=SETTINGS,
         )
 
-    assert out["changed"] == ["widget 'Read me' (text_markdown) added to 'Overview' at x 0, y 0"]
+    sent = json.loads(post.calls.last.request.content)
+    widget_id = sent["config"]["sections"][0]["widgets"][0]["id"]
+    assert out["changed"] == [
+        f"widget 'Read me' (text_markdown, id {widget_id}) added to 'Overview' at x 0, y 0"
+    ]
 
 
-def test_a_place_compaction_would_not_keep_is_refused() -> None:
-    with pytest.raises(EditRefused) as refusal:
-        apply_update(
-            _stored(), _update({"id": "w-v", "position": {"x": 4, "y": 8}}), kind="project"
-        )
+def test_a_place_below_the_others_is_held_where_compaction_puts_it_and_said_so() -> None:
+    result = apply_update(
+        _stored(), _update({"id": "w-v", "position": {"x": 4, "y": 8}}), kind="project"
+    )
 
-    assert refusal.value.code == "position_out_of_range"
+    assert any("asked for y 8" in line for line in result.notes)
 
 
 def _leaderboard_and_note() -> Json:
@@ -1739,24 +1749,32 @@ def test_a_project_choice_refusal_offers_only_what_the_metric_allows() -> None:
     assert "allProjects=true." not in refusal.value.message
 
 
-def test_a_widget_that_floats_up_is_told_the_row_it_would_take() -> None:
-    with pytest.raises(EditRefused) as refusal:
-        _built(
-            {
-                "type": "text_markdown",
-                "title": "a",
-                "config": {"content": "x"},
-                "position": {"x": 0, "y": 4},
-            },
-            {
-                "type": "text_markdown",
-                "title": "b",
-                "config": {"content": "y"},
-                "size": {"w": 6, "h": 4},
-            },
-        )
+def test_a_new_widget_asked_for_below_the_others_is_told_the_row_it_takes() -> None:
+    create = DashboardCreate.model_validate(
+        {
+            "name": "d",
+            "project_id": PROJECT_ID,
+            "widgets": [
+                {
+                    "type": "text_markdown",
+                    "title": "a",
+                    "config": {"content": "x"},
+                    "position": {"x": 0, "y": 4},
+                },
+                {
+                    "type": "text_markdown",
+                    "title": "b",
+                    "config": {"content": "y"},
+                    "size": {"w": 6, "h": 4},
+                },
+            ],
+        }
+    )
+    result = new_config(["Overview"], list(create.widgets or []), kind="project")
 
-    assert "Ask for y 0" in refusal.value.message
+    said = [line for line in result.notes if "asked for y 4" in line]
+    assert len(said) == 1
+    assert "y 0" in said[0]
 
 
 def _titles(node: object) -> int:
@@ -1786,6 +1804,578 @@ def _described_shapes(node: object) -> list[str]:
 @pytest.mark.parametrize("operation", ["dashboard.create", "dashboard.update"])
 def test_the_schema_carries_no_titles_and_describes_only_the_size_model(operation: str) -> None:
     schema = run_schema(operation)["schema"]
+    below_the_operation = {key: value for key, value in schema.items() if key != "description"}
 
     assert _titles(schema) == 0
-    assert set(_described_shapes(schema)) == {size_minimums()}
+    assert set(_described_shapes(below_the_operation)) == {size_minimums()}
+
+
+def _stored_with(config: Json) -> Json:
+    stored = _stored()
+    widgets = cast("list[Json]", cast("list[Json]", stored["sections"])[0]["widgets"])
+    widgets[0]["config"] = config
+    return stored
+
+
+@pytest.mark.anyio
+async def test_a_project_the_change_does_not_name_is_not_looked_up() -> None:
+    deleted_project = "0193a300-0000-7000-8000-00000000b0ff"
+    stored = {
+        "id": DASHBOARD_ID,
+        "name": "d",
+        "config": _stored_with({"metricType": "COST", "projectId": deleted_project}),
+    }
+    with respx.mock(base_url=OPIK_BASE, assert_all_called=False) as mock:
+        mock.get(f"/v1/private/dashboards/{DASHBOARD_ID}").mock(
+            return_value=httpx.Response(200, json=stored)
+        )
+        lookup = mock.get(f"/v1/private/projects/{deleted_project}").mock(
+            return_value=httpx.Response(404)
+        )
+        mock.patch(f"/v1/private/dashboards/{DASHBOARD_ID}").mock(return_value=httpx.Response(204))
+        out = await run_write(
+            operation="dashboard.update",
+            data={"id": DASHBOARD_ID, "widgets": [{"id": "w-m", "config": {"chartType": "bar"}}]},
+            client=_client(),
+            settings=SETTINGS,
+        )
+
+    assert out["ok"] is True
+    assert not lookup.called
+
+
+@pytest.mark.anyio
+async def test_the_experiments_a_widget_names_are_looked_up_in_one_call() -> None:
+    known = EXPERIMENT_ID
+    missing = "0193a300-0000-7000-8000-00000000e0ff"
+    with respx.mock(base_url=OPIK_BASE, assert_all_called=False) as mock:
+        post = mock.post("/v1/private/dashboards")
+        lookup = mock.get("/v1/private/experiments").mock(
+            return_value=httpx.Response(200, json={"content": [{"id": known}], "total": 1})
+        )
+        with pytest.raises(ValidationFailedError) as refusal:
+            await run_write(
+                operation="dashboard.create",
+                data={
+                    "name": "Runs",
+                    "workspace": True,
+                    "widgets": [
+                        {
+                            "type": "experiment_leaderboard",
+                            "title": "Leaders",
+                            "config": {
+                                "filters": [
+                                    {
+                                        "field": "experiment_ids",
+                                        "operator": "=",
+                                        "value": [known, missing],
+                                    }
+                                ]
+                            },
+                        }
+                    ],
+                },
+                client=_client(),
+                settings=SETTINGS,
+            )
+
+    assert lookup.call_count == 1
+    assert not post.called
+    answer = json.dumps(refusal.value.to_dict())
+    assert "experiment_not_found" in answer
+    assert missing in answer
+    assert known not in answer
+
+
+def test_a_project_name_sent_as_its_id_is_told_where_the_id_is() -> None:
+    with pytest.raises(EditRefused) as refusal:
+        apply_update(
+            _stored(),
+            _update({"id": "w-m", "config": {"projectId": "support-bot"}}),
+            kind="project",
+        )
+
+    assert "list('project')" in refusal.value.message
+
+
+def test_an_unknown_nested_key_is_told_the_fields_it_may_use() -> None:
+    with pytest.raises(EditRefused) as refusal:
+        apply_update(
+            _stored(),
+            _update({"id": "w-m", "config": {"breakdown": {"field": "tags", "colour": "red"}}}),
+            kind="project",
+        )
+
+    assert "metadataKey" in refusal.value.message
+    assert "breakdown.colour" in refusal.value.message
+
+
+def test_independent_config_problems_of_an_edit_come_back_together() -> None:
+    config: Json = {"metricType": "NOPE", "chartType": "pie"}
+    with pytest.raises(EditRefused) as refusal:
+        apply_update(_stored(), _update({"id": "w-m", "config": config}), kind="project")
+
+    assert "metricType" in refusal.value.message
+    assert "chartType" in refusal.value.message
+
+
+def test_independent_config_problems_of_a_new_widget_come_back_together() -> None:
+    config: Json = {"metricType": "NOPE", "chartType": "pie"}
+    with pytest.raises(ValueError, match="metricType") as refusal:
+        _built({"type": "project_metrics", "title": "x", "config": config})
+
+    assert "chartType" in str(refusal.value)
+
+
+def test_a_project_named_twice_is_one_project() -> None:
+    config = _built(
+        {
+            "type": "project_metrics",
+            "title": "Cost",
+            "config": {"metricType": "COST", "projectIds": [PROJECT_ID, PROJECT_ID]},
+        },
+        kind="workspace",
+    )
+
+    stored = cast(Json, _widgets(config)[0]["config"])
+    assert stored["projectIds"] == [PROJECT_ID]
+    assert stored["metricType"] == "COST"
+
+
+def test_a_duration_chart_broken_down_without_a_percentile_is_kept_and_said_to_wait() -> None:
+    create = DashboardCreate.model_validate(
+        {
+            "name": "d",
+            "project_id": PROJECT_ID,
+            "widgets": [
+                {
+                    "type": "project_metrics",
+                    "title": "Trace duration",
+                    "config": {"metricType": "DURATION", "breakdown": {"field": "name"}},
+                }
+            ],
+        }
+    )
+    result = new_config(["Overview"], list(create.widgets or []), kind="project")
+
+    config = cast(Json, _widgets(result.config)[0]["config"])
+    assert cast(Json, config["breakdown"])["field"] == "name"
+    assert any("percentile" in line for line in result.notes)
+
+
+def test_a_score_chart_broken_down_without_one_score_is_still_refused() -> None:
+    with pytest.raises(EditRefused) as refusal:
+        _built(
+            {
+                "type": "project_metrics",
+                "title": "Scores",
+                "config": {"metricType": "FEEDBACK_SCORES", "breakdown": {"field": "tags"}},
+            }
+        )
+
+    assert refusal.value.code == "breakdown_needs_one_pick"
+
+
+@pytest.mark.parametrize("key", ["input.message", "output[0].text", "$.input.a"])
+def test_a_custom_filter_key_on_the_input_or_output_is_taken(key: str) -> None:
+    _built(
+        {
+            "type": "project_metrics",
+            "title": "x",
+            "config": {
+                "metricType": "TRACE_COUNT",
+                "traceFilters": [{"field": "custom", "key": key, "operator": "=", "value": "y"}],
+            },
+        }
+    )
+
+
+@pytest.mark.parametrize("key", ["metadata.model", "message", "input..x"])
+def test_a_custom_filter_key_the_ui_refuses_is_refused(key: str) -> None:
+    with pytest.raises(EditRefused) as refusal:
+        _built(
+            {
+                "type": "project_metrics",
+                "title": "x",
+                "config": {
+                    "metricType": "TRACE_COUNT",
+                    "traceFilters": [
+                        {"field": "custom", "key": key, "operator": "=", "value": "y"}
+                    ],
+                },
+            }
+        )
+
+    assert refusal.value.code == "filter_key_invalid"
+
+
+@pytest.mark.parametrize(("value", "taken"), [("llm", True), ("guardrail", True), ("agent", False)])
+def test_a_span_type_filter_takes_the_types_the_ui_offers(value: str, taken: bool) -> None:
+    widget: Json = {
+        "type": "project_metrics",
+        "title": "x",
+        "config": {
+            "metricType": "SPAN_COUNT",
+            "spanFilters": [{"field": "type", "operator": "=", "value": value}],
+        },
+    }
+    if taken:
+        _built(widget)
+        return
+    with pytest.raises(EditRefused) as refusal:
+        _built(widget)
+    assert refusal.value.code == "filter_value_invalid"
+
+
+@pytest.mark.parametrize("operation", ["dashboard.create", "dashboard.update"])
+def test_the_schema_offers_only_the_built_in_widget_types(operation: str) -> None:
+    printed = json.dumps(run_schema(operation)["schema"])
+
+    assert "ollie_chart" not in printed
+    assert '"view"' not in printed
+
+
+def test_a_leaderboard_column_outside_the_fixed_scores_and_metadata_is_refused() -> None:
+    with pytest.raises(ValueError, match="'colour' is not a leaderboard column"):
+        _built(
+            {
+                "type": "experiment_leaderboard",
+                "title": "x",
+                "config": {"selectedColumns": ["dataset_id", "colour"]},
+            }
+        )
+    _built(
+        {
+            "type": "experiment_leaderboard",
+            "title": "x",
+            "config": {"selectedColumns": ["pass_rate", "feedback_scores.accuracy", "metadata.m"]},
+        }
+    )
+
+
+def test_a_stored_sub_metric_survives_an_update_that_leaves_the_breakdown_alone() -> None:
+    breakdown = {"field": "name", "subMetric": "p50"}
+    stored = _stored_with(
+        {"metricType": "DURATION", "durationMetrics": ["p50"], "breakdown": breakdown}
+    )
+    result = apply_update(stored, _update({"id": "w-m", "title": "Latency"}), kind="project")
+
+    assert cast(Json, _widgets(result.config)[0]["config"])["breakdown"] == breakdown
+
+
+def test_a_sub_metric_is_not_taken_from_the_caller() -> None:
+    with pytest.raises(EditRefused) as refusal:
+        apply_update(
+            _stored(),
+            _update({"id": "w-m", "config": {"breakdown": {"field": "tags", "subMetric": "x"}}}),
+            kind="project",
+        )
+
+    assert "subMetric" in refusal.value.message
+
+
+@pytest.mark.anyio
+async def test_an_update_dry_run_says_kind_dependent_rules_wait_for_the_send() -> None:
+    out = await run_write(
+        operation="dashboard.update",
+        data={
+            "id": DASHBOARD_ID,
+            "widgets": [
+                {"type": "project_metrics", "title": "Cost", "config": {"metricType": "COST"}}
+            ],
+        },
+        dry_run=True,
+        settings=SETTINGS,
+    )
+
+    note = str(cast(Json, out["would_call"])["note"])
+    assert "workspace or project" in note
+
+
+_WAITING_DURATION: Json = {
+    "metricType": "DURATION",
+    "chartType": "line",
+    "breakdown": {"field": "name"},
+}
+
+
+def test_a_waiting_duration_chart_sent_back_unchanged_changes_nothing() -> None:
+    result = apply_update(
+        _stored_with(dict(_WAITING_DURATION)),
+        _update({"id": "w-m", "config": dict(_WAITING_DURATION)}),
+        kind="project",
+    )
+
+    assert result.changed == []
+    assert result.notes == []
+
+
+def test_a_waiting_duration_chart_is_noted_only_when_its_breakdown_or_metric_changes() -> None:
+    stored = _stored_with(dict(_WAITING_DURATION))
+    restyled = apply_update(
+        stored, _update({"id": "w-m", "config": {"chartType": "bar"}}), kind="project"
+    )
+    rebroken = apply_update(
+        stored, _update({"id": "w-m", "config": {"breakdown": {"field": "tags"}}}), kind="project"
+    )
+
+    assert restyled.notes == []
+    assert any("percentile" in line for line in rebroken.notes)
+
+
+@pytest.mark.anyio
+async def test_a_waiting_duration_chart_sent_back_unchanged_sends_nothing() -> None:
+    stored = {"id": DASHBOARD_ID, "name": "d", "config": _stored_with(dict(_WAITING_DURATION))}
+    with respx.mock(base_url=OPIK_BASE, assert_all_called=False) as mock:
+        mock.get(f"/v1/private/dashboards/{DASHBOARD_ID}").mock(
+            return_value=httpx.Response(200, json=stored)
+        )
+        patch = mock.patch(f"/v1/private/dashboards/{DASHBOARD_ID}")
+        with pytest.raises(ValidationFailedError) as refusal:
+            await run_write(
+                operation="dashboard.update",
+                data={
+                    "id": DASHBOARD_ID,
+                    "widgets": [{"id": "w-m", "config": dict(_WAITING_DURATION)}],
+                },
+                client=_client(),
+                settings=SETTINGS,
+            )
+
+    assert not patch.called
+    assert refusal.value.to_dict()["issues"][0]["code"] == "update_empty"
+
+
+_OLD_SPAN_ROW: Json = {"field": "type", "type": "category", "operator": "=", "value": "agent"}
+
+
+@pytest.mark.parametrize(
+    "sent_rows",
+    [
+        [{"field": "type", "operator": "=", "value": "agent"}],
+        [
+            {"field": "type", "operator": "=", "value": "agent"},
+            {"field": "name", "operator": "=", "value": "x"},
+        ],
+    ],
+    ids=["sent back without id and type", "with a row appended"],
+)
+def test_a_stored_span_type_row_sent_back_unchanged_is_kept_whatever_its_value(
+    sent_rows: list[Json],
+) -> None:
+    stored = _stored_with(
+        {"metricType": "SPAN_COUNT", "spanFilters": [{**_OLD_SPAN_ROW, "id": "r1", "key": ""}]}
+    )
+    result = apply_update(
+        stored, _update({"id": "w-m", "config": {"spanFilters": sent_rows}}), kind="project"
+    )
+
+    rows = cast("list[Json]", cast(Json, _widgets(result.config)[0]["config"])["spanFilters"])
+    assert rows[0]["value"] == "agent"
+
+
+def test_a_span_type_row_the_call_changes_takes_only_the_types_the_ui_offers() -> None:
+    stored = _stored_with(
+        {"metricType": "SPAN_COUNT", "spanFilters": [{**_OLD_SPAN_ROW, "id": "r1", "key": ""}]}
+    )
+    with pytest.raises(EditRefused) as refusal:
+        apply_update(
+            stored,
+            _update(
+                {
+                    "id": "w-m",
+                    "config": {"spanFilters": [{"field": "type", "operator": "=", "value": "bot"}]},
+                }
+            ),
+            kind="project",
+        )
+
+    assert refusal.value.code == "filter_value_invalid"
+
+
+def test_an_edit_with_many_problems_lists_five_and_counts_the_rest() -> None:
+    config: Json = {
+        "metricType": "NOPE",
+        "chartType": "pie",
+        "projectId": "support-bot",
+        "projectIds": list("abcdefg"),
+        "feedbackScores": list(range(7)),
+        "durationMetrics": [f"p{n}" for n in range(1, 7)],
+        "breakdown": {"field": "zzz"},
+    }
+    with pytest.raises(EditRefused) as refusal:
+        apply_update(_stored(), _update({"id": "w-m", "config": config}), kind="project")
+
+    message = refusal.value.message
+    assert message.count(" And ") == 1
+    assert message.count(".") < 20
+    assert len(message) < 1_500
+
+
+_LONG = "x" * 5000
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"selectedColumns": [_LONG, _LONG + "y", _LONG + "z"]},
+        {"columnsWidth": {_LONG: "wide"}},
+        {"filters": [{"field": "name", "operator": "=", "value": "a", _LONG: 1}]},
+        {_LONG: 1, _LONG + "y": 2},
+    ],
+    ids=["leaderboard columns", "a dict key", "a row key", "unknown fields"],
+)
+def test_a_refusal_repeats_no_more_than_64_characters_of_what_was_sent(config: Json) -> None:
+    widget: Json = {"type": "experiment_leaderboard", "title": "x", "config": config}
+    with pytest.raises(ValueError, match=r"leaderboard|field|row|not") as created:
+        _built(widget)
+    stored = _stored()
+    widgets = cast("list[Json]", cast("list[Json]", stored["sections"])[0]["widgets"])
+    widgets.append({"id": "w-l", "type": "experiment_leaderboard", "title": "L", "config": {}})
+    with pytest.raises(EditRefused) as edited:
+        apply_update(stored, _update({"id": "w-l", "config": config}), kind="project")
+
+    for answer in (str(created.value), edited.value.message, edited.value.field_path):
+        assert "x" * 65 not in answer
+        assert len(answer) < 2_000
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"breakdown": {"field": "tags", _LONG: 1}},
+        {"projectId": _LONG},
+    ],
+    ids=["a nested key", "a project name"],
+)
+def test_a_project_widget_refusal_repeats_no_more_than_64_characters(config: Json) -> None:
+    with pytest.raises(EditRefused) as edited:
+        apply_update(_stored(), _update({"id": "w-m", "config": config}), kind="project")
+
+    assert "x" * 65 not in edited.value.message
+    assert "x" * 65 not in edited.value.field_path
+
+
+def test_a_refused_filter_row_is_named_by_its_place_in_the_list() -> None:
+    rows = [
+        {"field": "name", "operator": "=", "value": "a"},
+        {"field": "name", "operator": "=", "value": "a", "foo": 1},
+    ]
+    with pytest.raises(EditRefused) as refusal:
+        apply_update(
+            _stored(), _update({"id": "w-m", "config": {"traceFilters": rows}}), kind="project"
+        )
+
+    assert "traceFilters[1]" in refusal.value.message
+    assert refusal.value.field_path.endswith("traceFilters[1]")
+
+
+def test_a_filter_value_of_no_type_it_takes_is_one_problem() -> None:
+    rows = [{"field": "name", "operator": "=", "value": {"a": 1}}]
+    with pytest.raises(EditRefused) as refusal:
+        apply_update(
+            _stored(), _update({"id": "w-m", "config": {"traceFilters": rows}}), kind="project"
+        )
+
+    assert refusal.value.message.count("traceFilters[0].value") == 1
+
+
+def test_a_project_named_twice_in_an_edit_is_one_project() -> None:
+    stored = _stored_with({"metricType": "COST", "projectIds": [PROJECT_ID]})
+    result = apply_update(
+        stored,
+        _update({"id": "w-m", "config": {"projectIds": [PROJECT_ID, PROJECT_ID]}}),
+        kind="workspace",
+    )
+
+    config = cast(Json, _widgets(result.config)[0]["config"])
+    assert config["projectIds"] == [PROJECT_ID]
+    assert config["metricType"] == "COST"
+
+
+@pytest.mark.anyio
+async def test_an_experiment_the_stored_filter_names_is_not_looked_up_again() -> None:
+    deleted = "0193a300-0000-7000-8000-00000000e0ff"
+    filters = [{"field": "experiment_ids", "type": "string", "operator": "=", "value": deleted}]
+    config = _stored()
+    widgets = cast("list[Json]", cast("list[Json]", config["sections"])[0]["widgets"])
+    widgets.append(
+        {
+            "id": "w-l",
+            "type": "experiment_leaderboard",
+            "title": "L",
+            "config": {"filters": filters},
+        }
+    )
+    stored = {"id": DASHBOARD_ID, "name": "d", "config": config}
+    with respx.mock(base_url=OPIK_BASE, assert_all_called=False) as mock:
+        mock.get(f"/v1/private/dashboards/{DASHBOARD_ID}").mock(
+            return_value=httpx.Response(200, json=stored)
+        )
+        lookup = mock.get("/v1/private/experiments")
+        mock.patch(f"/v1/private/dashboards/{DASHBOARD_ID}").mock(return_value=httpx.Response(204))
+        out = await run_write(
+            operation="dashboard.update",
+            data={"id": DASHBOARD_ID, "widgets": [{"id": "w-l", "config": {"maxRows": 5}}]},
+            client=_client(),
+            settings=SETTINGS,
+        )
+
+    assert out["ok"] is True
+    assert not lookup.called
+
+
+def test_the_stat_card_schema_says_which_metrics_are_averages_and_which_totals() -> None:
+    printed = json.dumps(run_schema("dashboard.create")["schema"])
+
+    assert "averages per trace" in printed
+    assert "total_estimated_cost_sum and the other counts are totals" in printed
+    assert "only metric across several projects" in printed
+
+
+def test_a_leaderboard_takes_the_decimal_column_widths_the_ui_stores() -> None:
+    config = _built(
+        {
+            "type": "experiment_leaderboard",
+            "title": "x",
+            "config": {"columnsWidth": {"id": 120.5, "pass_rate": 90}},
+        }
+    )
+    stored = cast(Json, _widgets(config)[0]["config"])
+    assert stored["columnsWidth"] == {"id": 120.5, "pass_rate": 90}
+
+    board = _stored()
+    widgets = cast("list[Json]", cast("list[Json]", board["sections"])[0]["widgets"])
+    widgets.append(
+        {
+            "id": "w-l",
+            "type": "experiment_leaderboard",
+            "title": "L",
+            "config": {"columnsWidth": {"id": 80.25}},
+        }
+    )
+    renamed = apply_update(board, _update({"id": "w-l", "title": "Leaders"}), kind="project")
+    widened = apply_update(
+        board, _update({"id": "w-l", "config": {"columnsWidth": {"id": 99.75}}}), kind="project"
+    )
+
+    assert cast(Json, _widgets(renamed.config)[2]["config"])["columnsWidth"] == {"id": 80.25}
+    assert cast(Json, _widgets(widened.config)[2]["config"])["columnsWidth"] == {"id": 99.75}
+
+
+def test_an_untitled_new_widget_is_named_by_its_id_on_its_added_line() -> None:
+    create = DashboardCreate.model_validate(
+        {
+            "name": "d",
+            "project_id": PROJECT_ID,
+            "widgets": [{"type": "text_markdown", "title": "t", "config": {"content": "x"}}],
+        }
+    )
+    result = new_config(["Overview"], list(create.widgets or []), kind="project")
+    sections = cast("list[Json]", result.config["sections"])
+    widget = cast("list[Json]", sections[0]["widgets"])[0]
+    widget["title"] = ""
+    lines = describe_changes({"sections": []}, after=result.config, kind="project")
+
+    assert not any("None" in line or "''" in line for line in lines)
+    assert any(f"'{widget['id']}'" in line for line in lines)

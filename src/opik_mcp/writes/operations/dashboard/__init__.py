@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Final
 
 from pydantic import BaseModel
@@ -18,6 +19,7 @@ from opik_mcp.config import Settings
 from opik_mcp.read_list.entities.dashboard import dashboard_links, get_either
 from opik_mcp.read_list.entities.dashboard.structure import config_age, config_version
 from opik_mcp.read_list.errors import EntityArgValidationError
+from opik_mcp.read_list.paging import page_items
 from opik_mcp.read_list.project_scope import resolve_project_id
 from opik_mcp.writes.models import example_uuid
 from opik_mcp.writes.operations.dashboard import models
@@ -36,6 +38,7 @@ from opik_mcp.writes.operations.dashboard.models import (
     DashboardUpdate,
     Position,
     WidgetChange,
+    echoed_names,
 )
 from opik_mcp.writes.operations.dashboard.wording import CUSTOM_WIDGETS_COMING_SOON
 from opik_mcp.writes.wire import BuildContext, WireRequest, refuse
@@ -53,9 +56,10 @@ UPDATE_PATH_NOTE: Final = (
 )
 UPDATE_CONFIG_NOTE: Final = (
     "The live body also carries the dashboard's whole config with this change applied. "
-    "Widget ids, section ids, overlaps and the config fields of existing widgets are "
-    "checked when the update is sent, and its answer lists what changed and the full "
-    "settings of anything removed."
+    "Widget ids, section ids, overlaps, the config fields of existing widgets and the "
+    "rules that depend on whether the dashboard is a workspace or project one are checked "
+    "when the update is sent; its answer lists what changed, the full settings of each "
+    "widget removed by id, and the widgets of a removed section."
 )
 DEFAULT_SECTION: Final = "Overview"
 KINDS: Final[tuple[DashboardKind, ...]] = ("project", "workspace")
@@ -176,8 +180,9 @@ def _built(op: WriteOperation, item: DashboardCreate) -> EditResult:
 
 
 async def _check_references(op: WriteOperation, client: OpikClient, edit: EditResult) -> None:
-    """Every project and experiment a new or changed widget names exists; one
-    that does not is refused before the write, since the widget would show nothing."""
+    """Every project and experiment a new or changed widget adds exists; one that does not is
+    refused before the write, since the widget would show nothing. The experiments go in one
+    lookup."""
     checked: set[str] = set()
     for path, refs in edit.references:
         for project_id in refs.projects:
@@ -193,20 +198,35 @@ async def _check_references(op: WriteOperation, client: OpikClient, edit: EditRe
                     f"No project {project_id} in this workspace; list('project') shows them.",
                     "project_not_found",
                 ) from error
-        for experiment_id in refs.experiments:
-            if experiment_id in checked:
-                continue
-            checked.add(experiment_id)
-            try:
-                await client.get_experiment(experiment_id)
-            except (OpikNotFoundError, OpikValidationError) as error:
-                raise refuse(
-                    op,
-                    path,
-                    f"No experiment {experiment_id} in this workspace; list('experiment') "
-                    "shows them.",
-                    "experiment_not_found",
-                ) from error
+    wanted = {
+        experiment_id: path
+        for path, refs in reversed(edit.references)
+        for experiment_id in refs.experiments
+    }
+    if not wanted:
+        return
+    try:
+        page = await client.list_experiments(
+            experiment_ids=json.dumps(sorted(wanted)), size=len(wanted)
+        )
+    except OpikValidationError as error:
+        path = next(iter(wanted.values()))
+        raise refuse(
+            op,
+            path,
+            f"The experiment ids {echoed_names(list(wanted))} are not all ones this workspace "
+            "takes; list('experiment') shows them.",
+            "experiment_not_found",
+        ) from error
+    found = {row.get("id") for row in page_items(page)}
+    missing = [experiment_id for experiment_id in wanted if experiment_id not in found]
+    if missing:
+        raise refuse(
+            op,
+            wanted[missing[0]],
+            f"No experiment {', '.join(missing)} in this workspace; list('experiment') shows them.",
+            "experiment_not_found",
+        )
 
 
 async def prepare_create(op: WriteOperation, items: list[BaseModel], client: OpikClient) -> Created:
@@ -262,7 +282,7 @@ def decorate_create(
     out["backend_body"] = summary
     out.update(dashboard_links(settings, summary))
     if found is not None:
-        out["changed"] = found.built.changed
+        out["changed"] = [*found.built.changed, *found.built.notes]
 
 
 # --- dashboard.update ---------------------------------------------------------
@@ -427,7 +447,7 @@ def decorate_update(
     if found.description is not None:
         changed.append("description set" if found.description else "description cleared")
     if found.edit is not None:
-        changed += found.edit.changed
+        changed += [*found.edit.changed, *found.edit.notes]
         if found.edit.removed_widgets:
             out["removed_widgets"] = found.edit.removed_widgets
         if found.edit.removed_sections:

@@ -4,7 +4,7 @@ strictly typed hooks."""
 from __future__ import annotations
 
 import json
-from typing import Annotated, Literal
+from typing import Annotated, Final, Literal, get_args
 from uuid import UUID
 
 from pydantic import (
@@ -23,13 +23,12 @@ from pydantic import (
 )
 from pydantic.config import JsonDict
 from pydantic.json_schema import JsonSchemaValue
-from pydantic_core import CoreSchema
+from pydantic_core import CoreSchema, ErrorDetails
 
 from opik_mcp.client.protocols import DashboardKind
 from opik_mcp.writes.models import _ProjectMixin, _StrictBase
 from opik_mcp.writes.operations.dashboard.entry_kind import widget_entry_kind
 from opik_mcp.writes.operations.dashboard.layout import BUILT_IN_TYPES, size_minimums
-from opik_mcp.writes.operations.dashboard.wording import CUSTOM_WIDGETS_COMING_SOON
 
 
 def _untitled(schema: JsonDict, _model: type[BaseModel]) -> None:
@@ -182,11 +181,11 @@ def _only_row_keys(value: object, *, row: str, taken: tuple[str, ...]) -> object
     if not isinstance(value, dict):
         return value
     kept = {key: item for key, item in value.items() if key != "error"}
-    unknown = sorted(set(kept) - set(taken))
+    unknown: list[object] = sorted(set(kept) - set(taken))
     if unknown:
         raise ValueError(
-            f"config_value_invalid: {', '.join(map(repr, unknown))} is not taken in a {row} "
-            f"row; a {row} row takes {', '.join(taken)}."
+            f"config_value_invalid: {echoed_names(unknown)} is not taken in a {row} row; a "
+            f"{row} row takes {', '.join(taken)}."
         )
     return kept
 
@@ -236,7 +235,6 @@ class SortSpec(_Dashboard):
 class Breakdown(_Dashboard):
     field: BreakdownField
     metadataKey: str | None = None
-    subMetric: str | None = None
     aggregateTotal: bool | None = None
 
     @model_validator(mode="after")
@@ -263,31 +261,132 @@ class _WidgetConfig(_Dashboard):
 
 def _config_refusal(model: type[BaseModel], error: ValidationError) -> tuple[str, str]:
     first = error.errors()[0]
-    loc = first["loc"]
-    field = str(loc[0]) if loc else ""
-    if first["type"] == "extra_forbidden" and len(loc) == 1:
-        widget_type = next(
-            (name for name, config in _CONFIG_BY_TYPE.items() if config is model), model.__name__
-        )
-        return (
-            "config_field_unknown",
-            f"{_a(widget_type).capitalize()} widget has no config field {field!r}; its fields are: "
-            f"{', '.join(model.model_fields)}.",
-        )
-    if not loc:
-        widget_type = next(
-            (name for name, config in _CONFIG_BY_TYPE.items() if config is model), model.__name__
-        )
+    if not first["loc"]:
+        widget_type = _type_of(model)
         return (
             "config_value_invalid",
             f"{_a(widget_type).capitalize()} widget's config is an object of its fields; got "
             f"{_as_sent(first['input'])}.",
         )
-    message = str(first["msg"]).removeprefix("Value error, ")
-    code, sep, rest = message.partition(": ")
-    if sep and code.replace("_", "").isalnum() and code.islower():
-        return code, f"{field}: {rest}"
-    return "config_value_invalid", f"{field}: {message.rstrip('.')}."
+    code, _, message = capped(problem_lines(model, error))
+    return code, message
+
+
+def _type_of(model: type[BaseModel]) -> str:
+    return next((name for name, config in _CONFIG_BY_TYPE.items() if config is model), "")
+
+
+_PROBLEMS_SHOWN: Final = 5
+_PROJECT_KEYS: Final = ("projectId", "projectIds")
+#: The tags Pydantic adds to a location for each member of a union it tried.
+_UNION_MEMBERS: Final = frozenset({"str", "bool", "int", "float", "list[str]"})
+
+
+def cut(value: object) -> str:
+    """Caller text as a refusal repeats it: at most the echo limit."""
+    text = str(value)
+    return text if len(text) <= _ECHO_LIMIT else f"{text[:_ECHO_LIMIT]}…"
+
+
+def echoed_names(names: list[object]) -> str:
+    """Names the caller sent, each cut, at most five, as a refusal lists them."""
+    shown = ", ".join(repr(cut(name)) for name in names[:_PROBLEMS_SHOWN])
+    more = len(names) - _PROBLEMS_SHOWN
+    return f"{shown} and {more} more" if more > 0 else shown
+
+
+def _nested_model(annotation: object) -> type[BaseModel] | None:
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return annotation
+    for argument in get_args(annotation):
+        found = _nested_model(argument)
+        if found is not None:
+            return found
+    return None
+
+
+def _fields_at(model: type[BaseModel], loc: tuple[int | str, ...]) -> tuple[str, ...]:
+    """The fields of the object at ``loc`` in ``model``, or none when it is not a model."""
+    current: type[BaseModel] | None = model
+    for part in loc:
+        if isinstance(part, int) or current is None:
+            continue
+        field = current.model_fields.get(part)
+        current = _nested_model(field.annotation) if field is not None else None
+    return tuple(current.model_fields) if current is not None else ()
+
+
+def _dotted(loc: tuple[int | str, ...]) -> str:
+    return "".join(f"[{part}]" if isinstance(part, int) else f".{cut(part)}" for part in loc)[1:]
+
+
+def _one_problem(model: type[BaseModel], line: ErrorDetails, loc: tuple[int | str, ...]) -> str:
+    path = _dotted(loc)
+    if line["type"] == "extra_forbidden":
+        allowed = _fields_at(model, loc[:-1])
+        return f"{path} is not a field here; the fields are: {', '.join(allowed)}."
+    if line["type"].startswith("uuid") and loc and loc[0] in _PROJECT_KEYS:
+        return (
+            f"{path} is a project's id, a UUID, not its name; list('project') shows them; "
+            f"got {_as_sent(line['input'])}."
+        )
+    message = str(line["msg"]).removeprefix("Value error, ")
+    _, sep, rest = message.partition(": ")
+    return f"{path}: {rest if sep and _rule_code(message) else message.rstrip('.') + '.'}"
+
+
+def _rule_code(message: str) -> str | None:
+    code, sep, _ = message.removeprefix("Value error, ").partition(": ")
+    return code if sep and code.replace("_", "").isalnum() and code.islower() else None
+
+
+def problem_lines(
+    model: type[BaseModel], error: ValidationError, prefix: tuple[int | str, ...] = ()
+) -> list[tuple[str, str, str]]:
+    """Each independent problem of a config as (code, path, sentence): the members of a union
+    the value failed are one problem, and the unknown top-level fields are one."""
+    found: list[tuple[str, str, str]] = []
+    unknown: list[object] = []
+    unions: set[tuple[int | str, ...]] = set()
+    for line in error.errors():
+        loc = (*prefix, *line["loc"])
+        if loc and isinstance(loc[-1], str) and loc[-1] in _UNION_MEMBERS:
+            if loc[:-1] in unions:
+                continue
+            unions.add(loc[:-1])
+            found.append(
+                (
+                    "config_value_invalid",
+                    _dotted(loc[:-1]),
+                    f"{_dotted(loc[:-1])}: not a value it takes; got {_as_sent(line['input'])}.",
+                )
+            )
+            continue
+        if line["type"] == "extra_forbidden" and len(loc) == 1:
+            unknown.append(loc[0])
+            continue
+        code = _rule_code(str(line["msg"])) or "config_value_invalid"
+        found.append((code, _dotted(loc), _one_problem(model, line, loc)))
+    if unknown:
+        found.insert(
+            0,
+            (
+                "config_field_unknown",
+                cut(unknown[0]),
+                f"{_a(_type_of(model) or 'this').capitalize()} widget has no config field "
+                f"{echoed_names(unknown)}; its fields are: {', '.join(model.model_fields)}.",
+            ),
+        )
+    return found
+
+
+def capped(problems: list[tuple[str, str, str]]) -> tuple[str, str, str]:
+    """The first problem's code and path, and up to five problems' sentences, so one retry
+    can fix them all and the answer stays small."""
+    shown = problems[:_PROBLEMS_SHOWN]
+    more = len(problems) - len(shown)
+    tail = f" And {more} more." if more > 0 else ""
+    return shown[0][0], shown[0][1], " ".join(sentence for *_, sentence in shown) + tail
 
 
 class _ProjectChoice(_WidgetConfig):
@@ -302,11 +401,15 @@ class ProjectMetricsConfig(_ProjectChoice):
     traceFilters: list[FilterSpec] | None = None
     threadFilters: list[FilterSpec] | None = None
     spanFilters: list[FilterSpec] | None = None
-    feedbackScores: Names = None
+    feedbackScores: Names = Field(
+        default=None, description="Score names; read('project', …) lists the project's."
+    )
     durationMetrics: Annotated[
         list[Literal["p50", "p90", "p99"]] | None, AfterValidator(_distinct)
     ] = None
-    usageMetrics: Names = None
+    usageMetrics: Names = Field(
+        default=None, description="Usage keys, e.g. total_tokens; read('project', …) lists them."
+    )
     breakdown: Breakdown | None = None
 
 
@@ -319,10 +422,17 @@ class ProjectStatsCardConfig(_ProjectChoice):
             "trace_count, thread_count, span_count, llm_span_count, error_count, "
             "duration.p50/p90/p99, total_estimated_cost, total_estimated_cost_sum, "
             "usage.total_tokens/prompt_tokens/completion_tokens, input, output, metadata, "
-            "tags, guardrails_failed_count, or feedback_scores.<name>."
+            "tags, guardrails_failed_count, feedback_scores.<name> (read('project', …) lists "
+            "the names), or SPAN_TOKEN_USAGE. total_estimated_cost, usage.*, tags and "
+            "feedback_scores.<name> are averages per trace, or per span with source spans, and "
+            "with source traces span_count and llm_span_count are averages per trace; "
+            "total_estimated_cost_sum and the other counts are totals. SPAN_TOKEN_USAGE totals "
+            "one usageMetric over spans and is the only metric across several projects."
         ),
     )
-    usageMetric: str | None = None
+    usageMetric: str | None = Field(
+        default=None, description="With SPAN_TOKEN_USAGE, the usage key, e.g. total_tokens."
+    )
     traceFilters: list[FilterSpec] | None = None
     spanFilters: list[FilterSpec] | None = None
 
@@ -351,11 +461,48 @@ def _a_score_column(value: str) -> str:
 
 RankingMetric = Annotated[str, AfterValidator(_a_score_column)]
 
+#: The leaderboard's fixed columns, from its editor; scores and metadata columns are dynamic.
+LEADERBOARD_COLUMNS: Final = (
+    "id",
+    "dataset_id",
+    "tags",
+    "created_at",
+    "created_by",
+    "duration.p50",
+    "duration.p90",
+    "duration.p99",
+    "prompt",
+    "trace_count",
+    "total_estimated_cost",
+    "total_estimated_cost_avg",
+    "pass_rate",
+)
+_DYNAMIC_COLUMNS: Final = ("feedback_scores.", "experiment_scores.", "metadata.")
+
+
+def _leaderboard_columns(values: list[str]) -> list[str]:
+    unknown = [
+        value
+        for value in values
+        if value not in LEADERBOARD_COLUMNS
+        and not (value.startswith(_DYNAMIC_COLUMNS) and value.partition(".")[2].strip())
+    ]
+    if unknown:
+        raise ValueError(
+            f"{echoed_names(list(unknown))} is not a leaderboard column; the columns are "
+            f"{', '.join(LEADERBOARD_COLUMNS)}, feedback_scores.<name>, "
+            "experiment_scores.<name> and metadata.<key>."
+        )
+    return values
+
 
 class ExperimentLeaderboardConfig(_WidgetConfig):
     filters: list[FilterSpec] | None = None
-    selectedColumns: list[str] = Field(
-        default_factory=lambda: ["dataset_id", "created_at", "duration.p50", "pass_rate"]
+    selectedColumns: Annotated[list[str], AfterValidator(_leaderboard_columns)] = Field(
+        default_factory=lambda: ["dataset_id", "created_at", "duration.p50", "pass_rate"],
+        max_length=100,
+        description="Fixed columns, feedback_scores.<name>, experiment_scores.<name> or "
+        "metadata.<key>; read('project', …) and list('experiment') show the names.",
     )
     enableRanking: bool = False
     rankingMetric: RankingMetric | None = Field(
@@ -365,7 +512,8 @@ class ExperimentLeaderboardConfig(_WidgetConfig):
     columnsOrder: list[str] | None = None
     scoresColumnsOrder: list[str] | None = None
     metadataColumnsOrder: list[str] | None = None
-    columnsWidth: dict[str, int] | None = None
+    # The table's resize stores a width rounded to two decimals.
+    columnsWidth: dict[str, int | float] | None = None
     maxRows: ExperimentCount = 10
     sorting: list[SortSpec] | None = None
 
@@ -413,8 +561,8 @@ class NewExperimentLeaderboard(_NewWidget):
 
 # A custom widget asked for, taken in so that the refusal can say why.
 class CustomWidgetRequest(BaseModel):
-    model_config = ConfigDict(extra="allow", json_schema_extra=_untitled)
-    type: Literal["view", "ollie_chart"] = Field(description=CUSTOM_WIDGETS_COMING_SOON)
+    model_config = ConfigDict(extra="allow")
+    type: Literal["view", "ollie_chart"]
 
 
 _CONFIG_BY_TYPE: dict[str, type[BaseModel]] = {
@@ -442,7 +590,7 @@ class BuiltInWidget(_NewWidget):
 
 
 class _AsOneShape:
-    """Validates as the per-type union and prints as ``BuiltInWidget`` or a custom request."""
+    """Validates as the per-type union and prints as ``BuiltInWidget``."""
 
     def __get_pydantic_json_schema__(
         self, _core_schema: CoreSchema, handler: GetJsonSchemaHandler
@@ -455,7 +603,9 @@ class _AsOneShape:
             }
             for widget_type, config in _CONFIG_BY_TYPE.items()
         ]
-        return {"oneOf": [built_in, handler(CustomWidgetRequest.__pydantic_core_schema__)]}
+        # A custom widget is taken in only to be refused with the reason, so the schema
+        # does not offer it.
+        return built_in
 
 
 def _names_its_type(value: object) -> object:
@@ -486,7 +636,8 @@ class NewSection(_Dashboard):
 
 class SectionChange(_Dashboard):
     id: str | None = Field(
-        default=None, description="An existing section's id: rename it. Without: a new section."
+        default=None,
+        description="An existing section's id or unique title: rename it. Without: a new section.",
     )
     title: SectionTitle
 
@@ -499,7 +650,9 @@ class WidgetChange(_Dashboard):
     )
     size: Size | None = None
     position: Position | None = Field(
-        default=None, description="Exact place; refused when it covers another widget."
+        default=None,
+        description="Exact place; refused when it covers another widget, moved up to where "
+        "the grid packs it when below the others.",
     )
     title: WidgetTitle | None = None
     subtitle: str | None = Field(default=None, max_length=500)
@@ -587,7 +740,20 @@ class DashboardCreate(_ProjectMixin, _Dashboard):
         return self
 
 
+ONE_CALL_PER_DASHBOARD: Final = (
+    "Send every change to one dashboard in one call: two calls on the same dashboard at once "
+    "both read it, and the second overwrites the first."
+)
+
+
+def _update_schema(schema: JsonDict, model: type[BaseModel]) -> None:
+    _untitled(schema, model)
+    schema["description"] = ONE_CALL_PER_DASHBOARD
+
+
 class DashboardUpdate(_Dashboard):
+    model_config = ConfigDict(json_schema_extra=_update_schema)
+
     id: UUID = Field(description="The dashboard's id, from read('dashboard') or list('dashboard').")
     name: DashboardName | None = None
     description: DashboardDescription

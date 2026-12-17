@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import math
+import re
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -29,6 +30,10 @@ from opik_mcp.writes.operations.dashboard.models import (
     ProjectMetricsConfig,
     ProjectStatsCardConfig,
     TextMarkdownConfig,
+    capped,
+    cut,
+    echoed_names,
+    problem_lines,
 )
 
 CONFIG_MODELS: Final[dict[str, type[BaseModel]]] = {
@@ -110,6 +115,13 @@ _OPERATORS: Final[dict[str, tuple[str, ...]]] = {
     "errors": ("is_empty", "is_not_empty"),
 }
 _NUMERIC: Final = frozenset({"number", "cost", "duration", "feedback_scores_number"})
+#: ``CUSTOM_FILTER_VALIDATION_REGEXP`` in the UI's constants/filters.ts.
+_CUSTOM_KEY: Final = re.compile(
+    r"^((\$\.)?input|\$?input\[\d+\]|(\$\.)?output|\$?output\[\d+\])(\.[^.]+)*"
+    r"""(\.(\[(\d+|"([^"\\]|\\.)*"|'([^'\\]|\\.)*')\])+)?$"""
+)
+#: The span types the UI's filter offers; guardrail shows only with guardrails on.
+_SPAN_TYPES: Final = ("general", "tool", "llm", "guardrail")
 _PROJECT_WIDGETS: Final = frozenset({"project_metrics", "project_stats_card"})
 
 
@@ -118,12 +130,24 @@ class References:
     projects: tuple[str, ...] = ()
     experiments: tuple[str, ...] = ()
 
+    def without(self, stored: References) -> References:
+        """The ones a change adds: a stored reference is not checked again, so a widget
+        whose stored filter names a deleted record can still be edited."""
+        return References(
+            projects=tuple(p for p in self.projects if p not in stored.projects),
+            experiments=tuple(e for e in self.experiments if e not in stored.experiments),
+        )
+
 
 def is_built_in(widget_type: object) -> bool:
     return isinstance(widget_type, str) and widget_type in CONFIG_MODELS
 
 
-def _stored_filter(spec: FilterSpec, columns: Mapping[str, str], path: str) -> Json:
+def _stored_filter(
+    spec: FilterSpec, columns: Mapping[str, str], path: str, *, is_kept: bool = False
+) -> Json:
+    """A filter row as the UI stores it; a row sent back as stored skips the checks the UI's
+    editor makes only on a row being typed, so one saved before them can be sent back."""
     column_type = columns.get(spec.field)
     if column_type is None:
         raise EditRefused(
@@ -134,6 +158,24 @@ def _stored_filter(spec: FilterSpec, columns: Mapping[str, str], path: str) -> J
     if column_type in _KEYED and not spec.key:
         raise EditRefused(
             f"{path}.key", message=f"A {spec.field} filter needs a key.", code="filter_key_missing"
+        )
+    if spec.field == "custom" and not is_kept and not _CUSTOM_KEY.fullmatch(spec.key or ""):
+        raise EditRefused(
+            f"{path}.key",
+            message="A custom filter's key is a path into the input or output, e.g. "
+            "input.message or output[0].text.",
+            code="filter_key_invalid",
+        )
+    if (
+        spec.field == "type"
+        and columns is _SPAN_COLUMNS
+        and not is_kept
+        and spec.value not in _SPAN_TYPES
+    ):
+        raise EditRefused(
+            f"{path}.value",
+            message=f"A span type filter takes {', '.join(_SPAN_TYPES)}.",
+            code="filter_value_invalid",
         )
     value: object = ",".join(spec.value) if isinstance(spec.value, list) else _as_text(spec.value)
     if spec.field == EXPERIMENT_IDS:
@@ -225,12 +267,27 @@ def _stored_group(spec: GroupSpec, path: str) -> Json:
     }
 
 
-def _stored_value(widget_type: str, *, name: str, value: object, path: str) -> object:
+def _stored_value(
+    widget_type: str, *, name: str, value: object, path: str, stored_rows: object = None
+) -> object:
     """A validated config field as the UI stores it."""
     columns = FILTER_COLUMNS.get(widget_type, {})
     if name in columns and isinstance(value, list):
+        kept = (
+            [row for row in stored_rows if isinstance(row, Mapping)]
+            if isinstance(stored_rows, list)
+            else []
+        )
         return [
-            _stored_filter(spec, columns[name], f"{path}.{name}[{index}]")
+            _stored_filter(
+                spec,
+                columns[name],
+                f"{path}.{name}[{index}]",
+                is_kept=any(
+                    _same_row(spec.model_dump(exclude_none=True), stored=row, is_group=False)
+                    for row in kept
+                ),
+            )
             for index, spec in enumerate(value)
             if isinstance(spec, FilterSpec)
         ]
@@ -242,6 +299,9 @@ def _stored_value(widget_type: str, *, name: str, value: object, path: str) -> o
         ]
     if isinstance(value, BaseModel):
         return value.model_dump(mode="json", exclude_none=True)
+    if name == "projectIds" and isinstance(value, list):
+        # A project named twice is one project, not a choice across several.
+        return list(dict.fromkeys(str(item) for item in value))
     if isinstance(value, list):
         return [
             item.model_dump(mode="json", exclude_none=True)
@@ -329,25 +389,6 @@ def stored_config(widget_type: str, *, model: BaseModel, path: str) -> Json:
     return config
 
 
-def _problem(error: ValidationError) -> tuple[str, str]:
-    """A nested model's refusal as a create reports it: its own code and sentence."""
-    first = error.errors()[0]
-    if first["type"] == "extra_forbidden" and first["loc"]:
-        key = first["loc"][-1]
-        if any(isinstance(part, int) for part in first["loc"]):
-            return (
-                f"{key!r} is not taken here; send each row with field, operator, key and "
-                "value (and the id, type and direction a read returns).",
-                "config_value_invalid",
-            )
-        return f"{key!r} is not a field here.", "config_value_invalid"
-    message = str(first["msg"]).removeprefix("Value error, ")
-    code, sep, rest = message.partition(": ")
-    if sep and code.replace("_", "").isalnum() and code.islower():
-        return rest, code
-    return message.rstrip(".") + ".", "config_value_invalid"
-
-
 def _with_direction(rows: list[object]) -> list[object]:
     """A group row the call gave no direction gets the empty one the UI's Add writes."""
     return [
@@ -405,16 +446,23 @@ def patched_config(
     would be; a field the type does not have is refused, one the change leaves out is kept."""
     model = CONFIG_MODELS[widget_type]
     fields = model.model_fields
+    problems: list[tuple[str, str, str]] = []
+    unknown: list[object] = [name for name in change if name not in fields]
+    if unknown:
+        problems.append(
+            (
+                "config_field_unknown",
+                cut(unknown[0]),
+                f"A {widget_type} widget has no config field {echoed_names(unknown)}; its "
+                f"fields are: {', '.join(fields)}.",
+            )
+        )
     merged: Json = dict(stored)
+    values: dict[str, object] = {}
     for name, raw in change.items():
         field = fields.get(name)
         if field is None:
-            raise EditRefused(
-                f"{path}.{name}",
-                message=f"A {widget_type} widget has no config field {name!r}; its fields are: "
-                f"{', '.join(fields)}.",
-                code="config_field_unknown",
-            )
+            continue
         try:
             # The field's limits (ge, le, max_length) sit in its metadata, which a
             # bare annotation drops; a create checks them, so an edit must too.
@@ -422,14 +470,19 @@ def patched_config(
                 Annotated[field.annotation, *field.metadata] if field.metadata else field.annotation
             )
             adapter: TypeAdapter[object] = TypeAdapter(limited)
-            value = adapter.validate_python(raw)
+            values[name] = adapter.validate_python(raw)
         except ValidationError as error:
-            message, code = _problem(error)
-            raise EditRefused(f"{path}.{name}", message=f"{name}: {message}", code=code) from error
+            problems += problem_lines(model, error, prefix=(name,))
+    if problems:
+        code, where, message = capped(problems)
+        raise EditRefused(f"{path}.{where}", message=message, code=code)
+    for name, value in values.items():
         if value is None:
             merged.pop(name, None)
         else:
-            sent = _stored_value(widget_type, name=name, value=value, path=path)
+            sent = _stored_value(
+                widget_type, name=name, value=value, path=path, stored_rows=stored.get(name)
+            )
             merged[name] = _kept_or_sent(
                 widget_type, name=name, rows=sent, stored_rows=stored.get(name)
             )
@@ -613,6 +666,7 @@ def _project_metrics_violations(config: Mapping[str, object], *, across: bool) -
         field not in (None, "none")
         and pick is not None
         and not (isinstance(picks, list) and len(picks) == 1)
+        and not waits_for_a_percentile(config)
     ):
         found.append(
             EditRefused(
@@ -624,6 +678,17 @@ def _project_metrics_violations(config: Mapping[str, object], *, across: bool) -
             )
         )
     return found
+
+
+def waits_for_a_percentile(config: Mapping[str, object]) -> bool:
+    """A duration chart broken down with no percentile picked, as the UI's own Trace duration
+    chart is stored: the chart draws without the breakdown until one percentile is picked."""
+    picks = config.get("durationMetrics")
+    return (
+        config.get("metricType") in _METRIC_OPTIONS["durationMetrics"]
+        and _breakdown_field(config) not in (None, "none")
+        and not picks
+    )
 
 
 def _stats_card_violations(config: Mapping[str, object], *, across: bool) -> list[EditRefused]:
@@ -930,4 +995,5 @@ __all__ = [
     "stored_config",
     "unused_filter_lists",
     "violations",
+    "waits_for_a_percentile",
 ]

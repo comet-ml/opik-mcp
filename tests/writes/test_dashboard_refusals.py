@@ -66,7 +66,9 @@ async def _refusal(operation: str, data: Json) -> Json:
             return_value=httpx.Response(200, json={"id": PROJECT_ID})
         )
         mock.get(f"/v1/private/projects/{MISSING_PROJECT}").mock(return_value=httpx.Response(404))
-        mock.get(f"/v1/private/experiments/{EXPERIMENT_ID}").mock(return_value=httpx.Response(404))
+        mock.get("/v1/private/experiments").mock(
+            return_value=httpx.Response(200, json={"content": [], "total": 0})
+        )
         mock.get("/v1/private/projects").mock(
             return_value=httpx.Response(200, json={"content": [], "total": 0})
         )
