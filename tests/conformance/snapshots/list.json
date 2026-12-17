@@ -28,10 +28,11 @@
       "title": "Dataset Id"
     },
     "entity_type": {
-      "description": "One of: agent_insights_issue, annotation_queue, dataset, dataset_item, experiment, online_rule, project, project_metric, prompt, prompt_version, score_name, span, thread, trace.",
+      "description": "One of: agent_insights_issue, annotation_queue, dashboard, dataset, dataset_item, experiment, online_rule, project, project_metric, prompt, prompt_version, score_name, span, thread, trace.",
       "enum": [
         "agent_insights_issue",
         "annotation_queue",
+        "dashboard",
         "dataset",
         "dataset_item",
         "experiment",
@@ -160,7 +161,7 @@
         }
       ],
       "default": null,
-      "description": "Optional substring filter on entity name. Supported for project, experiment, prompt, dataset; ignored for sub-collections.",
+      "description": "Optional substring filter on entity name. Supported for project, experiment, prompt, dataset, dashboard; ignored for sub-collections.",
       "title": "Name"
     },
     "page": {

@@ -7,6 +7,7 @@ from typing import Any, Literal, Protocol
 # The client's own vocabulary, declared with the contract rather than with the
 # endpoint module, so this module keeps depending on nothing under ``client/``.
 SpendItemKind = Literal["mcp_server", "skill", "built_in_tool"]
+DashboardKind = Literal["workspace", "project"]
 
 
 class OpikListClient(Protocol):
@@ -334,3 +335,21 @@ class AnnotationQueueClient(Protocol):
     ) -> dict[str, object]: ...
 
     async def get_annotation_queue(self, queue_id: str) -> dict[str, object]: ...
+
+
+class DashboardClient(Protocol):
+    """Workspace and project dashboards, kept off ``OpikReadClient`` so its fakes stay small."""
+
+    async def get_dashboard(
+        self, dashboard_id: str, *, kind: DashboardKind
+    ) -> dict[str, object]: ...
+
+    async def list_dashboards(
+        self,
+        *,
+        kind: DashboardKind,
+        page: int = 1,
+        size: int = 10,
+        name: str | None = None,
+        project_id: str | None = None,
+    ) -> dict[str, object]: ...

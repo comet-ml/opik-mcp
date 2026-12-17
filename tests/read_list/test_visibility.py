@@ -70,6 +70,7 @@ def test_the_default_views_are_what_they_were_before_features_existed() -> None:
         "prompt",
         "agent_insights_issue",
         "annotation_queue",
+        "dashboard",
     )
     assert DEFAULT_LISTABLE_TYPES == (
         "project",
@@ -86,6 +87,7 @@ def test_the_default_views_are_what_they_were_before_features_existed() -> None:
         "online_rule",
         "agent_insights_issue",
         "annotation_queue",
+        "dashboard",
     )
     assert LIST_SCHEMA_KEYS == (
         "list.trace",

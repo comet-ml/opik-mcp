@@ -11,6 +11,7 @@ from opik_mcp.client.ai_spend import AiSpendEndpoints
 from opik_mcp.client.annotation_queue import AnnotationQueueEndpoints
 from opik_mcp.client.annotations import AnnotationEndpoints
 from opik_mcp.client.base import _DEFAULT_TIMEOUT, resolve_opik_config
+from opik_mcp.client.dashboard import DashboardEndpoints
 from opik_mcp.client.dataset import DatasetEndpoints
 from opik_mcp.client.diagnostics import DiagnosticsEndpoints
 from opik_mcp.client.experiment import ExperimentEndpoints
@@ -30,6 +31,7 @@ class OpikClient(
     DiagnosticsEndpoints,
     AiSpendEndpoints,
     AnnotationQueueEndpoints,
+    DashboardEndpoints,
 ):
     """Async HTTP client for Opik's ``/v1/private/...`` endpoints.
 
