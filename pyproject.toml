@@ -337,6 +337,7 @@ module = [
     "opik_mcp.writes.operations.diagnostics",
     "opik_mcp.writes.operations.evaluation",
     "opik_mcp.writes.operations.observability",
+    "opik_mcp.writes.operations.online_rule.models",
     "opik_mcp.writes.registry",
     "opik_mcp.writes.schema_tool",
     "opik_mcp.writes.wire",

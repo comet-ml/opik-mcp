@@ -129,6 +129,11 @@ from opik_mcp.server import mcp
 #   23,474  OPIK-9726 — `automation` on `annotation_queue.create` and
 #           `.update`. +37 bytes, all on the `write` description's queue
 #           line; the fields sit behind `schema('annotation_queue.*')`.
+#   23,792  OPIK-9725 — `online_rule.create` and `online_rule.update`.
+#           +318 bytes: `write` +276 (two operation lines and enum entries),
+#           `schema` +42 (the enum entries). The fields sit behind
+#           `schema('online_rule.*')`. Without them an MCP-only agent cannot
+#           put a judge on live traffic or change one.
 #
 # The ceiling used to sit ~400 bytes above the measurement. That proved to be
 # the wrong slack: it was hit three times inside one ticket, and each time the
@@ -401,6 +406,9 @@ def test_budget_report_names_the_biggest_tool_first() -> None:
 # 5,300. A host that defers tools learns the tool only from this text.
 # 2026-12-01, OPIK-9240: the line names a 5xx and asks for the report without
 # asking the user, +75 bytes: 4,978 by default and 5,164 in an AI Spend workspace.
+# 2026-12-14, OPIK-9725: the two online_rule operations are named and one line
+# asks the user before a rule starts LLM spend, +132 bytes: 5,110 by default
+# and 5,296 in an AI Spend workspace.
 INSTRUCTIONS_BUDGET_BYTES = 5_300
 
 

@@ -89,7 +89,9 @@ alone.
 on span X"). The full write surface is two tools: write (takes \
 operation + data; pass a list for batch) and schema (returns an op's JSON \
 Schema + bundled example). Operations: \
-{write_operations}. tools/list has what this connection advertises.
+{write_operations}. tools/list has what this connection advertises. \
+online_rule.create is a standing LLM cost: ask the user, naming model and \
+rate.
 - read_skill: Opik's own agent skills ({skill_names}) ship with this server. \
 Load the relevant one BEFORE instrumenting, evaluating, or debugging an Opik \
 task — unless it's already in your context, in which case use what you have.

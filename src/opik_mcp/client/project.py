@@ -205,3 +205,12 @@ class ProjectEndpoints(OpikClientBase):
             params={"project_id": project_id, "page": page, "size": size},
             entity_hint=f"project {project_id!r} automation rules",
         )
+
+    async def get_automation_rule(self, rule_id: str) -> dict[str, Any]:
+        """``GET /v1/private/automations/evaluators/{id}``: one rule whole, which an
+        update has to send back since the backend replaces the rule."""
+        return await self._get_json(
+            f"/v1/private/automations/evaluators/{rule_id}",
+            params=None,
+            entity_hint=f"online rule {rule_id!r}",
+        )
