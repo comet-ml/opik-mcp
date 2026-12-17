@@ -346,6 +346,20 @@ A section's layout is the UI's six-column grid.
   forty of a project's about 2,300 to 3,100. A page holds 25 rows unless
   `size` asks otherwise.
 
+### The skill
+
+`opik-build-dashboards` tells an agent how to build a dashboard through these
+tools: find or decide the dashboard, look up the score names, usage keys and
+experiments a widget will name, write, and hand over the link and what
+changed from the write's answer (only the SDK path reads the dashboard back).
+Without the MCP it falls back to the Opik SDK (`opik>=2.0.67`), as the other
+skills do, and says which path it used. Its `references/sdk.md` states what
+that path cannot do: the SDK reaches workspace dashboards only, places widgets
+itself, and makes none of the checks above.
+Its `references/widgets.md` says which widget answers which question, each
+type's options and the pairings the UI allows, and how to lay sections out; it
+names no tool, so the same text can serve another host.
+
 ## How it works
 
 - Reads: `src/opik_mcp/read_list/entities/dashboard/` (`__init__.py` the
@@ -419,6 +433,9 @@ A section's layout is the UI's six-column grid.
   a table of deciding keys of its own), never leaves a config a new widget
   would be refused for, and gives the same outcome for rows as read or in the
   input form: `tests/writes/test_dashboard_edit_properties.py`.
+- The skill's triggers: `evals/skills/opik-build-dashboards/cases.yaml`,
+  scored by `scripts/skills_trigger_eval.py`, which is run by hand (it needs a
+  judge key) and not in CI.
 - Against a real Opik: `tests/live/test_dashboards.py`.
 
 ## Log
@@ -427,3 +444,4 @@ A section's layout is the UI's six-column grid.
 - 2026-12-17: dashboards readable and listable, by id, link or name, for workspaces and projects, so an agent can find and inspect them (OPIK-9266).
 - 2026-12-17: `dashboard.create` and `dashboard.update` with sections and layout, placed as the Opik UI places them, so an agent can build a dashboard's structure without the UI (OPIK-9266).
 - 2026-12-17: the five built-in widgets, configured and checked as the Opik UI's editors configure them, so an agent can add and change charts, cards, notes and experiment views (OPIK-9266).
+- 2026-12-17: the `opik-build-dashboards` skill, MCP first with an SDK fallback, so agents build dashboards the way the other skills work (OPIK-9266).

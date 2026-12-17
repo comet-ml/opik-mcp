@@ -122,6 +122,9 @@ SKILL_SUMMARIES: dict[str, str] = {
     ),
     "opik-annotate": '"build a custom annotator view", "set up an annotation queue".',
     "opik-price": '"upload model prices", "import our rate card".',
+    "opik-build-dashboards": (
+        '"make a dashboard for this project", "add a cost chart to my dashboard".'
+    ),
 }
 
 #: Content types by suffix. Markdown is what skills are made of; the rest cover
@@ -463,17 +466,15 @@ def read_skill_tool_description() -> str:
         f"- {name}: {SKILL_SUMMARIES[name]}" for name in skill_names() if name in SKILL_SUMMARIES
     )
     return (
-        "Load one Opik agent skill — the same skills Opik publishes for coding "
-        "agents. Use it when the skill you need is not already in your context.\n\n"
+        "Load one of the agent skills Opik publishes, when it is not already in "
+        "your context.\n\n"
         "WHEN TO CALL: before instrumenting, evaluating, or debugging with Opik — "
         "no local copy in the project, nothing fetched earlier this session.\n\n"
         # The instruction lives here, once — repeating "fetch this skill when" on
         # every line would spend five times the tokens saying one thing five times.
         f"Match the user's task to a skill:\n{catalog}\n\n"
-        "`skill_name` accepts any of these forms:\n"
-        "- `opik` — the skill itself\n"
         # The resource-URI form is documented on the `skill_name` argument; saying
         # it here too is what put this description over the 2,048-character cut.
-        "- `<skill>/references/<file>.md` — one document inside a skill; a "
-        "SKILL.md ends with the list of its references"
+        "`skill_name`: a skill (`opik`), or `<skill>/references/<file>.md`, one of "
+        "the documents its SKILL.md lists at the end."
     )

@@ -1,0 +1,21 @@
+# Test cases for the `/opik-build-dashboards` skill.
+#
+# triggering only: scripts/skills_trigger_eval.py scores every skill's
+# description against these phrases. A functional harness (a seeded project, a
+# grader for the saved dashboard) is not built yet.
+
+triggering:
+  should_trigger:
+    - "make a dashboard for this project"
+    - "add a cost chart to my dashboard"
+    - "put latency and error count side by side on the support dashboard"
+    - "add an experiment leaderboard to the evaluation dashboard"
+    - "reorganise this dashboard into sections"
+    - "remove the token usage widget from my dashboard"
+  should_not_trigger:
+    - "how is my project doing this week"                 # none
+    - "why did my costs spike yesterday"                  # explain
+    - "chart cost by model for the last 30 days"          # none
+    - "compare these two experiments"                     # compare
+    - "build a custom annotator view"                     # annotate
+    - "what's the weather in San Francisco"               # none
