@@ -88,9 +88,9 @@ every value the dashboard already has, is refused (`update_empty`) and sends
 nothing. An empty `description` clears the stored one.
 
 - `name`, `description`.
-- `sections`: an entry with an `id` renames that section, one without adds a
-  section. `remove_sections` removes sections and their widgets. The last
-  section cannot be removed.
+- `sections`: an entry with an `id` renames that section, named by its id or
+  a title one section has; one without adds a section. `remove_sections`
+  removes sections and their widgets. The last section cannot be removed.
 - `widgets`: an entry with an `id` changes that widget: its `section` (move),
   `size`, `position`, `title` or `subtitle`. An entry without an `id`, or
   with a `type` or `config`, is refused as not available yet.
@@ -105,6 +105,10 @@ nothing. An empty `description` clears the stored one.
 - A widget named twice, or both changed and removed, is refused
   (`widget_repeated`). Removing an id the stored config repeats removes every
   copy, and `removed_widgets` lists each.
+- Every change to one dashboard goes in one call, and
+  `schema('dashboard.update')` says so: two calls on the same dashboard at once
+  both read it and the second overwrites the first. One call takes any number
+  of changes.
 
 The call is resolved against the state it ends in. What an update does, in
 order:
@@ -132,9 +136,13 @@ Anything refused in steps 1 to 3 sends nothing. The answer has the link, a
 added, renamed or removed; per widget its section, title, subtitle (set or
 cleared), its size and its place after compaction,
 including a neighbour a resize pushed, or the place a widget stored without one
-was given; a title two widgets share is followed by the widget's id),
-`removed_widgets` with each removed widget's full settings,
-its layout entry and section, `removed_sections`, and a note to reload the
+was given; a title two widgets share is followed by the widget's id), after
+it a line for each widget asked for below the others with the row it sits at
+(a note only: a call whose widgets all pack back to where they were changes
+nothing and is `update_empty`), `removed_widgets` with each widget
+`remove_widgets` named in full (settings, layout entry and section) and each
+widget of a removed section by section, id, type and title,
+`removed_sections`, and a note to reload the
 dashboard if it is open in a browser. A dry run checks the input only and
 makes no read. Its note says where the live request differs from the preview:
 an update always says the path shown is a workspace dashboard's and a project's
@@ -164,23 +172,29 @@ A section's layout is the UI's six-column grid.
      whose tallest column is lowest, so a gap under a widget is not filled.
      They go in their dashboard order.
   4. The touched sections are compacted. A widget given an exact position must
-     still be at it: one the other changes would push down is refused
-     (`widgets_overlap`) naming what is in the way, and one the grid would
-     float up is refused (`position_out_of_range`); both say the row to ask
-     for.
+     still be at its column: one the other changes would push down is refused
+     (`widgets_overlap`) naming what is in the way and the row to ask for, and
+     one asked for below the others sits where the grid packs it, which the
+     answer says. As react-grid-layout's `compactItem`, a widget starts no
+     lower than the bottom of those above it.
 - A resize without a position keeps the widget's `x` unless the new width
   runs past the sixth column, when `x` moves left just enough. Compaction then
-  settles the section top to bottom, left to right (stored order on a tie),
-  as the UI does: of two widgets that now overlap, the one later in that order
-  moves down, which can be the resized widget itself. A neighbour with an
+  settles the section top to bottom, left to right (stored order on a tie):
+  of two widgets that now overlap, the one later in that order moves down,
+  which can be the resized widget itself. A neighbour with an
   exact position in the same call is never moved: the call is refused, as in
   step 2.
 - Sizes are refused outside the type's minimum and the grid (6 columns, 12
   rows).
 - A section the update touches (a widget in it changed, moved or removed, or
-  the section renamed) is compacted upwards as the UI compacts it,
-  so the stored layout is the one the page renders and the page does not
-  rewrite it on open. A widget of such a section stored without a place gets
+  the section renamed) is compacted upwards. Where no widgets overlap, this is
+  the layout the UI's grid makes, so the page renders it as stored. Where a
+  resize or a stored layout leaves widgets overlapping, the result can differ
+  from the UI's: react-grid-layout first pushes the later widgets down in a
+  cascade and lifts only a widget that no longer collides, while this server
+  places each widget at the first free row; the result never overlaps, and
+  the page keeps it, though a widget can end on another row than a drag in
+  the UI would give. A widget of such a section stored without a place gets
   the one the UI's grid gives it on load: x 0 below the others, at its type's
   minimum size (react-grid-layout adds a child it has no item for at the
   bottom, and the editor's `normalizeLayout` sizes it).

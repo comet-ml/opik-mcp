@@ -73,10 +73,12 @@ def test_a_removed_widget_comes_back_with_its_full_settings() -> None:
     assert "w-cost" not in [w["id"] for w in _items(_section(result.config, "s-1")["widgets"])]
 
 
-def test_removing_a_section_returns_each_of_its_widgets() -> None:
+def test_removing_a_section_lists_its_widgets_by_id_type_and_title() -> None:
     result = apply_update(_config(), _update(remove_sections=["s-2"]))
 
-    assert [_items([r["widget"]])[0]["id"] for r in result.removed_widgets] == ["w-text"]
+    assert result.removed_widgets == [
+        {"section": "Notes", "id": "w-text", "type": "text_markdown", "title": "Notes"}
+    ]
     assert result.removed_sections == [{"id": "s-2", "title": "Notes"}]
 
 
@@ -160,6 +162,24 @@ def test_a_section_title_two_sections_share_must_be_named_by_id() -> None:
 
     with pytest.raises(EditRefused) as refusal:
         apply_update(stored, _update(widgets=[{"id": "w-card", "section": "Overview"}]))
+
+    assert refusal.value.code == "section_ambiguous"
+    assert "s-1" in refusal.value.message
+    assert "s-2" in refusal.value.message
+
+
+def test_a_section_is_renamed_by_its_unique_title() -> None:
+    result = apply_update(_config(), _update(sections=[{"id": "Notes", "title": "Remarks"}]))
+
+    assert _section(result.config, "s-2")["title"] == "Remarks"
+    assert result.changed == ["section 'Notes' renamed 'Remarks'"]
+
+
+def test_a_rename_by_a_title_two_sections_share_is_refused_with_their_ids() -> None:
+    stored = _config()
+    _section(stored, "s-2")["title"] = "Overview"
+    with pytest.raises(EditRefused) as refusal:
+        apply_update(stored, _update(sections=[{"id": "Overview", "title": "Remarks"}]))
 
     assert refusal.value.code == "section_ambiguous"
     assert "s-1" in refusal.value.message
@@ -336,14 +356,16 @@ def test_two_moved_widgets_at_one_place_are_named_by_title_and_entry() -> None:
     assert "widgets[0]" in refusal.value.message
 
 
-def test_an_exact_place_the_grid_would_float_up_is_refused() -> None:
-    with pytest.raises(EditRefused) as refusal:
-        apply_update(
-            _board(("w1", 0, 0, 2, 4)),
-            _update(widgets=[{"id": "w1", "position": {"x": 4, "y": 8}}]),
-        )
+def test_an_exact_place_below_the_others_is_held_where_the_grid_packs_it_and_said_so() -> None:
+    result = apply_update(
+        _board(("w1", 0, 0, 2, 4)),
+        _update(widgets=[{"id": "w1", "position": {"x": 4, "y": 8}}]),
+    )
 
-    assert refusal.value.code == "position_out_of_range"
+    assert (_place(result.config, "w1")["x"], _place(result.config, "w1")["y"]) == (4, 0)
+    said = [line for line in result.notes if "y 8" in line]
+    assert len(said) == 1
+    assert "y 0" in said[0]
 
 
 def test_a_section_sent_with_its_own_title_on_a_board_with_twin_titles_is_no_rename() -> None:
@@ -534,3 +556,63 @@ def test_an_explicit_place_freed_by_a_move_in_the_same_call_is_taken_in_any_orde
     changed = _apply(widgets=list(reversed(entries)) if reverse else entries)
 
     assert "widget 'M': placed at x 0, y 0" in changed
+
+
+def test_a_place_that_packs_back_to_where_the_widget_is_changes_nothing() -> None:
+    result = apply_update(
+        _board(("a", 0, 0, 2, 4)),
+        _update(widgets=[{"id": "a", "position": {"x": 0, "y": 8}}]),
+    )
+
+    assert result.changed == []
+
+
+def test_a_low_place_under_another_widget_sits_right_below_it_and_is_said() -> None:
+    result = apply_update(
+        _board(("top", 0, 0, 2, 4), ("w1", 2, 0, 2, 4)),
+        _update(widgets=[{"id": "w1", "position": {"x": 0, "y": 9}}]),
+    )
+
+    assert (_place(result.config, "w1")["x"], _place(result.config, "w1")["y"]) == (0, 4)
+    assert any("asked for y 9" in line and "y 4" in line for line in result.notes)
+
+
+def test_two_low_places_are_each_packed_and_each_said() -> None:
+    result = apply_update(
+        _board(("w1", 0, 0, 2, 4), ("w2", 2, 0, 2, 4)),
+        _update(
+            widgets=[
+                {"id": "w1", "position": {"x": 4, "y": 6}},
+                {"id": "w2", "position": {"x": 4, "y": 20}},
+            ]
+        ),
+    )
+
+    assert _place(result.config, "w1")["y"] == 0
+    assert _place(result.config, "w2")["y"] == 4
+    assert sum("asked for y" in line for line in result.notes) == 2
+
+
+def _label(line: str) -> str:
+    return line.split(":", 1)[0]
+
+
+def test_a_widget_sharing_its_title_is_named_with_its_id_in_every_line() -> None:
+    config = _board(("w1", 0, 0, 2, 4), ("w2", 2, 0, 2, 4))
+    sections = cast("list[dict[str, object]]", config["sections"])
+    for widget in cast("list[dict[str, object]]", sections[0]["widgets"]):
+        widget["title"] = "Cost"
+    result = apply_update(config, _update(widgets=[{"id": "w2", "position": {"x": 0, "y": 99}}]))
+
+    assert {_label(line) for line in [*result.changed, *result.notes]} == {"widget 'Cost' (w2)"}
+
+
+def test_an_untitled_widget_is_named_by_its_id_in_every_line() -> None:
+    config = _board(("w1", 0, 0, 2, 4), ("w2", 2, 0, 2, 4))
+    sections = cast("list[dict[str, object]]", config["sections"])
+    del cast("list[dict[str, object]]", sections[0]["widgets"])[1]["title"]
+    result = apply_update(config, _update(widgets=[{"id": "w2", "position": {"x": 0, "y": 99}}]))
+
+    lines = [*result.changed, *result.notes]
+    assert {_label(line) for line in lines} == {"widget 'w2'"}
+    assert not any("None" in line for line in lines)
