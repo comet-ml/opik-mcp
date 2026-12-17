@@ -103,7 +103,11 @@ server.write                  src/opik_mcp/server/tools/write.py
   -> OpikClient.write_json    src/opik_mcp/client/base.py
 ```
 
-- prepare: live calls only; a hook resolves an id the caller did not pass.
+- prepare: live calls only; a hook resolves an id the caller did not pass, or
+  returns any object of the operation's own, so an operation can carry what it
+  read before the write to build and decorate. The dispatcher passes the value
+  unopened (`BuildContext.prepared`); `prepared_id` reads it as an id and
+  raises on anything else.
 - retry: after the send, a hook may reread the answer and send a follow-up
   (a Diagnostics enable that gets 409 switches the existing job on).
 - finalize: a non-2xx status becomes `backend_error`, a 2xx the success result.
@@ -214,6 +218,7 @@ description and `schema` follow. Also:
 
 ## Log
 
+- 2026-12-17: `prepare_fn` may return any object, passed unopened to the later hooks, so an operation can carry what it read before the write (OPIK-9266).
 - 2026-10-23: `annotation_queue.create` and `.update`; a `confirm` stage reads a write back after the send (OPIK-8951).
 - 2026-09-25: error envelopes shrink to a sentence and the retry call; the schema is behind `schema(op)`, `backend_error` is `{status}`, and a 400/409/422 adds a capped `backend_message` (OPIK-8496).
 - 2026-09-25: operation models and examples moved from `models.py` into `writes/operations/`; write errors became plain classes (OPIK-8496).

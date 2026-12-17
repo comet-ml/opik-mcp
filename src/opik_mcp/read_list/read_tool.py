@@ -36,7 +36,7 @@ from opik_mcp.config import Settings, get_settings
 from opik_mcp.features.toggles import FeatureToggles
 from opik_mcp.read_list import record_shapes
 from opik_mcp.read_list.errors import EntityArgValidationError
-from opik_mcp.read_list.handler import EntityHandler
+from opik_mcp.read_list.handler import FETCH_ARGS, EntityHandler
 from opik_mcp.read_list.paging import short_list
 from opik_mcp.read_list.project_scope import refuse_non_uuid_project_id
 from opik_mcp.read_list.projection import FieldsError, marker, normalise, project_record, unset
@@ -65,7 +65,9 @@ def _format_ambiguous(entity_type: str, name: str, candidates: list[dict[str, An
             [
                 f"  - id={c.get('id')}, name={c.get('name', '')!r}"
                 + "".join(
-                    f", {key}={value!r}" for key, value in c.items() if key not in ("id", "name")
+                    f", {key}={value!r}"
+                    for key, value in c.items()
+                    if key not in ("id", "name", FETCH_ARGS)
                 )
                 for c in candidates
             ]
@@ -178,7 +180,7 @@ async def run_read(
         )
         raise ToolError(str(err)) from err
 
-    if handler.needs_project:
+    if handler.needs_project or handler.search_takes_project:
         # Only these reads send project_id; the rest ignore it, as documented.
         try:
             refuse_non_uuid_project_id(project_id)
@@ -312,7 +314,14 @@ async def _fetch_with_name_lookup(
     """
     if not handler.id_only and handler.search_by_name_fn is not None and not is_uuid(entity_id):
         try:
-            candidates = await handler.search_by_name_fn(client, entity_id)
+            scope = (
+                {"project_id": project_id, "project_name": project_name}
+                if handler.search_takes_project
+                else {}
+            )
+            candidates = await handler.search_by_name_fn(client, entity_id, **scope)
+        except EntityArgValidationError as e:
+            raise ToolError(str(e)) from e
         except (OpikNotFoundError, OpikValidationError) as e:
             # A name the search endpoint refuses may still be an id the read
             # takes. Any other failure is the answer: falling through would
@@ -329,6 +338,7 @@ async def _fetch_with_name_lookup(
             ) from e
         if len(candidates) == 1:
             entity_id = candidates[0]["id"]
+            extra = {**(extra or {}), **candidates[0].get(FETCH_ARGS, {})}
         elif len(candidates) > 1:
             err = EntityArgValidationError(
                 _format_ambiguous(handler.entity_type, entity_id, candidates)

@@ -46,15 +46,28 @@ class WireRequest:
 class BuildContext:
     """What a builder knows besides its own items.
 
-    ``prepared`` carries whatever the operation's ``prepare_fn`` resolved (a
-    project UUID today), and is ``None`` on a dry run, which never touches the
-    network. A builder that needs it must say what a preview looks like
-    without it.
+    ``prepared`` carries whatever the operation's ``prepare_fn`` returned, opaque
+    to the dispatcher (a resolved UUID, or an operation's own object), and is
+    ``None`` on a dry run, which never touches the network. A builder that needs
+    it must say what a preview looks like without it.
     """
 
     is_batch: bool = False
-    prepared: str | None = None
+    prepared: object = None
     dry_run: bool = False
+
+    @property
+    def prepared_id(self) -> str | None:
+        """``prepared`` when the operation's ``prepare_fn`` resolved an id."""
+        return prepared_id(self.prepared)
+
+
+def prepared_id(prepared: object) -> str | None:
+    """The id a ``prepare_fn`` resolved, ``None`` on a dry run; anything else is a bug
+    in the operation, raised rather than sent as a placeholder or to the wrong id."""
+    if prepared is None or isinstance(prepared, str):
+        return prepared
+    raise TypeError(f"prepare_fn returned a {type(prepared).__name__} where an id was expected")
 
 
 #: A rule the payload's model cannot express on its own, checked after
@@ -65,10 +78,10 @@ ValidateFn = Callable[..., None]
 #: path and on a dry run alike, so it must not need a client.
 BuildFn = Callable[["WriteOperation", list[BaseModel], BuildContext], WireRequest]
 
-#: Resolve, before the request goes out, an identifier the wire needs but the
-#: caller does not carry, or refuse the call. May mutate ``items`` in place
-#: (replacing an element) and returns anything the builder needs back.
-PrepareFn = Callable[["WriteOperation", list[BaseModel], OpikClient], Awaitable[str | None]]
+#: Resolve, before the request goes out, what the wire needs but the caller does
+#: not carry, or refuse the call. Returns anything the builder and decorator need
+#: back (an id, or the operation's own object); the dispatcher never looks inside.
+PrepareFn = Callable[["WriteOperation", list[BaseModel], OpikClient], Awaitable[object]]
 
 #: Reinterpret a backend answer that means something other than what it says,
 #: returning the request and response to finalize.
@@ -79,9 +92,7 @@ RetryFn = Callable[
 
 #: Add to the success envelope in place: a link to open, a note on what to
 #: expect next.
-DecorateFn = Callable[
-    ["WriteOperation", list[BaseModel], dict[str, Any], Settings, str | None], None
-]
+DecorateFn = Callable[["WriteOperation", list[BaseModel], dict[str, Any], Settings, object], None]
 
 #: After a write the backend accepted, add to the success envelope what only
 #: the answer or a read-back shows: the id in ``Location`` of a record created
@@ -95,13 +106,13 @@ ConfirmFn = Callable[
         httpx.Response,
         dict[str, object],
         Settings,
-        str | None,
+        object,
     ],
     Awaitable[None],
 ]
 
 #: What a preview cannot show, when it cannot show it.
-DryRunNoteFn = Callable[["WriteOperation", list[BaseModel], str | None], str | None]
+DryRunNoteFn = Callable[["WriteOperation", list[BaseModel], object], str | None]
 
 
 def refuse(op: WriteOperation, field: str, message: str, code: str) -> ValidationFailedError:
@@ -161,6 +172,7 @@ __all__ = [
     "ValidateFn",
     "WireRequest",
     "dump",
+    "prepared_id",
     "refuse",
     "safe_body",
     "stringify_uuids",

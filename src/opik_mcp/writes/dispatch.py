@@ -82,7 +82,7 @@ async def run_write(
     # client, no backend calls — so it never depends on config or network.
     http_client: OpikClient | None = None
     resolved_settings = settings or get_settings()
-    prepared: str | None = None
+    prepared: object = None
     if not dry_run:
         http_client = client if client is not None else make_opik_client(resolved_settings)
         if op.prepare_fn is not None:

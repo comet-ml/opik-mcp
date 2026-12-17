@@ -220,13 +220,18 @@ def _link_note(handler: EntityHandler) -> PageNoteFn:
         template = row_link_template(settings, project_id) if row_link_template else None
         if template is None:
             return None
-        return (
-            f"Open a row in Opik: {template} — fill the slots from "
-            "the row's own columns. Show it to the user as a link named after the "
-            "row, never as a bare URL."
-        )
+        return row_link_line(template)
 
     return note
+
+
+def row_link_line(template: str) -> str:
+    """The sentence a list page ends with to open its rows, for a template of a row's page."""
+    return (
+        f"Open a row in Opik: {template} — fill the slots from "
+        "the row's own columns. Show it to the user as a link named after the "
+        "row, never as a bare URL."
+    )
 
 
 def page_note_of(handler: EntityHandler) -> PageNoteFn | None:
@@ -258,4 +263,5 @@ __all__ = [
     "block",
     "describe",
     "page_note_of",
+    "row_link_line",
 ]
