@@ -53,9 +53,10 @@ UPDATE_PATH_NOTE: Final = (
 )
 UPDATE_CONFIG_NOTE: Final = (
     "The live body also carries the dashboard's whole config with this change applied. "
-    "Widget ids, section ids, overlaps and the config fields of existing widgets are "
-    "checked when the update is sent, and its answer lists what changed and the full "
-    "settings of anything removed."
+    "Widget ids, section ids, overlaps, the config fields of existing widgets and the "
+    "rules that depend on whether the dashboard is a workspace or project one are checked "
+    "when the update is sent; its answer lists what changed, the full settings of each "
+    "widget removed by id, and the widgets of a removed section."
 )
 DEFAULT_SECTION: Final = "Overview"
 KINDS: Final[tuple[DashboardKind, ...]] = ("project", "workspace")
@@ -427,7 +428,7 @@ def decorate_update(
     if found.description is not None:
         changed.append("description set" if found.description else "description cleared")
     if found.edit is not None:
-        changed += found.edit.changed
+        changed += [*found.edit.changed, *found.edit.notes]
         if found.edit.removed_widgets:
             out["removed_widgets"] = found.edit.removed_widgets
         if found.edit.removed_sections:

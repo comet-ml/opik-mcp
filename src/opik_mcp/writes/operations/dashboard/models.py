@@ -4,7 +4,7 @@ strictly typed hooks."""
 from __future__ import annotations
 
 import json
-from typing import Annotated, Literal
+from typing import Annotated, Final, Literal
 from uuid import UUID
 
 from pydantic import (
@@ -486,7 +486,8 @@ class NewSection(_Dashboard):
 
 class SectionChange(_Dashboard):
     id: str | None = Field(
-        default=None, description="An existing section's id: rename it. Without: a new section."
+        default=None,
+        description="An existing section's id or unique title: rename it. Without: a new section.",
     )
     title: SectionTitle
 
@@ -499,7 +500,9 @@ class WidgetChange(_Dashboard):
     )
     size: Size | None = None
     position: Position | None = Field(
-        default=None, description="Exact place; refused when it covers another widget."
+        default=None,
+        description="Exact place; refused when it covers another widget, moved up to where "
+        "the grid packs it when below the others.",
     )
     title: WidgetTitle | None = None
     subtitle: str | None = Field(default=None, max_length=500)
@@ -587,7 +590,20 @@ class DashboardCreate(_ProjectMixin, _Dashboard):
         return self
 
 
+ONE_CALL_PER_DASHBOARD: Final = (
+    "Send every change to one dashboard in one call: two calls on the same dashboard at once "
+    "both read it, and the second overwrites the first."
+)
+
+
+def _update_schema(schema: JsonDict, model: type[BaseModel]) -> None:
+    _untitled(schema, model)
+    schema["description"] = ONE_CALL_PER_DASHBOARD
+
+
 class DashboardUpdate(_Dashboard):
+    model_config = ConfigDict(json_schema_extra=_update_schema)
+
     id: UUID = Field(description="The dashboard's id, from read('dashboard') or list('dashboard').")
     name: DashboardName | None = None
     description: DashboardDescription

@@ -685,13 +685,12 @@ async def test_a_create_says_what_it_added() -> None:
     assert out["changed"] == ["widget 'Read me' (text_markdown) added to 'Overview' at x 0, y 0"]
 
 
-def test_a_place_compaction_would_not_keep_is_refused() -> None:
-    with pytest.raises(EditRefused) as refusal:
-        apply_update(
-            _stored(), _update({"id": "w-v", "position": {"x": 4, "y": 8}}), kind="project"
-        )
+def test_a_place_below_the_others_is_held_where_compaction_puts_it_and_said_so() -> None:
+    result = apply_update(
+        _stored(), _update({"id": "w-v", "position": {"x": 4, "y": 8}}), kind="project"
+    )
 
-    assert refusal.value.code == "position_out_of_range"
+    assert any("asked for y 8" in line for line in result.notes)
 
 
 def _leaderboard_and_note() -> Json:
@@ -1739,24 +1738,32 @@ def test_a_project_choice_refusal_offers_only_what_the_metric_allows() -> None:
     assert "allProjects=true." not in refusal.value.message
 
 
-def test_a_widget_that_floats_up_is_told_the_row_it_would_take() -> None:
-    with pytest.raises(EditRefused) as refusal:
-        _built(
-            {
-                "type": "text_markdown",
-                "title": "a",
-                "config": {"content": "x"},
-                "position": {"x": 0, "y": 4},
-            },
-            {
-                "type": "text_markdown",
-                "title": "b",
-                "config": {"content": "y"},
-                "size": {"w": 6, "h": 4},
-            },
-        )
+def test_a_new_widget_asked_for_below_the_others_is_told_the_row_it_takes() -> None:
+    create = DashboardCreate.model_validate(
+        {
+            "name": "d",
+            "project_id": PROJECT_ID,
+            "widgets": [
+                {
+                    "type": "text_markdown",
+                    "title": "a",
+                    "config": {"content": "x"},
+                    "position": {"x": 0, "y": 4},
+                },
+                {
+                    "type": "text_markdown",
+                    "title": "b",
+                    "config": {"content": "y"},
+                    "size": {"w": 6, "h": 4},
+                },
+            ],
+        }
+    )
+    result = new_config(["Overview"], list(create.widgets or []), kind="project")
 
-    assert "Ask for y 0" in refusal.value.message
+    said = [line for line in result.notes if "asked for y 4" in line]
+    assert len(said) == 1
+    assert "y 0" in said[0]
 
 
 def _titles(node: object) -> int:
@@ -1786,6 +1793,7 @@ def _described_shapes(node: object) -> list[str]:
 @pytest.mark.parametrize("operation", ["dashboard.create", "dashboard.update"])
 def test_the_schema_carries_no_titles_and_describes_only_the_size_model(operation: str) -> None:
     schema = run_schema(operation)["schema"]
+    below_the_operation = {key: value for key, value in schema.items() if key != "description"}
 
     assert _titles(schema) == 0
-    assert set(_described_shapes(schema)) == {size_minimums()}
+    assert set(_described_shapes(below_the_operation)) == {size_minimums()}
