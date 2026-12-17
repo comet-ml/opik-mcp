@@ -31,9 +31,12 @@ The answer is compact JSON, as are `schema()` answers and the error envelope.
 ```
 
 - `item_count` counts the records sent, inside the envelope where there is one.
-- `url` is one UI link per call on observability, thread and annotation queue
-  writes: the row for a single write, the Logs view for a batch. It needs a
-  known project id; a `project_name` alone gives no link.
+- `url` is one UI link per call on observability, thread, annotation queue
+  and dashboard writes: the row for a single write, the Logs view for a batch,
+  the dashboard's page for a dashboard. A project-scoped link needs a known
+  project id, so a `project_name` the write does not resolve gives none; a
+  workspace dashboard's link needs no project, and a dashboard create resolves
+  its `project_name`.
 - `warning`, on an annotation queue write, says the backend accepted the write
   but did not keep the annotator view, or that the view could not be confirmed.
 - A dry run returns `{"dry_run": true, "would_call": {...}}` with method, path,
@@ -128,8 +131,9 @@ server.write                  src/opik_mcp/server/tools/write.py
   beside its builder in `src/opik_mcp/writes/operations/`, and the registry
   entry points at both. The thread lifecycle models are in `observability.py`
   instead of `threads.py`: mypy reads a Pydantic model as explicit `Any`, and
-  `threads.py` is outside the `Any` baseline. The annotation queue models have
-  their own module, `annotation_queue/models.py`, on the baseline; the
+  `threads.py` is outside the `Any` baseline. The annotation queue and dashboard models have
+  their own modules, `annotation_queue/models.py` and `dashboard/models.py`,
+  on the baseline; the
   `explicit_any_findings` count skips a Pydantic model's class line, so such a
   module adds nothing to it. `src/opik_mcp/writes/models.py`
   keeps only the shared mixins, field types and example helpers.
@@ -229,7 +233,7 @@ description and `schema` follow. Also:
 ## Log
 
 - 2026-12-17: `schema()` and `write()` answer as compact JSON, and a failing `decorate_fn` no longer turns an accepted write into an error (OPIK-9266).
-- 2026-12-17: `prepare_fn` may return any object, passed unopened to the later hooks, so an operation can carry what it read before the write (OPIK-9266).
+- 2026-12-17: `prepare_fn` may return any object, passed unopened to the later hooks, so an operation can carry what it read before the write; `dashboard.create` and `.update` use it (OPIK-9266).
 - 2026-10-23: `annotation_queue.create` and `.update`; a `confirm` stage reads a write back after the send (OPIK-8951).
 - 2026-09-25: error envelopes shrink to a sentence and the retry call; the schema is behind `schema(op)`, `backend_error` is `{status}`, and a 400/409/422 adds a capped `backend_message` (OPIK-8496).
 - 2026-09-25: operation models and examples moved from `models.py` into `writes/operations/`; write errors became plain classes (OPIK-8496).

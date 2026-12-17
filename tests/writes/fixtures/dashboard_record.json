@@ -1,0 +1,47 @@
+{
+  "id": "0193a300-0000-7000-8000-00000000d001",
+  "name": "Support quality",
+  "project_id": "0193a300-0000-7000-8000-00000000b001",
+  "config": {
+    "version": 4,
+    "lastModified": 1,
+    "sections": [
+      {
+        "id": "s-1",
+        "title": "Overview",
+        "widgets": [
+          {
+            "id": "w-view",
+            "type": "view",
+            "title": "Custom",
+            "config": {
+              "view_id": "v"
+            }
+          },
+          {
+            "id": "w-text",
+            "type": "text_markdown",
+            "title": "Notes",
+            "config": {}
+          }
+        ],
+        "layout": [
+          {
+            "i": "w-view",
+            "x": 0,
+            "y": 0,
+            "w": 2,
+            "h": 4
+          },
+          {
+            "i": "w-text",
+            "x": 2,
+            "y": 0,
+            "w": 2,
+            "h": 4
+          }
+        ]
+      }
+    ]
+  }
+}

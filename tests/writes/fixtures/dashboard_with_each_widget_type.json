@@ -1,0 +1,108 @@
+{
+  "version": 4,
+  "sections": [
+    {
+      "id": "s1",
+      "title": "A",
+      "widgets": [
+        {
+          "id": "w1",
+          "type": "text_markdown",
+          "title": "Notes",
+          "config": {
+            "content": "x"
+          }
+        },
+        {
+          "id": "w2",
+          "type": "project_metrics",
+          "title": "Scores",
+          "config": {
+            "metricType": "FEEDBACK_SCORES",
+            "projectId": "0193a300-0000-7000-8000-00000000b001"
+          }
+        },
+        {
+          "id": "w3",
+          "type": "project_stats_card",
+          "title": "Count",
+          "config": {
+            "source": "traces",
+            "metric": "trace_count",
+            "projectId": "0193a300-0000-7000-8000-00000000b001"
+          }
+        },
+        {
+          "id": "wv",
+          "type": "view",
+          "title": "Custom",
+          "config": {
+            "view_id": "v"
+          }
+        },
+        {
+          "id": "wl",
+          "type": "experiment_leaderboard",
+          "title": "Leaders",
+          "config": {}
+        },
+        {
+          "id": "ws",
+          "type": "experiments_feedback_scores",
+          "title": "Runs",
+          "config": {}
+        }
+      ],
+      "layout": [
+        {
+          "i": "w1",
+          "x": 0,
+          "y": 0,
+          "w": 2,
+          "h": 4
+        },
+        {
+          "i": "w2",
+          "x": 2,
+          "y": 0,
+          "w": 2,
+          "h": 4
+        },
+        {
+          "i": "w3",
+          "x": 4,
+          "y": 0,
+          "w": 1,
+          "h": 2
+        },
+        {
+          "i": "wv",
+          "x": 0,
+          "y": 4,
+          "w": 2,
+          "h": 4
+        },
+        {
+          "i": "wl",
+          "x": 0,
+          "y": 8,
+          "w": 6,
+          "h": 6
+        },
+        {
+          "i": "ws",
+          "x": 2,
+          "y": 4,
+          "w": 2,
+          "h": 4
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "title": "B",
+      "widgets": [],
+      "layout": []
+    }
+  ]
+}
