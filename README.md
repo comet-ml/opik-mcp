@@ -550,9 +550,12 @@ prompt versions. Past that, `spansTruncated` / `messagesTruncated` /
 that continues from where the inlined part stopped.
 
 **Supported entities:** `project`, `trace`, `span`, `dataset`, `dataset_item`,
-`experiment`, `prompt`, `thread`, `agent_insights_issue`. Name-based lookup is
-available for `project`, `experiment`, `prompt`, `dataset` (slower — two API
-calls — and may return multiple matches). `thread` and `agent_insights_issue`
+`experiment`, `prompt`, `thread`, `agent_insights_issue`, `dashboard`. Name-based
+lookup is available for `project`, `experiment`, `prompt`, `dataset`, `dashboard`
+(slower — two API calls, a dashboard one to three — and may return multiple
+matches); a dashboard name is looked up in the project given, else among the
+workspace's dashboards.
+`thread` and `agent_insights_issue`
 are project-scoped: pass `project_id` or `project_name`, or a link/URI that
 carries the project. `dataset` and `dataset_item` were called `test_suite` and
 `test_suite_item` before; the old names still resolve, but they are not

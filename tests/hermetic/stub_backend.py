@@ -43,6 +43,7 @@ from tests.hermetic.stub_records import (
     EXPERIMENT_B,
     ISSUE_ID,
     OTHER_SUITE_ID,
+    PROJECT_DASHBOARD_ID,
     PROJECT_ID,
     PROJECT_NAME,
     PROMPT_ID,
@@ -54,6 +55,7 @@ from tests.hermetic.stub_records import (
     THREAD_MODEL_ID,
     THREAD_TRACE_IDS,
     TRACE_ID,
+    WORKSPACE_DASHBOARD_ID,
     annotation_queue_row,
     dataset,
     fill,
@@ -62,10 +64,12 @@ from tests.hermetic.stub_records import (
     metric_results,
     page,
     page_size,
+    project_dashboard,
     prompt_version,
     span,
     thread,
     traces,
+    workspace_dashboard,
 )
 from tests.hermetic.stub_spend import spend_answer
 
@@ -330,6 +334,10 @@ class StubBackend:
             "/v1/private/agent-insights/issues": lambda: self._issue_page(query),
             "/v1/private/annotation-queues": lambda: page([annotation_queue_row()]),
             queue: self._annotation_queue,
+            "/v1/private/dashboards": lambda: page([workspace_dashboard()]),
+            f"/v1/private/dashboards/{WORKSPACE_DASHBOARD_ID}": workspace_dashboard,
+            "/v1/private/insights-views": lambda: page([project_dashboard()]),
+            f"/v1/private/insights-views/{PROJECT_DASHBOARD_ID}": project_dashboard,
         }
         if path in routes:
             return 200, routes[path]()

@@ -219,7 +219,7 @@ Root modules stay generic ([ADR 0004](../decisions/0004-entity-logic-in-its-name
 for one entity is a missing hook on `EntityHandler`. One such hook is
 `search_takes_project`: a handler that sets it gets the caller's `project_id` /
 `project_name` in `search_by_name_fn`, so a name is looked up in the project
-named, and the read refuses a non-UUID `project_id` first
+named (a dashboard's), and the read refuses a non-UUID `project_id` first
 (`tests/read_list/test_name_search_scope.py`). A candidate a name search
 returns may carry `fetch_args` (`FETCH_ARGS` in `handler.py`), keyword
 arguments the read passes to the entity's fetch after a single match, so a
@@ -346,7 +346,7 @@ Boundaries:
 
 ## Log
 
-- 2026-12-17: `search_takes_project` passes the caller's project to an entity's name search, and a candidate may carry `fetch_args` for the fetch, so a name is found inside a project and read from its search row without a root table (OPIK-9266).
+- 2026-12-17: `search_takes_project` passes the caller's project to an entity's name search, and a candidate may carry `fetch_args` for the fetch, so a dashboard name is found inside a project and read from its search row without a root table (OPIK-9266).
 - 2026-11-23: `fields=` takes the fields of each entity's schema from opik's OpenAPI spec, so a field the backend left out is `not set` instead of refused; a daily workflow keeps the spec copy current (OPIK-8948).
 - 2026-11-06: each tool's title is repeated in its annotations, for the Connectors Directory listing; +158 bytes (#272).
 - 2026-10-23: `read_view_fn` lets an entity state a long field of its own by size on a read without `fields`; "covered by Phase 1" left the instructions (OPIK-8951).

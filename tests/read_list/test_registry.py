@@ -90,6 +90,8 @@ def test_optional_kwargs_never_overlap_required_ones() -> None:
 _DECLARES_OPTIONAL_KWARGS = {
     # Diagnostics issues: which status to list, and the report-day window.
     "agent_insights_issue": {"status", "from_date", "to_date"},
+    # Dashboards: a project lists its own; without one, the workspace's.
+    "dashboard": {"project_id"},
 }
 
 

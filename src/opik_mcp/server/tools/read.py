@@ -77,8 +77,8 @@ async def read(
             description=(
                 "Project UUID. Required for entity_type='thread' and "
                 "'agent_insights_issue' unless the id is a full Opik URL/URI (which "
-                "carries the project). Ignored for globally-unique entities like "
-                "trace/span."
+                "carries the project). For a dashboard name, the project to look in. "
+                "Ignored for globally-unique entities like trace/span."
             ),
         ),
     ] = None,
@@ -87,7 +87,7 @@ async def read(
         Field(
             description=(
                 "Project name — alternative to project_id for project-scoped reads "
-                "(thread, agent_insights_issue)."
+                "(thread, agent_insights_issue, a dashboard name)."
             ),
             max_length=200,
         ),
@@ -117,8 +117,9 @@ async def read(
     """Read any Opik entity by ID, name, or opik:// URI.
 
     A UUID `id` costs one API call. A name also works for project,
-    experiment, prompt, dataset and annotation_queue: two calls, and a name
-    several records share returns them as candidates to retry by id.
+    experiment, prompt, dataset, annotation_queue and dashboard: two calls,
+    and a name several records share returns them as candidates to retry by id;
+    a dashboard's description states its own cost.
 
     Special shapes:
     - project: returns {project, summary, vocabulary, contains, url} — the
@@ -147,6 +148,7 @@ async def read(
       the per-day breakdown, the issue's Diagnostics page link, and a template
       for linking any example trace (both links omitted when the Opik URL or
       the session's workspace is unknown). Needs project scope like thread.
+    - dashboard: see its entity description.
     - All others: the flat record from /v1/private/{entity}/{id}.
 
     Output is a one-line `[read: …]` header (entity_type, id, size in

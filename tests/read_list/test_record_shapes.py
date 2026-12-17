@@ -12,6 +12,7 @@ from opik_mcp.read_list.registry import ENTITY_REGISTRY
 NO_SCHEMA: dict[str, str] = {
     "score_name": "the server builds its rows from a list of names",
     "online_rule": "each row is one of several rule types (oneOf in the spec)",
+    "dashboard": "the server builds its rows from each record and the counts in its config",
 }
 
 _REGENERATE = "Run `make record-shapes` and commit src/opik_mcp/read_list/record_shapes.json."
