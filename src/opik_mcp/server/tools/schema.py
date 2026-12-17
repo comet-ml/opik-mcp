@@ -9,6 +9,7 @@ from pydantic import Field
 from opik_mcp.analytics.wrappers import instrument_tool
 from opik_mcp.server.tools.description import described
 from opik_mcp.server.tools.hints import reads
+from opik_mcp.server.tools.json_answer import json_answer
 from opik_mcp.writes import SCHEMA_TOOL_DESCRIPTION, run_schema
 from opik_mcp.writes.schema_tool import SCHEMA_KEYS
 
@@ -36,10 +37,10 @@ async def schema(
         ),
     ],
     ctx: Context[ServerSession, None] | None = None,
-) -> dict[str, Any]:
+) -> str:
     if ctx is not None:
         await ctx.info(f"schema.called operation={operation}")
-    return run_schema(operation=operation)
+    return json_answer(run_schema(operation=operation))
 
 
 def register(mcp: FastMCP[object], sentence: str | None = None) -> None:

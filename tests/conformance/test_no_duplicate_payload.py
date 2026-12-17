@@ -21,6 +21,8 @@ off everywhere settles that the same way the error path already had.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 import respx
 from mcp.shared.memory import create_connected_server_and_client_session
@@ -91,4 +93,27 @@ async def test_a_call_returns_one_copy_of_its_answer(
     assert result.structuredContent is None, (
         f"{tool} sent structuredContent, a second copy of its answer. Register it in "
         "src/opik_mcp/server/tools/ with structured_output=False (AGENTS.md invariants)."
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("tool", ["schema", "write"])
+async def test_a_json_answer_is_sent_without_indentation(
+    monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    """Indentation adds bytes the host's model reads as tokens: over every schema
+    answer the indented text is about 1.6 times the compact one."""
+    monkeypatch.setenv("OPIK_URL", "https://opik.test/api")
+    monkeypatch.setenv("OPIK_API_KEY", "k")
+    monkeypatch.setenv("OPIK_WORKSPACE", "ws")
+    with respx.mock(assert_all_called=False) as backend:
+        backend.route(host="opik.test").respond(200, json={"content": [], "total": 0})
+        async with create_connected_server_and_client_session(mcp._mcp_server) as client:
+            result = await client.call_tool(tool, ONE_CALL_PER_TOOL[tool])
+    [block] = result.content
+    assert isinstance(block, TextContent)
+    answer = json.loads(block.text)
+    assert block.text == json.dumps(answer, separators=(",", ":"), ensure_ascii=False), (
+        f"{tool} sent its answer indented; return it from src/opik_mcp/server/tools/{tool}.py "
+        "as compact JSON text."
     )

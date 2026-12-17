@@ -94,7 +94,7 @@ async def resolve_comment_thread_id(
 
 
 def comment_dry_run_note(
-    _op: WriteOperation, items: list[BaseModel], _prepared: str | None
+    _op: WriteOperation, items: list[BaseModel], _prepared: object
 ) -> str | None:
     """A dry run skips the live resolve, so a thread comment's previewed path
     still shows the thread_id string. Say so rather than imply the preview is

@@ -32,7 +32,7 @@ from opik_mcp.writes.operations.annotation_queue.models import (
     AnnotationQueueUpdate,
     QueueAutomation,
 )
-from opik_mcp.writes.wire import BuildContext, WireRequest, dump, refuse
+from opik_mcp.writes.wire import BuildContext, WireRequest, dump, prepared_id, refuse
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from opik_mcp.writes.registry import WriteOperation
@@ -220,7 +220,7 @@ def build(op: WriteOperation, items: list[BaseModel], ctx: BuildContext) -> Wire
             body["automation"]["clear_max_items_in_queue"] = True
         return WireRequest(f"{op.endpoint}/{queue_id}", body)
     body.pop("project_name", None)
-    body["project_id"] = ctx.prepared or body.get("project_id") or "{project_id}"
+    body["project_id"] = ctx.prepared_id or body.get("project_id") or "{project_id}"
     if isinstance(item, AnnotationQueueCreate) and item.automation is not None:
         body["automation"] = {
             **body["automation"],
@@ -254,10 +254,11 @@ def decorate(
     items: list[BaseModel],
     out: dict[str, object],
     settings: Settings,
-    project_id: str | None,
+    prepared: object,
 ) -> None:
     """The queue's page when the caller named its id, else the project's queues;
     ``confirm_view`` links a queue the backend chose the id for."""
+    project_id = prepared_id(prepared)
     queue_id = getattr(items[0], "id", None)
     if queue_id is not None:
         _add_annotator_url(out, settings, str(queue_id))
@@ -286,11 +287,12 @@ async def confirm_view(
     resp: httpx.Response,
     out: dict[str, object],
     settings: Settings,
-    project_id: str | None,
+    prepared: object,
 ) -> None:
     """Name and link a queue the backend chose the id for (``decorate`` links
     every other one), then, when the write carried html or an automation, read
     the queue back to see whether they were kept."""
+    project_id = prepared_id(prepared)
     item = items[0]
     view = getattr(item, "annotator_view", None)
     carried_html = view is not None and bool(getattr(view, "html", None))
@@ -345,7 +347,7 @@ def _created_id(resp: httpx.Response) -> str | None:
     return location.rstrip("/").rsplit("/", 1)[-1] or None
 
 
-def dry_run_note(_op: WriteOperation, items: list[BaseModel], _prepared: str | None) -> str | None:
+def dry_run_note(_op: WriteOperation, items: list[BaseModel], _prepared: object) -> str | None:
     item = items[0]
     if isinstance(item, AnnotationQueueUpdate):
         if item.automation is None:

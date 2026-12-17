@@ -129,6 +129,9 @@ from opik_mcp.server import mcp
 #   23,474  OPIK-9726 — `automation` on `annotation_queue.create` and
 #           `.update`. +37 bytes, all on the `write` description's queue
 #           line; the fields sit behind `schema('annotation_queue.*')`.
+#   23,474  2026-12-17, OPIK-9266 PR 1, shared groundwork (fetch_args,
+#           search_takes_project, prepare_fn returning any object): no
+#           surface change.
 #
 # The ceiling used to sit ~400 bytes above the measurement. That proved to be
 # the wrong slack: it was hit three times inside one ticket, and each time the

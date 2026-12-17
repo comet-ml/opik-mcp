@@ -23,6 +23,8 @@ promises, what comes back on success and failure, and where to change or add an 
 
 ### Success
 
+The answer is compact JSON, as are `schema()` answers and the error envelope.
+
 ```json
 {"ok": true, "operation": "thread.close", "method": "PUT", "path": "/v1/private/traces/threads/close",
  "status": 204, "batch": false, "item_count": 1, "backend_body": "...", "url": "..."}
@@ -103,10 +105,17 @@ server.write                  src/opik_mcp/server/tools/write.py
   -> OpikClient.write_json    src/opik_mcp/client/base.py
 ```
 
-- prepare: live calls only; a hook resolves an id the caller did not pass.
+- prepare: live calls only; a hook resolves an id the caller did not pass, or
+  returns any object of the operation's own, so an operation can carry what it
+  read before the write to build and decorate. The dispatcher passes the value
+  unopened (`BuildContext.prepared`); `prepared_id` reads it as an id and
+  raises on anything else.
 - retry: after the send, a hook may reread the answer and send a follow-up
   (a Diagnostics enable that gets 409 switches the existing job on).
 - finalize: a non-2xx status becomes `backend_error`, a 2xx the success result.
+- decorate: after a 2xx, a hook adds what the operation knows, such as a link.
+  An error it raises is logged and dropped, since the write already happened
+  and a failed answer would invite a repeat.
 - confirm: after a 2xx, a hook adds what only the response or a read-back
   shows: the id in `Location` of a record created without one, or a `warning`
   when the backend did not keep what was sent. A backend that ignores unknown
@@ -211,9 +220,16 @@ description and `schema` follow. Also:
   `tests/hermetic/writes/test_dispatch.py`
   (`test_a_backend_rejection_quotes_only_its_error_strings`).
 - An unknown `schema` key: `tests/writes/test_schema_tool.py`.
+- `schema()` and `write()` answer without indentation:
+  `tests/conformance/test_no_duplicate_payload.py`
+  (`test_a_json_answer_is_sent_without_indentation`). A failing decoration keeps
+  an accepted write accepted: `tests/writes/test_dispatch.py`
+  (`test_an_accepted_write_is_answered_as_accepted_when_its_decoration_fails`).
 
 ## Log
 
+- 2026-12-17: `schema()` and `write()` answer as compact JSON, and a failing `decorate_fn` no longer turns an accepted write into an error (OPIK-9266).
+- 2026-12-17: `prepare_fn` may return any object, passed unopened to the later hooks, so an operation can carry what it read before the write (OPIK-9266).
 - 2026-10-23: `annotation_queue.create` and `.update`; a `confirm` stage reads a write back after the send (OPIK-8951).
 - 2026-09-25: error envelopes shrink to a sentence and the retry call; the schema is behind `schema(op)`, `backend_error` is `{status}`, and a 400/409/422 adds a capped `backend_message` (OPIK-8496).
 - 2026-09-25: operation models and examples moved from `models.py` into `writes/operations/`; write errors became plain classes (OPIK-8496).

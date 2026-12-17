@@ -29,7 +29,7 @@ from opik_mcp.writes.models import (
     _TagsMixin,
     example_uuid,
 )
-from opik_mcp.writes.wire import BuildContext, WireRequest, dump
+from opik_mcp.writes.wire import BuildContext, WireRequest, dump, prepared_id
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from opik_mcp.writes.registry import WriteOperation
@@ -334,8 +334,8 @@ def build_comment_create(
     single = dump(items[0])
     target = single.pop("target")
     target_id = single.pop("target_id")
-    if target == "thread" and ctx.prepared is not None:
-        target_id = ctx.prepared
+    if target == "thread" and ctx.prepared_id is not None:
+        target_id = ctx.prepared_id
     return WireRequest(
         f"/v1/private/{TARGET_PATH[target]}/{target_id}/comments", {"text": single["text"]}
     )
@@ -458,7 +458,7 @@ def decorate_with_page(
     items: list[BaseModel],
     out: dict[str, Any],
     settings: Settings,
-    project_id: str | None,
+    prepared: object,
 ) -> None:
     """Where to go and look at what this write changed.
 
@@ -472,6 +472,7 @@ def decorate_with_page(
     after the write has already succeeded, and a failure in it would turn a
     write that worked into an error — the price of a link is never the result.
     """
+    project_id = prepared_id(prepared)
     # ``project_id`` is what the dispatcher resolved, where an operation
     # resolves anything; these do not, so the payload is the other source.
     # ``project_name`` is deliberately not one: turning it into an id is a
@@ -513,7 +514,7 @@ def decorate_comment(
     items: list[BaseModel],
     out: dict[str, Any],
     settings: Settings,
-    _prepared: str | None,
+    _prepared: object,
 ) -> None:
     """``decorate_with_page`` without the resolved value, which for a comment is
     a thread's model UUID and not the project id that function expects there."""
