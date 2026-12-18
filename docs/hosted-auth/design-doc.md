@@ -17,10 +17,10 @@ is an OAuth token. Any other bearer is an API key.
 
 | | OAuth token | API key |
 |---|---|---|
-| Checked by opik-mcp | Introspected on every request, with a short cache | No |
+| Checked by opik-mcp | Introspected on every request, with a short cache | `GET /v1/private/auth/workspace` on every request, with the same cache |
 | Forwarded to opik-backend | The full `Authorization` header | The full `Authorization` header |
 | Workspace | Taken from the token by opik-backend; an inbound `Comet-Workspace` header is forwarded and checked against it | The inbound `Comet-Workspace` header, else `OPIK_WORKSPACE` (or `COMET_WORKSPACE`), else `default` |
-| Dead credential | HTTP 401 `invalid_token`, so the host refreshes. A backend 401 on a data call first comes back as a tool error inside HTTP 200; the retry gets the 401 | A tool error inside HTTP 200 that says to check `OPIK_API_KEY` and `OPIK_WORKSPACE` |
+| Dead credential | HTTP 401 `invalid_token`, so the host refreshes. A backend 401 on a data call first comes back as a tool error inside HTTP 200; the retry gets the 401 | HTTP 401 `invalid_token`; a key refused only inside the cache window first comes back as a tool error that says to check `OPIK_API_KEY` and `OPIK_WORKSPACE` |
 
 Whether a hosted API-key call should fall back to `OPIK_WORKSPACE` is an open
 question in [runtime](../runtime/design-doc.md#credential-and-workspace).
@@ -37,8 +37,15 @@ question in [runtime](../runtime/design-doc.md#credential-and-workspace).
   is the protected-resource URL at the host root of `OPIK_MCP_RESOURCE_URI`,
   or the relative path when that is unset (`_resource_metadata_url`). The served
   app always sends it. A URL under the resource path would hit the auth middleware (#139).
-- A well-formed API key is never refused here. `initialize` succeeds, and the
-  first tool call carries the backend's answer as a tool error.
+- An API key opik-backend answers 401 for gets the same 401 `invalid_token`,
+  and nothing runs: not `initialize`, not `tools/list`, not any tool. Tools that never call the backend (`send_feedback`,
+  `read_skill`, `schema`) would otherwise answer any string. The check sends the
+  workspace data calls will use, since opik-backend answers a missing one with
+  403 before it looks at the key. Its 403 (a real key outside that workspace,
+  as `{"code": 403, "message": …}`) is let through; each data call is refused.
+  A 403 with any other body, such as a firewall page, is a refusal.
+  Any other 4xx from the check (a 429, an oversized header) is a refusal too;
+  only a 5xx or no answer lets the request through unchecked.
 - `/.well-known/oauth-protected-resource` serves the RFC 9728 document. The
   paths in `_PROXIED_OAUTH_PATHS` are proxied to `OPIK_MCP_AS_URL`. Both
   answer 503 when that setting is unset.
@@ -125,7 +132,9 @@ chart, [tool-surface](../tool-surface/design-doc.md) the instructions and links.
 ## Decisions
 
 - opik-mcp mints no tokens and keeps no session store; opik-backend mints them. No ADR yet (OPIK-8497).
-- API keys are forwarded unchecked; opik-backend's auth filter enforces them.
+- API keys are checked before any tool runs, because some tools never reach
+  opik-backend's auth filter. Only a 5xx or no answer fails open, as for OAuth;
+  any other 4xx is a refusal. An accepted key is cached like an OAuth token.
   OAuth tokens are introspected because the MCP authorization spec requires a
   401 for an expired token, the host's only signal to refresh. A dead token
   used to come back inside HTTP 200, and users lost the connector about an
@@ -161,6 +170,10 @@ chart, [tool-surface](../tool-surface/design-doc.md) the instructions and links.
 
 - Shape checks, the 401 challenge and API keys initializing:
   `tests/identity/test_http_auth.py`, `tests/identity/test_oauth_passthrough_mode.py`.
+- A refused API key gets 401 before any tool:
+  `test_a_refused_api_key_gets_401_before_any_tool_can_run`; every tool and
+  `tools/list`, for no header, a malformed one, a refused key and an accepted
+  one: `tests/hermetic/test_http_tool_auth.py`.
 - An API key keeps its wording on a backend 401:
   `test_upstream_401_in_api_key_mode_keeps_the_api_key_wording`.
 - `invalid_token`, fail-open, the cache and its eviction:
@@ -181,6 +194,8 @@ chart, [tool-surface](../tool-surface/design-doc.md) the instructions and links.
 
 ## Log
 
+- 2026-12-18: the key check always names a workspace, and only opik-backend's own JSON 403 counts as a real key.
+- 2026-12-18: API keys are checked with opik-backend before any tool runs, so tools that never call it are not open to any string.
 - 2026-12-14: `OPIK_MCP_AUTH=none` with request-derived links, for the server packaged with open-source Opik (OPIK-8918).
 - 2026-09-23: the introspected workspace name also feeds UI links; no link when an OAuth caller's workspace is unknown (#201).
 - 2026-09-04: expired OAuth tokens get 401 `invalid_token`, with a validation cache, so hosts refresh (#182).
