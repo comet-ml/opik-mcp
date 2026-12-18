@@ -34,6 +34,8 @@ Capture the full trace: input, all intermediate LLM calls, tool uses, retrieved 
 
 ### Step 2: Read Traces and Take Notes
 
+With the Opik MCP, fetch the traces as one page, `list('trace', project_name=…, fields=['input','output','error_info'])`, and `read('trace', id)` only the ones whose input and output do not settle the verdict: a read per trace spends the rate limit the user's own UI shares.
+
 Present each trace to the user. For each one, ask: **did the system produce a good result?** Pass or Fail.
 
 For failures, note what went wrong. Focus on the **first thing that went wrong** in the trace — errors cascade, so downstream symptoms disappear when the root cause is fixed. Don't chase every issue in a single trace.

@@ -116,10 +116,11 @@ async def read(
 ) -> str:
     """Read any Opik entity by ID, name, or opik:// URI.
 
-    A UUID `id` costs one API call, a name two; a dashboard up to three
-    either way. A name works for project, experiment, prompt, dataset,
-    annotation_queue and dashboard, and one several records share returns
-    them as candidates to retry by id.
+    A UUID `id` costs one API call, two for a trace, thread or prompt (its
+    children), one when `fields` names none of them; a name two; a
+    dashboard up to three either way. A name works for project,
+    experiment, prompt, dataset, annotation_queue and dashboard, and one
+    several records share returns them as candidates to retry by id.
 
     Special shapes:
     - project: returns {project, summary, vocabulary, contains, url} — the

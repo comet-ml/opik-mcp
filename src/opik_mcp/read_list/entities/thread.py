@@ -17,7 +17,7 @@ in full. See ``read_list/slim.py``.
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Final
 
 from opik_mcp.client.protocols import OpikListClient, OpikReadClient
 from opik_mcp.config import Settings
@@ -45,6 +45,14 @@ MESSAGES_INLINE_CHARS = 14_000
 #: ``as_messages`` projects a trace down to input and output, so those are
 #: the only cut fields a caller can see on a turn.
 SLIM_TURN_FIELDS = ("input", "output")
+
+MESSAGES_KEYS: Final = (
+    "messages",
+    "messagesTruncated",
+    "moreMessages",
+    "messageBodies",
+    "messagesError",
+)
 
 
 def as_messages(traces: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -81,6 +89,7 @@ async def fetch(
     *,
     project_id: str | None = None,
     project_name: str | None = None,
+    with_on_demand: bool = True,
 ) -> dict[str, Any]:
     """Thread metadata + its messages (traces filtered by ``thread_id``).
 
@@ -92,6 +101,8 @@ async def fetch(
     thread = await client.get_thread(
         entity_id, project_id=project_id, project_name=project_name, should_truncate=True
     )
+    if not with_on_demand:
+        return {"thread": thread}
     filters = json.dumps([{"field": "thread_id", "operator": "=", "value": entity_id}])
     scope = f"project_id='{project_id}'" if project_id else f"project_name='{project_name}'"
     try:
@@ -249,6 +260,7 @@ HANDLER = EntityHandler(
     fetch_fn=fetch,
     link_fn=thread_links,
     list_fn=list_page,
+    on_demand_keys=MESSAGES_KEYS,
     # No first_message: it is a trace body, and a table never echoes one. The
     # id is the caller's own thread id; fields=["first_message"] still asks.
     list_extra_fields=(
