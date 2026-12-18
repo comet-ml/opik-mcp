@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Final
 
-from opik_mcp.client.base import OpikClientBase, _drop_none
+from opik_mcp.client.base import OpikClientBase, _drop_none, uuid_segment
 from opik_mcp.client.protocols import DashboardKind
 
 DASHBOARD_PATHS: Final[dict[DashboardKind, str]] = {
@@ -21,7 +21,7 @@ _NOUNS: Final[dict[DashboardKind, str]] = {
 class DashboardEndpoints(OpikClientBase):
     async def get_dashboard(self, dashboard_id: str, *, kind: DashboardKind) -> dict[str, object]:
         return await self._get_json(
-            f"{DASHBOARD_PATHS[kind]}/{dashboard_id}",
+            f"{DASHBOARD_PATHS[kind]}/{uuid_segment(dashboard_id, what=_NOUNS[kind])}",
             params=None,
             entity_hint=f"{_NOUNS[kind]} {dashboard_id!r}",
         )

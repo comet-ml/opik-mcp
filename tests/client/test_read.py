@@ -22,6 +22,16 @@ from opik_mcp.client.errors import (
 from opik_mcp.client.opik import OpikClient
 
 OPIK_BASE = "https://opik.test"
+PROJECT_ID = "0193a300-0000-7000-8000-000000000001"
+OTHER_PROJECT_ID = "0193a300-0000-7000-8000-000000000002"
+TRACE_ID = "0193a300-0000-7000-8000-000000000003"
+SPAN_ID = "0193a300-0000-7000-8000-000000000004"
+PROMPT_ID = "0193a300-0000-7000-8000-000000000005"
+ISSUE_ID = "0193a300-0000-7000-8000-000000000006"
+OTHER_ISSUE_ID = "0193a300-0000-7000-8000-000000000007"
+DATASET_ID = "0193a300-0000-7000-8000-000000000008"
+QUEUE_ID = "0193a300-0000-7000-8000-000000000009"
+EXPERIMENT_ID = "0193a300-0000-7000-8000-000000000010"
 
 
 @pytest.fixture
@@ -42,7 +52,7 @@ def _page(content: list[dict[str, object]], *, page: int = 1, total: int = 0) ->
 
 @pytest.mark.anyio
 async def test_list_projects_sends_get_with_paging_and_headers() -> None:
-    payload = _page([{"id": "p-1", "name": "demo"}], total=1)
+    payload = _page([{"id": PROJECT_ID, "name": "demo"}], total=1)
     with respx.mock(base_url=OPIK_BASE) as mock:
         route = mock.get("/v1/private/projects").mock(
             return_value=httpx.Response(200, json=payload),
@@ -59,11 +69,11 @@ async def test_list_projects_sends_get_with_paging_and_headers() -> None:
 @pytest.mark.anyio
 async def test_get_project_hits_singleton_path() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.get("/v1/private/projects/p-1").mock(
-            return_value=httpx.Response(200, json={"id": "p-1", "name": "demo"}),
+        mock.get(f"/v1/private/projects/{PROJECT_ID}").mock(
+            return_value=httpx.Response(200, json={"id": PROJECT_ID, "name": "demo"}),
         )
-        body = await _client().get_project("p-1")
-    assert body == {"id": "p-1", "name": "demo"}
+        body = await _client().get_project(PROJECT_ID)
+    assert body == {"id": PROJECT_ID, "name": "demo"}
 
 
 # --- traces / spans ------------------------------------------------------- #
@@ -81,9 +91,9 @@ async def test_list_traces_by_project_id_passes_query_param() -> None:
         route = mock.get("/v1/private/traces").mock(
             return_value=httpx.Response(200, json=_page([])),
         )
-        await _client().list_traces(project_id="p-1", page=1, size=10)
+        await _client().list_traces(project_id=PROJECT_ID, page=1, size=10)
     params = dict(route.calls.last.request.url.params)
-    assert params == {"project_id": "p-1", "page": "1", "size": "10"}
+    assert params == {"project_id": PROJECT_ID, "page": "1", "size": "10"}
 
 
 @pytest.mark.anyio
@@ -99,11 +109,11 @@ async def test_list_traces_by_project_name_passes_query_param() -> None:
 @pytest.mark.anyio
 async def test_get_trace_hits_singleton_path() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.get("/v1/private/traces/tr-1").mock(
-            return_value=httpx.Response(200, json={"id": "tr-1", "name": "x"}),
+        mock.get(f"/v1/private/traces/{TRACE_ID}").mock(
+            return_value=httpx.Response(200, json={"id": TRACE_ID, "name": "x"}),
         )
-        body = await _client().get_trace("tr-1")
-    assert body["id"] == "tr-1"
+        body = await _client().get_trace(TRACE_ID)
+    assert body["id"] == TRACE_ID
 
 
 @pytest.mark.anyio
@@ -112,11 +122,11 @@ async def test_list_traces_forwards_filters_only_when_set() -> None:
         route = mock.get("/v1/private/traces").mock(
             return_value=httpx.Response(200, json=_page([])),
         )
-        await _client().list_traces(project_id="p-1")  # no filters
+        await _client().list_traces(project_id=PROJECT_ID)  # no filters
         assert "filters" not in dict(route.calls.last.request.url.params)
 
         filt = '[{"field":"thread_id","operator":"=","value":"th-1"}]'
-        await _client().list_traces(project_id="p-1", filters=filt)
+        await _client().list_traces(project_id=PROJECT_ID, filters=filt)
     assert dict(route.calls.last.request.url.params).get("filters") == filt
 
 
@@ -135,9 +145,9 @@ async def test_list_threads_hits_project_scoped_path() -> None:
         route = mock.get("/v1/private/traces/threads").mock(
             return_value=httpx.Response(200, json=_page([{"id": "th-1"}], total=1)),
         )
-        body = await _client().list_threads(project_id="p-1", page=1, size=25)
+        body = await _client().list_threads(project_id=PROJECT_ID, page=1, size=25)
     params = dict(route.calls.last.request.url.params)
-    assert params == {"project_id": "p-1", "page": "1", "size": "25"}
+    assert params == {"project_id": PROJECT_ID, "page": "1", "size": "25"}
     assert body["content"][0]["id"] == "th-1"
 
 
@@ -167,7 +177,7 @@ async def test_get_thread_maps_404_to_not_found() -> None:
             return_value=httpx.Response(404, json={"message": "nope"}),
         )
         with pytest.raises(OpikNotFoundError):
-            await _client().get_thread("th-1", project_id="p-1")
+            await _client().get_thread("th-1", project_id=PROJECT_ID)
 
 
 # --- agent insights (Diagnostics) issues --------------------------------- #
@@ -175,14 +185,14 @@ async def test_get_thread_maps_404_to_not_found() -> None:
 
 @pytest.mark.anyio
 async def test_list_agent_insights_issues_hits_project_scoped_path() -> None:
-    payload = _page([{"id": "is-1", "name": "Tool loop"}], total=1)
+    payload = _page([{"id": ISSUE_ID, "name": "Tool loop"}], total=1)
     with respx.mock(base_url=OPIK_BASE) as mock:
         route = mock.get("/v1/private/agent-insights/issues").mock(
             return_value=httpx.Response(200, json=payload),
         )
-        body = await _client().list_agent_insights_issues(project_id="p-1", page=2, size=25)
+        body = await _client().list_agent_insights_issues(project_id=PROJECT_ID, page=2, size=25)
     params = dict(route.calls.last.request.url.params)
-    assert params == {"project_id": "p-1", "page": "2", "size": "25"}
+    assert params == {"project_id": PROJECT_ID, "page": "2", "size": "25"}
     assert body == payload
 
 
@@ -193,14 +203,14 @@ async def test_list_agent_insights_issues_forwards_filters_only_when_set() -> No
             return_value=httpx.Response(200, json=_page([])),
         )
         await _client().list_agent_insights_issues(
-            project_id="p-1",
+            project_id=PROJECT_ID,
             status="resolved",
             from_date="2026-09-01",
             to_date="2026-09-08",
         )
     params = dict(route.calls.last.request.url.params)
     assert params == {
-        "project_id": "p-1",
+        "project_id": PROJECT_ID,
         "status": "resolved",
         "from_date": "2026-09-01",
         "to_date": "2026-09-08",
@@ -211,48 +221,48 @@ async def test_list_agent_insights_issues_forwards_filters_only_when_set() -> No
 
 @pytest.mark.anyio
 async def test_get_agent_insights_issue_hits_singleton_path_with_project() -> None:
-    payload = {"id": "is-1", "name": "Tool loop", "details": []}
+    payload = {"id": ISSUE_ID, "name": "Tool loop", "details": []}
     with respx.mock(base_url=OPIK_BASE) as mock:
-        route = mock.get("/v1/private/agent-insights/issues/is-1").mock(
+        route = mock.get(f"/v1/private/agent-insights/issues/{ISSUE_ID}").mock(
             return_value=httpx.Response(200, json=payload),
         )
-        body = await _client().get_agent_insights_issue("is-1", project_id="p-1")
+        body = await _client().get_agent_insights_issue(ISSUE_ID, project_id=PROJECT_ID)
     params = dict(route.calls.last.request.url.params)
-    assert params == {"project_id": "p-1"}
+    assert params == {"project_id": PROJECT_ID}
     assert body == payload
 
 
 @pytest.mark.anyio
 async def test_get_agent_insights_issue_forwards_window_when_set() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        route = mock.get("/v1/private/agent-insights/issues/is-1").mock(
-            return_value=httpx.Response(200, json={"id": "is-1", "details": []}),
+        route = mock.get(f"/v1/private/agent-insights/issues/{ISSUE_ID}").mock(
+            return_value=httpx.Response(200, json={"id": ISSUE_ID, "details": []}),
         )
         await _client().get_agent_insights_issue(
-            "is-1", project_id="p-1", from_date="2026-09-01", to_date="2026-09-08"
+            ISSUE_ID, project_id=PROJECT_ID, from_date="2026-09-01", to_date="2026-09-08"
         )
     params = dict(route.calls.last.request.url.params)
-    assert params == {"project_id": "p-1", "from_date": "2026-09-01", "to_date": "2026-09-08"}
+    assert params == {"project_id": PROJECT_ID, "from_date": "2026-09-01", "to_date": "2026-09-08"}
 
 
 @pytest.mark.anyio
 async def test_get_agent_insights_issue_maps_404_to_not_found() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.get("/v1/private/agent-insights/issues/is-x").mock(
+        mock.get(f"/v1/private/agent-insights/issues/{OTHER_ISSUE_ID}").mock(
             return_value=httpx.Response(404, json={"message": "nope"}),
         )
-        with pytest.raises(OpikNotFoundError, match="is-x"):
-            await _client().get_agent_insights_issue("is-x", project_id="p-1")
+        with pytest.raises(OpikNotFoundError, match=OTHER_ISSUE_ID):
+            await _client().get_agent_insights_issue(OTHER_ISSUE_ID, project_id=PROJECT_ID)
 
 
 @pytest.mark.anyio
 async def test_get_agent_insights_job_hits_project_path() -> None:
-    payload = {"id": "job-1", "project_id": "p-1", "status": "enabled", "last_scan_at": None}
+    payload = {"id": "job-1", "project_id": PROJECT_ID, "status": "enabled", "last_scan_at": None}
     with respx.mock(base_url=OPIK_BASE) as mock:
-        route = mock.get("/v1/private/agent-insights/jobs/p-1").mock(
+        route = mock.get(f"/v1/private/agent-insights/jobs/{PROJECT_ID}").mock(
             return_value=httpx.Response(200, json=payload),
         )
-        body = await _client().get_agent_insights_job("p-1")
+        body = await _client().get_agent_insights_job(PROJECT_ID)
     assert dict(route.calls.last.request.url.params) == {}
     assert body == payload
 
@@ -269,11 +279,11 @@ async def test_get_service_toggles_hits_the_toggles_path() -> None:
 @pytest.mark.anyio
 async def test_get_agent_insights_job_maps_404_to_not_found() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.get("/v1/private/agent-insights/jobs/p-1").mock(
+        mock.get(f"/v1/private/agent-insights/jobs/{PROJECT_ID}").mock(
             return_value=httpx.Response(404, json={"errors": ["not found"]}),
         )
         with pytest.raises(OpikNotFoundError):
-            await _client().get_agent_insights_job("p-1")
+            await _client().get_agent_insights_job(PROJECT_ID)
 
 
 @pytest.mark.anyio
@@ -286,7 +296,7 @@ async def test_list_agent_insights_issues_maps_400_to_validation_error() -> None
         )
         with pytest.raises(OpikValidationError, match="agent insights issues"):
             await _client().list_agent_insights_issues(
-                project_id="p-1", from_date="2026-09-09", to_date="2026-09-01"
+                project_id=PROJECT_ID, from_date="2026-09-09", to_date="2026-09-01"
             )
 
 
@@ -294,41 +304,41 @@ async def test_list_agent_insights_issues_maps_400_to_validation_error() -> None
 async def test_list_spans_requires_project_id_or_name() -> None:
     """opik-backend rejects ``GET /spans`` without a project filter (400)."""
     with pytest.raises(ValueError, match="project_id or project_name"):
-        await _client().list_spans(trace_id="tr-1")
+        await _client().list_spans(trace_id=TRACE_ID)
 
 
 @pytest.mark.anyio
 async def test_list_spans_filters_by_trace_id_and_project_id() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
         route = mock.get("/v1/private/spans").mock(
-            return_value=httpx.Response(200, json=_page([{"id": "sp-1"}])),
+            return_value=httpx.Response(200, json=_page([{"id": SPAN_ID}])),
         )
-        await _client().list_spans(trace_id="tr-1", project_id="p-1")
+        await _client().list_spans(trace_id=TRACE_ID, project_id=PROJECT_ID)
     params = dict(route.calls.last.request.url.params)
-    assert params["trace_id"] == "tr-1"
-    assert params["project_id"] == "p-1"
+    assert params["trace_id"] == TRACE_ID
+    assert params["project_id"] == PROJECT_ID
 
 
 @pytest.mark.anyio
 async def test_list_spans_filters_by_trace_id_and_project_name() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
         route = mock.get("/v1/private/spans").mock(
-            return_value=httpx.Response(200, json=_page([{"id": "sp-1"}])),
+            return_value=httpx.Response(200, json=_page([{"id": SPAN_ID}])),
         )
-        await _client().list_spans(trace_id="tr-1", project_name="demo")
+        await _client().list_spans(trace_id=TRACE_ID, project_name="demo")
     params = dict(route.calls.last.request.url.params)
-    assert params["trace_id"] == "tr-1"
+    assert params["trace_id"] == TRACE_ID
     assert params["project_name"] == "demo"
 
 
 @pytest.mark.anyio
 async def test_get_span_hits_singleton_path() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.get("/v1/private/spans/sp-1").mock(
-            return_value=httpx.Response(200, json={"id": "sp-1"}),
+        mock.get(f"/v1/private/spans/{SPAN_ID}").mock(
+            return_value=httpx.Response(200, json={"id": SPAN_ID}),
         )
-        body = await _client().get_span("sp-1")
-    assert body == {"id": "sp-1"}
+        body = await _client().get_span(SPAN_ID)
+    assert body == {"id": SPAN_ID}
 
 
 # --- datasets ------------------------------------------------------------ #
@@ -344,24 +354,24 @@ async def test_get_dataset_hits_the_datasets_path() -> None:
     GET to actually return through `_get_json`.
     """
     with respx.mock(base_url=OPIK_BASE) as mock:
-        route = mock.get("/v1/private/datasets/ds-1").mock(
-            return_value=httpx.Response(200, json={"id": "ds-1", "name": "suite"}),
+        route = mock.get(f"/v1/private/datasets/{DATASET_ID}").mock(
+            return_value=httpx.Response(200, json={"id": DATASET_ID, "name": "suite"}),
         )
-        body = await _client().get_dataset("ds-1")
+        body = await _client().get_dataset(DATASET_ID)
 
     req = route.calls.last.request
     assert req.headers["authorization"] == "key-abc"
     assert req.headers["comet-workspace"] == "ws"
-    assert body == {"id": "ds-1", "name": "suite"}
+    assert body == {"id": DATASET_ID, "name": "suite"}
 
 
 @pytest.mark.anyio
 async def test_list_dataset_items_uses_dataset_items_path() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        route = mock.get("/v1/private/datasets/ds-1/items").mock(
+        route = mock.get(f"/v1/private/datasets/{DATASET_ID}/items").mock(
             return_value=httpx.Response(200, json=_page([])),
         )
-        await _client().list_dataset_items("ds-1", page=3, size=5)
+        await _client().list_dataset_items(DATASET_ID, page=3, size=5)
     params = dict(route.calls.last.request.url.params)
     assert params == {"page": "3", "size": "5"}
 
@@ -372,11 +382,11 @@ async def test_list_dataset_items_uses_dataset_items_path() -> None:
 @pytest.mark.anyio
 async def test_get_experiment_hits_singleton_path() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.get("/v1/private/experiments/ex-1").mock(
-            return_value=httpx.Response(200, json={"id": "ex-1"}),
+        mock.get(f"/v1/private/experiments/{EXPERIMENT_ID}").mock(
+            return_value=httpx.Response(200, json={"id": EXPERIMENT_ID}),
         )
-        body = await _client().get_experiment("ex-1")
-    assert body == {"id": "ex-1"}
+        body = await _client().get_experiment(EXPERIMENT_ID)
+    assert body == {"id": EXPERIMENT_ID}
 
 
 # --- prompts -------------------------------------------------------------- #
@@ -385,20 +395,20 @@ async def test_get_experiment_hits_singleton_path() -> None:
 @pytest.mark.anyio
 async def test_get_prompt_hits_singleton_path() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.get("/v1/private/prompts/pr-1").mock(
-            return_value=httpx.Response(200, json={"id": "pr-1", "latestVersion": {"v": 3}}),
+        mock.get(f"/v1/private/prompts/{PROMPT_ID}").mock(
+            return_value=httpx.Response(200, json={"id": PROMPT_ID, "latestVersion": {"v": 3}}),
         )
-        body = await _client().get_prompt("pr-1")
+        body = await _client().get_prompt(PROMPT_ID)
     assert body["latestVersion"] == {"v": 3}
 
 
 @pytest.mark.anyio
 async def test_list_prompt_versions_hits_subresource() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        route = mock.get("/v1/private/prompts/pr-1/versions").mock(
+        route = mock.get(f"/v1/private/prompts/{PROMPT_ID}/versions").mock(
             return_value=httpx.Response(200, json=_page([{"v": 1}, {"v": 2}], total=2)),
         )
-        body = await _client().list_prompt_versions("pr-1")
+        body = await _client().list_prompt_versions(PROMPT_ID)
     assert route.called
     assert body["total"] == 2
 
@@ -420,10 +430,10 @@ async def test_annotation_queue_list_sends_only_the_params_that_are_set() -> Non
 
 @pytest.mark.anyio
 async def test_annotation_queue_list_carries_the_project_as_a_filter() -> None:
-    project_clause = '[{"field":"project_id","operator":"=","key":"","value":"p-1"}]'
+    project_clause = '[{"field":"project_id","operator":"=","key":"","value":"' + PROJECT_ID + '"}]'
     with respx.mock(base_url=OPIK_BASE) as mock:
         route = mock.get("/v1/private/annotation-queues").mock(
-            return_value=httpx.Response(200, json=_page([{"id": "q-1"}], total=1)),
+            return_value=httpx.Response(200, json=_page([{"id": QUEUE_ID}], total=1)),
         )
         await _client().list_annotation_queues(
             name="review", filters=project_clause, sorting='[{"field":"name","direction":"ASC"}]'
@@ -436,12 +446,12 @@ async def test_annotation_queue_list_carries_the_project_as_a_filter() -> None:
 
 @pytest.mark.anyio
 async def test_get_annotation_queue_returns_the_view_the_list_rows_lack() -> None:
-    record = {"id": "q-1", "annotator_view": {"html": "<p>hi</p>", "kit_version": 1}}
+    record = {"id": QUEUE_ID, "annotator_view": {"html": "<p>hi</p>", "kit_version": 1}}
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.get("/v1/private/annotation-queues/q-1").mock(
+        mock.get(f"/v1/private/annotation-queues/{QUEUE_ID}").mock(
             return_value=httpx.Response(200, json=record),
         )
-        body = await _client().get_annotation_queue("q-1")
+        body = await _client().get_annotation_queue(QUEUE_ID)
     assert body["annotator_view"] == record["annotator_view"]
 
 
@@ -514,18 +524,18 @@ async def test_list_name_filter_omitted_when_none(method: str, path: str) -> Non
 @pytest.mark.anyio
 async def test_get_maps_status_to_typed_error(status: int, expected_exc: type[Exception]) -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.get("/v1/private/projects/p-x").mock(
+        mock.get(f"/v1/private/projects/{OTHER_PROJECT_ID}").mock(
             return_value=httpx.Response(status, json={"message": "bad"}),
         )
         with pytest.raises(expected_exc):
-            await _client().get_project("p-x")
+            await _client().get_project(OTHER_PROJECT_ID)
 
 
 @pytest.mark.parametrize("status", [400, 401, 403, 404, 422, 500, 503])
 @pytest.mark.anyio
 async def test_a_backend_error_is_one_sentence_without_the_body_or_path(status: int) -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.get("/v1/private/projects/p-x").mock(
+        mock.get(f"/v1/private/projects/{OTHER_PROJECT_ID}").mock(
             return_value=httpx.Response(
                 status, json={"errors": ["bad filter"], "trace": "token sk-live-123"}
             ),
@@ -533,20 +543,20 @@ async def test_a_backend_error_is_one_sentence_without_the_body_or_path(status: 
         with pytest.raises(
             (OpikAuthError, OpikNotFoundError, OpikValidationError, OpikServerError)
         ) as err:
-            await _client().get_project("p-x")
+            await _client().get_project(OTHER_PROJECT_ID)
     message = str(err.value)
     assert "sk-live-123" not in message
     assert "/v1/private/" not in message
-    assert "project 'p-x'" in message
+    assert f"project '{OTHER_PROJECT_ID}'" in message
 
 
 async def _refusal_for(response: httpx.Response) -> str:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.get("/v1/private/projects/p-x").mock(return_value=response)
+        mock.get(f"/v1/private/projects/{OTHER_PROJECT_ID}").mock(return_value=response)
         with pytest.raises(
             (OpikAuthError, OpikNotFoundError, OpikValidationError, OpikServerError)
         ) as err:
-            await _client().get_project("p-x")
+            await _client().get_project(OTHER_PROJECT_ID)
     return str(err.value)
 
 
@@ -611,11 +621,11 @@ async def test_only_a_400_or_422_quotes_the_backend(status: int) -> None:
 @pytest.mark.anyio
 async def test_a_non_json_answer_is_not_echoed() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.get("/v1/private/projects/p-1").mock(
+        mock.get(f"/v1/private/projects/{PROJECT_ID}").mock(
             return_value=httpx.Response(200, text="<html>secret proxy page</html>"),
         )
         with pytest.raises(OpikServerError) as err:
-            await _client().get_project("p-1")
+            await _client().get_project(PROJECT_ID)
     assert "secret" not in str(err.value)
     assert "/v1/" not in str(err.value)
 
@@ -624,22 +634,22 @@ async def test_a_non_json_answer_is_not_echoed() -> None:
 async def test_non_json_response_surfaces_as_server_error() -> None:
     """A 200 with HTML body (e.g. behind a misrouted proxy) is a real failure."""
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.get("/v1/private/projects/p-1").mock(
+        mock.get(f"/v1/private/projects/{PROJECT_ID}").mock(
             return_value=httpx.Response(200, text="<html>oops</html>"),
         )
         with pytest.raises(OpikServerError, match="non-JSON"):
-            await _client().get_project("p-1")
+            await _client().get_project(PROJECT_ID)
 
 
 @pytest.mark.anyio
 async def test_non_object_json_surfaces_as_server_error() -> None:
     """Backend contract is ``object`` for every endpoint; arrays are a bug."""
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.get("/v1/private/projects/p-1").mock(
+        mock.get(f"/v1/private/projects/{PROJECT_ID}").mock(
             return_value=httpx.Response(200, json=[1, 2, 3]),
         )
         with pytest.raises(OpikServerError, match="non-object"):
-            await _client().get_project("p-1")
+            await _client().get_project(PROJECT_ID)
 
 
 # --- project KPI cards ---------------------------------------------------- #
@@ -653,11 +663,11 @@ async def test_non_object_json_surfaces_as_server_error() -> None:
 @pytest.mark.anyio
 async def test_kpi_cards_posts_entity_type_window_and_filters_as_a_json_string() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        route = mock.post("/v1/private/projects/p-1/kpi-cards").mock(
+        route = mock.post(f"/v1/private/projects/{PROJECT_ID}/kpi-cards").mock(
             return_value=httpx.Response(200, json={"stats": []}),
         )
         await _client().get_project_kpi_cards(
-            "p-1",
+            PROJECT_ID,
             entity_type="traces",
             interval_start="2026-09-02T00:00:00Z",
             interval_end="2026-09-09T00:00:00Z",
@@ -678,11 +688,11 @@ async def test_kpi_cards_omits_unset_fields() -> None:
     """An empty ``filters`` is malformed JSON to the backend, so it is omitted
     rather than sent blank — same rule as the list endpoints' query params."""
     with respx.mock(base_url=OPIK_BASE) as mock:
-        route = mock.post("/v1/private/projects/p-1/kpi-cards").mock(
+        route = mock.post(f"/v1/private/projects/{PROJECT_ID}/kpi-cards").mock(
             return_value=httpx.Response(200, json={"stats": []}),
         )
         await _client().get_project_kpi_cards(
-            "p-1", entity_type="traces", interval_start="2026-09-02T00:00:00Z"
+            PROJECT_ID, entity_type="traces", interval_start="2026-09-02T00:00:00Z"
         )
     sent = json.loads(route.calls.last.request.content)
     assert sent == {"entity_type": "traces", "interval_start": "2026-09-02T00:00:00Z"}
@@ -703,11 +713,11 @@ async def test_kpi_cards_returns_the_stats_list_verbatim() -> None:
         ]
     }
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.post("/v1/private/projects/p-1/kpi-cards").mock(
+        mock.post(f"/v1/private/projects/{PROJECT_ID}/kpi-cards").mock(
             return_value=httpx.Response(200, json=payload),
         )
         body = await _client().get_project_kpi_cards(
-            "p-1", entity_type="traces", interval_start="2026-09-02T00:00:00Z"
+            PROJECT_ID, entity_type="traces", interval_start="2026-09-02T00:00:00Z"
         )
     assert body == payload
 
@@ -723,18 +733,18 @@ async def test_score_names_sends_the_project_id_as_a_json_array() -> None:
         route = mock.get("/v1/private/projects/feedback-scores/names").mock(
             return_value=httpx.Response(200, json={"scores": [{"name": "Hallucination"}]}),
         )
-        body = await _client().list_project_score_names("p-1")
-    assert route.calls.last.request.url.params["project_ids"] == '["p-1"]'
+        body = await _client().list_project_score_names(PROJECT_ID)
+    assert route.calls.last.request.url.params["project_ids"] == f'["{PROJECT_ID}"]'
     assert body["scores"] == [{"name": "Hallucination"}]
 
 
 @pytest.mark.anyio
 async def test_token_usage_names_is_project_scoped_on_the_path() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        route = mock.get("/v1/private/projects/p-1/token-usage/names").mock(
+        route = mock.get(f"/v1/private/projects/{PROJECT_ID}/token-usage/names").mock(
             return_value=httpx.Response(200, json={"names": ["prompt_tokens"]}),
         )
-        body = await _client().list_project_token_usage_names("p-1")
+        body = await _client().list_project_token_usage_names(PROJECT_ID)
     assert route.called
     assert body["names"] == ["prompt_tokens"]
 
@@ -745,11 +755,11 @@ async def test_project_metrics_posts_the_metric_interval_window_and_filters() ->
     a *separate* array per entity kind. Only the one the metric belongs to is
     sent; the backend applies each to its own entity."""
     with respx.mock(base_url=OPIK_BASE) as mock:
-        route = mock.post("/v1/private/projects/p-1/metrics").mock(
+        route = mock.post(f"/v1/private/projects/{PROJECT_ID}/metrics").mock(
             return_value=httpx.Response(200, json={"results": []}),
         )
         await _client().get_project_metrics(
-            "p-1",
+            PROJECT_ID,
             metric_type="TRACE_COUNT",
             interval="DAILY",
             interval_start="2026-09-02T00:00:00Z",
@@ -769,11 +779,11 @@ async def test_project_metrics_posts_the_metric_interval_window_and_filters() ->
 @pytest.mark.anyio
 async def test_project_metrics_sends_breakdown_only_when_asked() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        route = mock.post("/v1/private/projects/p-1/metrics").mock(
+        route = mock.post(f"/v1/private/projects/{PROJECT_ID}/metrics").mock(
             return_value=httpx.Response(200, json={"results": []}),
         )
         await _client().get_project_metrics(
-            "p-1",
+            PROJECT_ID,
             metric_type="SPAN_COUNT",
             interval="DAILY",
             interval_start="2026-09-02T00:00:00Z",
@@ -790,7 +800,7 @@ async def test_project_metrics_maps_an_incompatible_breakdown_to_validation() ->
     metrics missing from its compatibility sets. Typed here; the readable
     refusal is produced locally before the call."""
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.post("/v1/private/projects/p-1/metrics").mock(
+        mock.post(f"/v1/private/projects/{PROJECT_ID}/metrics").mock(
             return_value=httpx.Response(
                 422,
                 json={
@@ -803,7 +813,7 @@ async def test_project_metrics_maps_an_incompatible_breakdown_to_validation() ->
         )
         with pytest.raises(OpikValidationError):
             await _client().get_project_metrics(
-                "p-1",
+                PROJECT_ID,
                 metric_type="SPAN_COST",
                 interval="DAILY",
                 interval_start="2026-09-02T00:00:00Z",
@@ -814,7 +824,7 @@ async def test_project_metrics_maps_an_incompatible_breakdown_to_validation() ->
 @pytest.mark.anyio
 async def test_activities_is_project_scoped_and_paged() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        route = mock.get("/v1/private/projects/p-1/activities").mock(
+        route = mock.get(f"/v1/private/projects/{PROJECT_ID}/activities").mock(
             return_value=httpx.Response(
                 200,
                 json={
@@ -832,7 +842,7 @@ async def test_activities_is_project_scoped_and_paged() -> None:
                 },
             ),
         )
-        body = await _client().list_project_activities("p-1", size=100)
+        body = await _client().list_project_activities(PROJECT_ID, size=100)
     assert dict(route.calls.last.request.url.params) == {"page": "1", "size": "100"}
     assert body["content"][0]["type"] == "experiment"
 
@@ -845,10 +855,10 @@ async def test_automation_rules_keeps_the_trailing_slash() -> None:
         route = mock.get("/v1/private/automations/evaluators/").mock(
             return_value=httpx.Response(200, json=_page([{"id": "r-1", "name": "judge"}])),
         )
-        await _client().list_automation_rules(project_id="p-1", page=2, size=5)
+        await _client().list_automation_rules(project_id=PROJECT_ID, page=2, size=5)
     req = route.calls.last.request
     assert req.url.path.endswith("/automations/evaluators/")
-    assert dict(req.url.params) == {"project_id": "p-1", "page": "2", "size": "5"}
+    assert dict(req.url.params) == {"project_id": PROJECT_ID, "page": "2", "size": "5"}
 
 
 @pytest.mark.anyio
@@ -857,12 +867,12 @@ async def test_kpi_cards_maps_a_rejected_filter_to_validation() -> None:
     the valid ones, so it is only useful as a typed error — local validation is
     what produces a usable message."""
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.post("/v1/private/projects/p-1/kpi-cards").mock(
+        mock.post(f"/v1/private/projects/{PROJECT_ID}/kpi-cards").mock(
             return_value=httpx.Response(
                 400, json={"code": 400, "message": "Invalid filters query parameter '[…]'"}
             ),
         )
         with pytest.raises(OpikValidationError):
             await _client().get_project_kpi_cards(
-                "p-1", entity_type="traces", interval_start="2026-09-02T00:00:00Z"
+                PROJECT_ID, entity_type="traces", interval_start="2026-09-02T00:00:00Z"
             )

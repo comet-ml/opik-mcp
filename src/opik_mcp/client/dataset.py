@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from opik_mcp.client.base import OpikClientBase, _ids_param, _search_params
+from opik_mcp.client.base import OpikClientBase, _ids_param, _search_params, uuid_segment
 
 
 class DatasetEndpoints(OpikClientBase):
@@ -31,7 +31,7 @@ class DatasetEndpoints(OpikClientBase):
     async def get_dataset(self, dataset_id: str) -> dict[str, Any]:
         """``GET /v1/private/datasets/{id}`` — one dataset record."""
         return await self._get_json(
-            f"/v1/private/datasets/{dataset_id}",
+            f"/v1/private/datasets/{uuid_segment(dataset_id, what='dataset')}",
             params=None,
             entity_hint=f"dataset {dataset_id!r}",
         )
@@ -55,7 +55,7 @@ class DatasetEndpoints(OpikClientBase):
         if filters is not None:
             params["filters"] = filters
         return await self._get_json(
-            f"/v1/private/datasets/{dataset_id}/items",
+            f"/v1/private/datasets/{uuid_segment(dataset_id, what='dataset')}/items",
             params=params,
             entity_hint=f"dataset {dataset_id!r} items",
         )
@@ -68,7 +68,7 @@ class DatasetEndpoints(OpikClientBase):
         nothing else to read the values the page cut.
         """
         return await self._get_json(
-            f"/v1/private/datasets/items/{item_id}",
+            f"/v1/private/datasets/items/{uuid_segment(item_id, what='dataset item')}",
             params=None,
             entity_hint=f"dataset item {item_id!r}",
         )
@@ -106,8 +106,9 @@ class DatasetEndpoints(OpikClientBase):
                 should_truncate=True,
             )
         )
+        dataset_segment = uuid_segment(dataset_id, what="dataset")
         return await self._get_json(
-            f"/v1/private/datasets/{dataset_id}/items/experiments/items",
+            f"/v1/private/datasets/{dataset_segment}/items/experiments/items",
             params=params,
             entity_hint=f"dataset {dataset_id!r} items compared",
         )
@@ -124,8 +125,9 @@ class DatasetEndpoints(OpikClientBase):
         The keys the runs' outputs carry, which is what ``output.<key>``
         filters can name. The dataset's own ``data`` keys come off the page.
         """
+        dataset_segment = uuid_segment(dataset_id, what="dataset")
         return await self._get_json(
-            f"/v1/private/datasets/{dataset_id}/items/experiments/items/output/columns",
+            f"/v1/private/datasets/{dataset_segment}/items/experiments/items/output/columns",
             params={"experiment_ids": _ids_param(experiment_ids)},
             entity_hint=f"dataset {dataset_id!r} output columns",
         )

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
-from opik_mcp.client.base import OpikClientBase, _drop_none
+from opik_mcp.client.base import OpikClientBase, _drop_none, uuid_segment
 
 FeedbackSource = Literal["sdk", "ui", "online_scoring"]
 """Mirrors ``com.comet.opik.api.ScoreSource``. The MCP server reports as ``sdk``."""
@@ -30,7 +30,7 @@ class AnnotationEndpoints(OpikClientBase):
         """``PUT /v1/private/traces/{id}/feedback-scores`` — single score on a trace."""
         await self._request(
             "PUT",
-            f"/v1/private/traces/{trace_id}/feedback-scores",
+            f"/v1/private/traces/{uuid_segment(trace_id, what='trace')}/feedback-scores",
             json=_score_body(score),
             expected_status=204,
             entity_hint=f"trace {trace_id!r}",
@@ -40,7 +40,7 @@ class AnnotationEndpoints(OpikClientBase):
         """``PUT /v1/private/spans/{id}/feedback-scores`` — single score on a span."""
         await self._request(
             "PUT",
-            f"/v1/private/spans/{span_id}/feedback-scores",
+            f"/v1/private/spans/{uuid_segment(span_id, what='span')}/feedback-scores",
             json=_score_body(score),
             expected_status=204,
             entity_hint=f"span {span_id!r}",
@@ -76,7 +76,7 @@ class AnnotationEndpoints(OpikClientBase):
         """``POST /v1/private/traces/{id}/comments``. Returns 201 with no body."""
         await self._request(
             "POST",
-            f"/v1/private/traces/{trace_id}/comments",
+            f"/v1/private/traces/{uuid_segment(trace_id, what='trace')}/comments",
             json={"text": text},
             expected_status=201,
             entity_hint=f"trace {trace_id!r}",
@@ -86,7 +86,7 @@ class AnnotationEndpoints(OpikClientBase):
         """``POST /v1/private/spans/{id}/comments``. Returns 201 with no body."""
         await self._request(
             "POST",
-            f"/v1/private/spans/{span_id}/comments",
+            f"/v1/private/spans/{uuid_segment(span_id, what='span')}/comments",
             json={"text": text},
             expected_status=201,
             entity_hint=f"span {span_id!r}",
@@ -96,7 +96,7 @@ class AnnotationEndpoints(OpikClientBase):
         """``POST /v1/private/traces/threads/{id}/comments``. ``{id}`` is the thread UUID."""
         await self._request(
             "POST",
-            f"/v1/private/traces/threads/{thread_id}/comments",
+            f"/v1/private/traces/threads/{uuid_segment(thread_id, what='thread')}/comments",
             json={"text": text},
             expected_status=201,
             entity_hint=f"thread {thread_id!r}",

@@ -14,6 +14,10 @@ from opik_mcp.client.opik import OpikClient
 from opik_mcp.identity.context import OAUTH_ACCESS_TOKEN_PREFIX
 
 OPIK_BASE = "https://opik.test"
+TRACE_ID = "0193a300-0000-7000-8000-000000000003"
+SPAN_ID = "0193a300-0000-7000-8000-000000000004"
+MISSING_SPAN_ID = "0193a300-0000-7000-8000-000000000011"
+THREAD_MODEL_ID = "0193a300-0000-7000-8000-000000000012"
 
 
 @pytest.fixture
@@ -31,11 +35,11 @@ def _client() -> OpikClient:
 @pytest.mark.anyio
 async def test_trace_feedback_score_sends_put_with_required_fields() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        route = mock.put("/v1/private/traces/tr-1/feedback-scores").mock(
+        route = mock.put(f"/v1/private/traces/{TRACE_ID}/feedback-scores").mock(
             return_value=httpx.Response(204)
         )
         await _client().add_trace_feedback_score(
-            "tr-1", FeedbackScore(name="helpfulness", value=0.8)
+            TRACE_ID, FeedbackScore(name="helpfulness", value=0.8)
         )
 
     req = route.calls.last.request
@@ -49,10 +53,10 @@ async def test_trace_feedback_score_sends_put_with_required_fields() -> None:
 async def test_trace_feedback_score_omits_none_optional_fields() -> None:
     """Optional category_name / reason must not appear in the body when None."""
     with respx.mock(base_url=OPIK_BASE) as mock:
-        route = mock.put("/v1/private/traces/tr-1/feedback-scores").mock(
+        route = mock.put(f"/v1/private/traces/{TRACE_ID}/feedback-scores").mock(
             return_value=httpx.Response(204)
         )
-        await _client().add_trace_feedback_score("tr-1", FeedbackScore(name="x", value=1.0))
+        await _client().add_trace_feedback_score(TRACE_ID, FeedbackScore(name="x", value=1.0))
 
     body = route.calls.last.request.read()
     assert b"category_name" not in body
@@ -62,11 +66,11 @@ async def test_trace_feedback_score_omits_none_optional_fields() -> None:
 @pytest.mark.anyio
 async def test_trace_feedback_score_includes_optional_fields_when_set() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        route = mock.put("/v1/private/traces/tr-1/feedback-scores").mock(
+        route = mock.put(f"/v1/private/traces/{TRACE_ID}/feedback-scores").mock(
             return_value=httpx.Response(204)
         )
         await _client().add_trace_feedback_score(
-            "tr-1",
+            TRACE_ID,
             FeedbackScore(
                 name="quality",
                 value=0.5,
@@ -88,11 +92,11 @@ async def test_span_feedback_score_sends_put_with_required_fields() -> None:
     if a refactor swaps the trace/span URLs or drops a required field.
     """
     with respx.mock(base_url=OPIK_BASE) as mock:
-        route = mock.put("/v1/private/spans/sp-1/feedback-scores").mock(
+        route = mock.put(f"/v1/private/spans/{SPAN_ID}/feedback-scores").mock(
             return_value=httpx.Response(204)
         )
         await _client().add_span_feedback_score(
-            "sp-1", FeedbackScore(name="helpfulness", value=0.8)
+            SPAN_ID, FeedbackScore(name="helpfulness", value=0.8)
         )
 
     req = route.calls.last.request
@@ -136,12 +140,12 @@ async def test_thread_feedback_score_with_project_name_passthrough() -> None:
 @pytest.mark.anyio
 async def test_trace_comment_posts_text() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        route = mock.post("/v1/private/traces/tr-1/comments").mock(
+        route = mock.post(f"/v1/private/traces/{TRACE_ID}/comments").mock(
             return_value=httpx.Response(
-                201, headers={"Location": "/v1/private/traces/tr-1/comments/c-1"}
+                201, headers={"Location": f"/v1/private/traces/{TRACE_ID}/comments/c-1"}
             )
         )
-        await _client().add_trace_comment("tr-1", text="looks good")
+        await _client().add_trace_comment(TRACE_ID, text="looks good")
 
     req = route.calls.last.request
     assert req.headers["comet-workspace"] == "ws"
@@ -151,8 +155,10 @@ async def test_trace_comment_posts_text() -> None:
 @pytest.mark.anyio
 async def test_span_comment_posts_text() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        route = mock.post("/v1/private/spans/sp-1/comments").mock(return_value=httpx.Response(201))
-        await _client().add_span_comment("sp-1", text="note")
+        route = mock.post(f"/v1/private/spans/{SPAN_ID}/comments").mock(
+            return_value=httpx.Response(201)
+        )
+        await _client().add_span_comment(SPAN_ID, text="note")
 
     req = route.calls.last.request
     assert req.headers["comet-workspace"] == "ws"
@@ -162,10 +168,10 @@ async def test_span_comment_posts_text() -> None:
 @pytest.mark.anyio
 async def test_thread_comment_uses_thread_id_in_path() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        route = mock.post("/v1/private/traces/threads/th-1/comments").mock(
+        route = mock.post(f"/v1/private/traces/threads/{THREAD_MODEL_ID}/comments").mock(
             return_value=httpx.Response(201)
         )
-        await _client().add_thread_comment("th-1", text="see follow-up")
+        await _client().add_thread_comment(THREAD_MODEL_ID, text="see follow-up")
 
     assert route.called
     assert route.calls.last.request.read() == b'{"text":"see follow-up"}'
@@ -192,23 +198,23 @@ async def test_trace_feedback_score_maps_status_to_typed_error(
     status: int, expected_exc: type[Exception]
 ) -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.put("/v1/private/traces/tr-1/feedback-scores").mock(
+        mock.put(f"/v1/private/traces/{TRACE_ID}/feedback-scores").mock(
             return_value=httpx.Response(status, json={"message": "bad"})
         )
         with pytest.raises(expected_exc):
-            await _client().add_trace_feedback_score("tr-1", FeedbackScore(name="x", value=1.0))
+            await _client().add_trace_feedback_score(TRACE_ID, FeedbackScore(name="x", value=1.0))
 
 
 @pytest.mark.anyio
 async def test_not_found_error_includes_entity_hint() -> None:
     """404 message should make it clear which entity was missing."""
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.put("/v1/private/spans/sp-missing/feedback-scores").mock(
+        mock.put(f"/v1/private/spans/{MISSING_SPAN_ID}/feedback-scores").mock(
             return_value=httpx.Response(404)
         )
-        with pytest.raises(OpikNotFoundError, match=r"sp-missing"):
+        with pytest.raises(OpikNotFoundError, match=MISSING_SPAN_ID):
             await _client().add_span_feedback_score(
-                "sp-missing", FeedbackScore(name="x", value=1.0)
+                MISSING_SPAN_ID, FeedbackScore(name="x", value=1.0)
             )
 
 
@@ -224,11 +230,11 @@ async def test_write_path_propagates_read_timeout_unchanged() -> None:
     `errors.raise_for_status`) would surface as `expected_exc` no longer firing.
     """
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.put("/v1/private/traces/tr-1/feedback-scores").mock(
+        mock.put(f"/v1/private/traces/{TRACE_ID}/feedback-scores").mock(
             side_effect=httpx.ReadTimeout("read timed out")
         )
         with pytest.raises(httpx.ReadTimeout):
-            await _client().add_trace_feedback_score("tr-1", FeedbackScore(name="x", value=1.0))
+            await _client().add_trace_feedback_score(TRACE_ID, FeedbackScore(name="x", value=1.0))
 
 
 @pytest.mark.anyio
@@ -236,23 +242,23 @@ async def test_write_path_propagates_connect_timeout_unchanged() -> None:
     """Same contract as ReadTimeout for the comment endpoint — the network
     boundary error surfaces untranslated so callers can decide retry policy."""
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.post("/v1/private/traces/tr-1/comments").mock(
+        mock.post(f"/v1/private/traces/{TRACE_ID}/comments").mock(
             side_effect=httpx.ConnectTimeout("connect timed out")
         )
         with pytest.raises(httpx.ConnectTimeout):
-            await _client().add_trace_comment("tr-1", text="hello")
+            await _client().add_trace_comment(TRACE_ID, text="hello")
 
 
 @pytest.mark.anyio
 async def test_a_validation_error_names_the_target_then_quotes_the_backend() -> None:
     """Our sentence names what was asked; the backend's reason follows, labelled."""
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.post("/v1/private/traces/tr-1/comments").mock(
+        mock.post(f"/v1/private/traces/{TRACE_ID}/comments").mock(
             return_value=httpx.Response(400, json={"message": "text must be non-blank"})
         )
         with pytest.raises(OpikValidationError) as err:
-            await _client().add_trace_comment("tr-1", text="")
-    assert "trace 'tr-1'" in str(err.value)
+            await _client().add_trace_comment(TRACE_ID, text="")
+    assert f"trace '{TRACE_ID}'" in str(err.value)
     assert str(err.value).endswith('Backend said: "text must be non-blank"')
 
 
@@ -263,7 +269,9 @@ async def test_a_validation_error_names_the_target_then_quotes_the_backend() -> 
 async def test_uses_injected_httpx_client_when_provided() -> None:
     """The orchestrator may want to share one AsyncClient across calls."""
     with respx.mock(base_url=OPIK_BASE) as mock:
-        route = mock.post("/v1/private/traces/tr-1/comments").mock(return_value=httpx.Response(201))
+        route = mock.post(f"/v1/private/traces/{TRACE_ID}/comments").mock(
+            return_value=httpx.Response(201)
+        )
         async with httpx.AsyncClient() as injected:
             client = OpikClient(
                 base_url=OPIK_BASE,
@@ -271,7 +279,7 @@ async def test_uses_injected_httpx_client_when_provided() -> None:
                 workspace="ws",
                 client=injected,
             )
-            await client.add_trace_comment("tr-1", text="x")
+            await client.add_trace_comment(TRACE_ID, text="x")
 
     assert route.called
 
@@ -282,9 +290,11 @@ async def test_uses_injected_httpx_client_when_provided() -> None:
 @pytest.mark.anyio
 async def test_base_url_trailing_slash_is_normalized() -> None:
     with respx.mock(base_url="https://opik.test") as mock:
-        route = mock.post("/v1/private/traces/tr-1/comments").mock(return_value=httpx.Response(201))
+        route = mock.post(f"/v1/private/traces/{TRACE_ID}/comments").mock(
+            return_value=httpx.Response(201)
+        )
         client = OpikClient(base_url="https://opik.test/", api_key="k", workspace="ws")
-        await client.add_trace_comment("tr-1", text="x")
+        await client.add_trace_comment(TRACE_ID, text="x")
 
     assert route.called
 
@@ -370,12 +380,12 @@ async def test_no_api_key_against_authenticated_backend_surfaces_401() -> None:
     request is still attempted with no Authorization header and the backend's 401
     surfaces as a typed OpikAuthError — not a silent success, hang, or raw crash."""
     with respx.mock(base_url=OPIK_BASE) as mock:
-        route = mock.get("/v1/private/traces/tr-1").mock(
+        route = mock.get(f"/v1/private/traces/{TRACE_ID}").mock(
             return_value=httpx.Response(401, json={"message": "unauthorized"})
         )
         client = OpikClient(base_url=OPIK_BASE, api_key=None, workspace="ws")
         with pytest.raises(OpikAuthError):
-            await client.get_trace("tr-1")
+            await client.get_trace(TRACE_ID)
 
     # The request went out (no client-side block) and carried no Authorization header.
     assert route.called
@@ -392,9 +402,9 @@ def _opik_env(monkeypatch: pytest.MonkeyPatch, **env: str) -> None:
 
 async def _a_401_message() -> str:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.get("/v1/private/traces/tr-1").mock(return_value=httpx.Response(401))
+        mock.get(f"/v1/private/traces/{TRACE_ID}").mock(return_value=httpx.Response(401))
         with pytest.raises(OpikAuthError) as err:
-            await OpikClient(base_url=OPIK_BASE, api_key=None, workspace="ws").get_trace("tr-1")
+            await OpikClient(base_url=OPIK_BASE, api_key=None, workspace="ws").get_trace(TRACE_ID)
     return str(err.value)
 
 

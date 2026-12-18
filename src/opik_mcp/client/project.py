@@ -5,7 +5,7 @@ from __future__ import annotations
 import json as _json
 from typing import Any
 
-from opik_mcp.client.base import OpikClientBase, _drop_none
+from opik_mcp.client.base import OpikClientBase, _drop_none, uuid_segment
 
 
 class ProjectEndpoints(OpikClientBase):
@@ -43,7 +43,7 @@ class ProjectEndpoints(OpikClientBase):
         ``View.Detailed``, which only ``GET /projects/stats`` returns.
         """
         return await self._get_json(
-            f"/v1/private/projects/{project_id}",
+            f"/v1/private/projects/{uuid_segment(project_id, what='project')}",
             params=None,
             entity_hint=f"project {project_id!r}",
         )
@@ -81,7 +81,7 @@ class ProjectEndpoints(OpikClientBase):
             }
         )
         return await self._post_json(
-            f"/v1/private/projects/{project_id}/kpi-cards",
+            f"/v1/private/projects/{uuid_segment(project_id, what='project')}/kpi-cards",
             json=body,
             entity_hint=f"project {project_id!r} KPI cards",
         )
@@ -128,7 +128,7 @@ class ProjectEndpoints(OpikClientBase):
             }
         )
         return await self._post_json(
-            f"/v1/private/projects/{project_id}/metrics",
+            f"/v1/private/projects/{uuid_segment(project_id, what='project')}/metrics",
             json=body,
             entity_hint=f"project {project_id!r} metrics",
         )
@@ -159,7 +159,7 @@ class ProjectEndpoints(OpikClientBase):
         for a project whose traces carry no usage.
         """
         return await self._get_json(
-            f"/v1/private/projects/{project_id}/token-usage/names",
+            f"/v1/private/projects/{uuid_segment(project_id, what='project')}/token-usage/names",
             params=None,
             entity_hint=f"project {project_id!r} token usage names",
         )
@@ -183,7 +183,7 @@ class ProjectEndpoints(OpikClientBase):
         in the field every other kind uses for a name.
         """
         return await self._get_json(
-            f"/v1/private/projects/{project_id}/activities",
+            f"/v1/private/projects/{uuid_segment(project_id, what='project')}/activities",
             params={"page": page, "size": size},
             entity_hint=f"project {project_id!r} activity",
         )
