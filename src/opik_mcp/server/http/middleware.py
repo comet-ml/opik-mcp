@@ -13,6 +13,7 @@ from opik_mcp.analytics import EVENT_AUTH_REJECTED, boot_props, track_event
 from opik_mcp.analytics.environment import cached_call_context_env
 from opik_mcp.analytics.events import bucket_path
 from opik_mcp.config import Settings, get_settings
+from opik_mcp.identity.api_key import check_api_key
 from opik_mcp.identity.context import (
     classify_bearer,
     inbound_authorization,
@@ -45,12 +46,12 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
     every request and answered with an ``invalid_token`` 401 when dead — the
     resource-server duty the MCP authorization spec puts on us, and the only
     signal a host has to refresh (OPIK-8252). Any other well-formed
-    ``Authorization: Bearer …`` is an API key and is **not validated locally**:
-    the full header value is captured into a ContextVar and forwarded verbatim
-    on the outbound call to opik-backend (see :mod:`opik_mcp.identity.context`),
-    whose ``AuthFilter`` is its single point of enforcement. Deployments where
-    the backend enforces auth are protected end-to-end; OSS installs without
-    backend auth are as open via MCP as via their own REST API.
+    ``Authorization: Bearer …`` is an API key: it is checked against
+    opik-backend once per cache window (``identity.api_key``) and answered with
+    the same ``invalid_token`` 401 when refused, then captured into a ContextVar
+    and forwarded verbatim on every outbound call (see
+    :mod:`opik_mcp.identity.context`). OSS installs without backend auth accept
+    any key, so they are as open via MCP as via their own REST API.
 
     Under ``OPIK_MCP_AUTH=none`` a request without a bearer is served with no
     credentials. Otherwise missing/empty ``Authorization`` returns 401 with a ``WWW-Authenticate``
@@ -126,19 +127,21 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
         # a host has to run the ``refresh_token`` grant — a dead token that
         # reached opik-backend used to come back as a tool error inside HTTP 200,
         # and hosts kept a "connected" connector that could not make a call.
-        # API-key bearers are forwarded untouched: opik-backend's AuthFilter is
-        # their single point of enforcement.
+        # API-key bearers are checked the same way: some tools never call the
+        # backend, so its AuthFilter alone would leave them open to any string.
         identity = None
+        workspace = request.headers.get("comet-workspace")
         if auth_mode == "oauth":
             outcome = await self._validate_oauth_bearer(auth, oauth_token)
             if isinstance(outcome, Response):
                 return outcome
             identity = outcome
+        elif not await self._api_key_accepted(auth, workspace):
+            return self._invalid_token()
 
         # Capture the inbound auth + workspace headers for the duration of
         # this request so the outbound :class:`OpikClient` can forward them.
         auth_token = inbound_authorization.set(auth)
-        workspace = request.headers.get("comet-workspace")
         workspace_token = inbound_workspace.set(workspace)
         # TELEMETRY ONLY — see ``identity.context.inbound_mcp_session_id``. The
         # session id is the stable unit the hosted funnel needs: a client keeps it
@@ -229,6 +232,21 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
         if introspection.identity is not None:
             remember_identity(oauth_token, introspection.identity)
         return introspection.identity
+
+    async def _api_key_accepted(self, auth: str, workspace: str | None) -> bool:
+        """False only when opik-backend refused the key. Acceptance is cached like OAuth's.
+
+        Keyed with the workspace: the backend answers 401 for a key asking for
+        a workspace it is not in, and that must not decide the key's own one.
+        """
+        settings = get_settings()
+        cache_key = f"{auth}\n{workspace or ''}"
+        if lookup_validation(cache_key) == "valid":
+            return True
+        status = await check_api_key(auth, workspace=workspace, settings=settings)
+        if status == "valid":
+            remember_validation(cache_key, ttl_s=settings.opik_mcp_oauth_validation_cache_ttl_s)
+        return status != "invalid"
 
     def _unauthorized(self) -> Response:
         # No credentials presented: RFC 6750 §3.1 says the challenge carries no

@@ -203,6 +203,8 @@ class StubBackend:
     dead_bearers: set[str] = field(default_factory=set)
     #: The workspace token introspection names for a live OAuth token.
     oauth_workspace: str = "stub-oauth-workspace"
+    #: What the API-key check route answers a key not in ``dead_bearers``.
+    auth_check_status: int = 200
 
     port: int = 0
     _httpd: ThreadingHTTPServer | None = None
@@ -274,6 +276,8 @@ class StubBackend:
             return 403, {"message": "stub forbids this path"}
         if not self.has_agent_insights_api and path.startswith("/v1/private/agent-insights/"):
             return 404, {"code": 404, "message": "HTTP 404 Not Found"}
+        if method == "GET" and path == "/v1/private/auth/workspace":
+            return self.auth_check_status, {"workspaceName": self.oauth_workspace}
         if method == "POST" and path == "/opik/auth-oauth":
             return 200, load("oauth_introspection", workspace=self.oauth_workspace)
         if method == "POST" and path == ANALYTICS_PATH:
