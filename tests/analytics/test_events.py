@@ -388,3 +388,155 @@ def test_env_id_kind_literal_matches_the_detector(monkeypatch: pytest.MonkeyPatc
     assert {kind_present, kind_absent} == declared
     assert digest_present
     assert not digest_absent
+
+
+def test_dashboard_scope_literal_matches_the_dashboard_kinds() -> None:
+    from typing import get_args
+
+    from opik_mcp.analytics.events import DashboardScope
+    from opik_mcp.client.protocols import DashboardKind
+
+    assert set(get_args(DashboardScope)) == set(get_args(DashboardKind))
+
+
+def test_dashboard_facts_carry_one_bucket_per_built_in_widget_type() -> None:
+    from opik_mcp.writes.operations.dashboard.facts import analytics_facts
+    from opik_mcp.writes.operations.dashboard.layout import BUILT_IN_TYPES
+    from opik_mcp.writes.operations.dashboard.models import DashboardCreate
+
+    facts = analytics_facts(
+        [DashboardCreate.model_validate({"name": "Board", "workspace": True})], None
+    )
+
+    assert {key for key in facts if key.endswith("_widgets_added_bucket")} == {
+        f"{widget_type}_widgets_added_bucket" for widget_type in BUILT_IN_TYPES
+    }
+
+
+def test_the_declared_refusal_codes_are_the_ones_bi_knows() -> None:
+    """``refusal_code`` is one of these, a schema validator error type, or ``other``. A code
+    added to any operation's ``failure_modes`` is a new value in BI: add it here too."""
+    from opik_mcp.writes.schema_tool import declared_refusal_codes
+
+    declared = declared_refusal_codes()
+
+    assert declared == {
+        "automation_conflict",
+        "automation_missing",
+        "automation_unsupported",
+        "batch_too_large",
+        "batch_unsupported",
+        "breakdown_key_missing",
+        "breakdown_needs_one_pick",
+        "breakdown_not_for_metric",
+        "combined_tag_modes",
+        "config_field_unknown",
+        "config_outdated",
+        "config_unknown",
+        "config_value_invalid",
+        "custom_widget_content",
+        "dashboard_id_invalid",
+        "dashboard_not_found",
+        "data_field_conflict",
+        "dataset_parent_conflict",
+        "dataset_parent_missing",
+        "datetime_parsing",
+        "diagnostics_not_enabled",
+        "diagnostics_unavailable",
+        "empty_batch",
+        "experiment_not_found",
+        "extra_forbidden",
+        "filter_field_unknown",
+        "filter_key_invalid",
+        "filter_key_missing",
+        "filter_operator_invalid",
+        "filter_value_invalid",
+        "filter_value_missing",
+        "filters_invalid",
+        "filters_not_for_metric",
+        "float_parsing",
+        "group_key_missing",
+        "groups_with_experiment_ids",
+        "heterogeneous_targets",
+        "int_parsing",
+        "last_section",
+        "literal_error",
+        "metric_not_for_projects",
+        "metric_not_for_source",
+        "missing",
+        "option_not_for_metric",
+        "place_conflict",
+        "place_missing",
+        "position_out_of_range",
+        "project_choice_conflict",
+        "project_choice_missing",
+        "project_not_found",
+        "project_scope_missing",
+        "project_xor",
+        "queue_not_found",
+        "ranking_metric_missing",
+        "section_ambiguous",
+        "section_exists",
+        "section_not_found",
+        "section_repeated",
+        "size_out_of_range",
+        "string_too_long",
+        "summary_multiline",
+        "target_id_not_uuid",
+        "thread_not_found",
+        "thread_project_missing",
+        "thread_requires_batch",
+        "type_mismatch",
+        "update_empty",
+        "usage_metric_missing",
+        "uuid_parsing",
+        "view_conflict",
+        "widget_change_empty",
+        "widget_not_found",
+        "widget_repeated",
+        "widget_type_fixed",
+        "widget_type_missing",
+        "widgets_overlap",
+    }
+
+
+def test_every_code_a_write_refusal_names_is_declared_by_an_operation() -> None:
+    """A code raised but not declared would reach BI as ``other``."""
+    import ast
+    import pathlib
+    import re
+
+    import opik_mcp.writes
+    from opik_mcp.writes.schema_tool import declared_refusal_codes
+
+    declared = declared_refusal_codes()
+
+    named: set[str] = set()
+    for path in pathlib.Path(opik_mcp.writes.__file__).parent.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call):
+                continue
+            called = getattr(node.func, "id", getattr(node.func, "attr", ""))
+            if called == "ValueError":
+                message = node.args[0] if node.args else None
+                first = message.values[0] if isinstance(message, ast.JoinedStr) else message
+                if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                    prefix = re.match(r"([a-z]+(?:_[a-z]+)+): ", first.value)
+                    if prefix:
+                        named.add(prefix.group(1))
+                continue
+            literals = [kw.value for kw in node.keywords if kw.arg == "code"]
+            if called in {"refuse", "ValidationIssue"} and node.args:
+                literals.append(node.args[-1])
+            named |= {
+                literal.value
+                for literal in literals
+                if isinstance(literal, ast.Constant) and isinstance(literal.value, str)
+            }
+
+    assert len(named) > 50
+    assert named - declared == set(), (
+        f"{sorted(named - declared)} raised under src/opik_mcp/writes but in no operation's "
+        "failure_modes (src/opik_mcp/writes/registry.py). Add each to the operations that "
+        "raise it, or a refusal with it reaches BI as refusal_code=other."
+    )

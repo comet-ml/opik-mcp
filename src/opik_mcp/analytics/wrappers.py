@@ -9,7 +9,7 @@ from __future__ import annotations
 import functools
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, ParamSpec, TypeVar
 from weakref import WeakSet
 
@@ -139,9 +139,9 @@ def _maybe_emit_session_initialized(kwargs: dict[str, Any]) -> None:
 # enforced end-to-end by `tests/analytics/test_privacy.py`.
 PropsFn = Callable[[Any, dict[str, Any]], dict[str, str]]
 # Same contract, for a failed call: handed the real cause (the ``ToolError``
-# envelope already unwrapped). It may read the exception's typed attributes,
-# never its message. See ``_list_failure_props``.
-FailurePropsFn = Callable[[BaseException], dict[str, str]]
+# envelope already unwrapped) and the call's arguments. It may read the
+# exception's typed attributes, never its message. See ``_list_failure_props``.
+FailurePropsFn = Callable[[BaseException, Mapping[str, object]], dict[str, str]]
 
 
 def _report_to_sentry(
@@ -269,7 +269,7 @@ def instrument_tool(
                     http_status = derive_http_status(exc)
                     if failure_props_fn is not None:
                         try:
-                            failure_props = failure_props_fn(real)
+                            failure_props = failure_props_fn(real, kwargs)
                         except Exception:
                             logger.debug("failure_props_fn raised; skipping extras", exc_info=True)
                     # Sentry carries only the kinds worth a human stack trace.

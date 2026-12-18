@@ -104,7 +104,7 @@ the default `ALL_WRITE_SCOPES` applies and every call passes today.
 server.write                  src/opik_mcp/server/tools/write.py
   -> write_tool.run_write     src/opik_mcp/writes/write_tool.py  (WriteError -> ToolError)
   -> dispatch.run_write       src/opik_mcp/writes/dispatch.py
-     lookup, validate, authorize, prepare, build, send, retry, finalize, decorate, confirm
+     lookup, validate, authorize, prepare, build, send, retry, finalize, decorate, confirm, facts
   -> OpikClient.write_json    src/opik_mcp/client/base.py
 ```
 
@@ -125,6 +125,11 @@ server.write                  src/opik_mcp/server/tools/write.py
   fields answers 2xx for a write it partly dropped (an annotator view on an
   Opik without custom views). It does not run on a dry run, and an error it
   raises is logged and dropped, since the write already happened.
+- facts: after a 2xx, a hook returns analytics properties of what the write
+  did, which the `write` tool adds to its `tool_called` event through
+  `write_facts`. Allowlisted values, buckets and booleans only
+  ([analytics](../analytics/design-doc.md)). Empty after a dry run, a failed
+  write and an operation without the hook; an error it raises is dropped.
 
 - To change an operation's endpoint, method, scope or batch support, start at
   `src/opik_mcp/writes/registry.py`. Each operation's model and example sit
@@ -224,6 +229,9 @@ description and `schema` follow. Also:
   `tests/hermetic/writes/test_dispatch.py`
   (`test_a_backend_rejection_quotes_only_its_error_strings`).
 - An unknown `schema` key: `tests/writes/test_schema_tool.py`.
+- A write's facts are set after an accepted write, empty after a dry run, a
+  refusal and a backend error, and a failing `facts_fn` keeps an accepted
+  write accepted: `tests/writes/test_dashboard_facts.py`.
 - `schema()` and `write()` answer without indentation:
   `tests/conformance/test_no_duplicate_payload.py`
   (`test_a_json_answer_is_sent_without_indentation`). A failing decoration keeps
@@ -232,6 +240,7 @@ description and `schema` follow. Also:
 
 ## Log
 
+- 2026-12-18: a `facts` stage lets an operation report analytics properties of an accepted write (OPIK-9266).
 - 2026-12-17: `schema()` and `write()` answer as compact JSON, and a failing `decorate_fn` no longer turns an accepted write into an error (OPIK-9266).
 - 2026-12-17: `prepare_fn` may return any object, passed unopened to the later hooks, so an operation can carry what it read before the write; `dashboard.create` and `.update` use it (OPIK-9266).
 - 2026-10-23: `annotation_queue.create` and `.update`; a `confirm` stage reads a write back after the send (OPIK-8951).

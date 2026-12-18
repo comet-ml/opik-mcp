@@ -49,7 +49,29 @@ process serves one connection, so there it means once per process.
 - `tool_called` adds `tool_name`, `success`, `duration_ms` and the per-call
   host and environment context. A failure adds `error_kind`,
   `exception_type`, `cause_type` and `http_status`. The tool's own props
-  are added on success only. The one failure prop is `list`'s `oql_reject`
+  are added on success only, except for `write` and `list`, which have
+  failure props.
+- A failed `write` keeps the props of the call (`operation`, `is_batch`,
+  `batch_size_bucket`, `dry_run`, `had_idempotency_key`), except a cancelled
+  one, which carries no tool props. An `operation` that is no operation is
+  sent as `other`.
+- A refused `write` adds `refusal_code` (`_write_failure_props` in
+  `src/opik_mcp/server/tools/write.py`): `batch_too_large`, or the first
+  issue's code. The code is sent when some operation declares it
+  (`declared_refusal_codes` in `src/opik_mcp/writes/schema_tool.py`) or it is
+  one of Pydantic's own error types, such as `string_type`; anything else is
+  `other`.
+- A write the backend accepted adds what its operation reports through
+  `facts_fn`. `dashboard.create` and `dashboard.update` report
+  `dashboard_scope` (`workspace` or `project`) and, as count buckets,
+  `sections_added_bucket`, `widgets_added_bucket`, `widgets_changed_bucket`,
+  `widgets_removed_bucket` and one `<type>_widgets_added_bucket` per built-in
+  widget type (`src/opik_mcp/writes/operations/dashboard/facts.py`). An update
+  is counted from the config it started from and the one it sent: a widget
+  removed with its section counts as removed, and a named widget counts as
+  changed only when its section, size, title, subtitle or config differ, or
+  its place when the call set a position. No dashboard id, name, title or config value is sent.
+- `list`'s failure prop is `oql_reject`
   (`_list_failure_props` in `src/opik_mcp/server/tools/list.py`): the
   refused filter's first issue as `<field>:<operator>`, for example
   `output:is_not_empty`. Both halves come from the entity's field names and
@@ -99,6 +121,8 @@ To change something, start here:
 - A tool's props (a new `read` prop such as `has_fields`): `_read_props` and its
   siblings in `src/opik_mcp/server/tools/`, computed from the call's arguments.
   Only `_list_props` adds page facts, from tool-surface's `page_facts`.
+- What one write operation did: its `facts_fn` in `src/opik_mcp/writes/operations/`,
+  which `_write_props` reads through `write_facts`.
 - The common block or identity: `src/opik_mcp/analytics/client.py`.
 - Startup and shutdown emits: `src/opik_mcp/__main__.py`.
 - Real payloads: run `scripts/capture_bi_listener.py` and point
@@ -154,6 +178,12 @@ No ADR covers analytics. The reasons come from PRs.
   settings, so on the hosted server it is never the caller.
 - `tests/analytics/test_privacy.py` records at `track_event` and cannot see
   the common block; `tests/analytics/test_client_build_event.py` covers it.
+- A failed `write` carried no tool props before OPIK-9266. A series of writes
+  grouped by `operation` or `dry_run` without `success = true` gains the failed
+  rows from that release on.
+- A code added to an operation's `failure_modes` is a new `refusal_code` value;
+  `test_the_declared_refusal_codes_are_the_ones_bi_knows` fails until it is
+  listed.
 
 ## Proven by
 
@@ -167,11 +197,22 @@ No ADR covers analytics. The reasons come from PRs.
   `tests/analytics/test_server_startup.py`, `tests/analytics/test_subprocess.py`.
 - No canary string or raw token reaches an event or Sentry:
   `tests/analytics/test_privacy.py`, `tests/analytics/test_auth_rejected.py`.
+- A failed write's operation and refusal code, and an undeclared code or an
+  unknown operation sent as `other`: `tests/analytics/test_privacy.py`
+  (`test_a_refused_write_records_its_operation_and_the_refusal_code`,
+  `test_a_refusal_records_the_code_of_its_first_issue`,
+  `test_a_refusal_code_the_operation_does_not_declare_is_other`,
+  `test_a_failed_write_with_an_unknown_operation_records_other`). The declared
+  codes: `tests/analytics/test_events.py`
+  (`test_the_declared_refusal_codes_are_the_ones_bi_knows`,
+  `test_every_code_a_write_refusal_names_is_declared_by_an_operation`). A dashboard
+  write's facts: `tests/writes/test_dashboard_facts.py`.
 - Sentry setup, scope and cap: `tests/server/test_error_tracking.py`.
 - Telemetry is off for the test process: `tests/repo/test_telemetry_disabled_in_tests.py`.
 
 ## Log
 
+- 2026-12-18: a failed write keeps its operation and call props and a refused one adds `refusal_code`; an accepted dashboard write reports its scope and bucketed counts (OPIK-9266).
 - 2026-10-06: self-hosted Comet API keys resolve to a login as on cloud, so self-hosted users can be counted (OPIK-8562).
 - 2026-09-21: list events carry `empty` and `source_defaulted`, so empty answers can be counted (#192).
 - 2026-08-25: `install_id_kind` and `identity_lookup`, so hosted identity failures can be counted (#169).

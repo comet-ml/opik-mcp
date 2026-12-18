@@ -114,6 +114,10 @@ ConfirmFn = Callable[
 #: What a preview cannot show, when it cannot show it.
 DryRunNoteFn = Callable[["WriteOperation", list[BaseModel], object], str | None]
 
+#: What a write the backend accepted did, as analytics properties: allowlisted
+#: values, buckets and booleans only, never a name, an id or text from the call.
+FactsFn = Callable[[list[BaseModel], object], dict[str, str]]
+
 
 def refuse(op: WriteOperation, field: str, message: str, code: str) -> ValidationFailedError:
     """A ``validation_failed`` for a precondition the payload cannot express.

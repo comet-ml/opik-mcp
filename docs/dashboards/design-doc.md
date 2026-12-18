@@ -390,6 +390,18 @@ A section's layout is the UI's six-column grid.
   minimum size (react-grid-layout adds a child it has no item for at the
   bottom, and the editor's `normalizeLayout` sizes it).
 
+### Analytics
+
+An accepted `dashboard.create` or `dashboard.update` adds to its `tool_called`
+event the dashboard's scope and, as count buckets, the sections and widgets it
+added, the widgets it changed and removed, and the widgets added per built-in
+type. An update is counted from what it sent to Opik, so a widget removed with
+its section counts, and a named widget counts as changed only when its
+section, size, title, subtitle or config differ, or its place when the call
+set a position. A refused
+write carries its refusal code, as every write does
+([analytics](../analytics/design-doc.md)).
+
 ### What it costs
 
 - The surface grows only by the entity and operation names and a clause each
@@ -437,7 +449,7 @@ names no tool, so the same text can serve another host.
   built-in types; `widgets.py` turns a widget config into what the UI stores,
   checks the editors' rules and collects what it names; `base.py` holds the
   config's JSON type and the one refusal; `wording.py` holds the custom-widget
-  sentence.
+  sentence; `facts.py` holds the analytics properties of a write.
 - The config's age (current, older, unknown, not an object) is one rule in
   `read_list/entities/dashboard/structure.py`, used by the read and the write.
 - `prepare_fn` reads the dashboard and computes the new config, and returns
@@ -499,9 +511,11 @@ names no tool, so the same text can serve another host.
   scored by `scripts/skills_trigger_eval.py`, which is run by hand (it needs a
   judge key) and not in CI.
 - Against a real Opik: `tests/live/test_dashboards.py`.
+- The analytics properties of a dashboard write: `tests/writes/test_dashboard_facts.py`.
 
 ## Log
 
+- 2026-12-18: a dashboard write reports its scope and bucketed counts to analytics (OPIK-9266).
 - 2026-12-17: shared groundwork: a name search's candidate can carry `fetch_args` for the fetch, a name search can take the caller's project, and `prepare_fn` can hand any object to the later hooks (OPIK-9266).
 - 2026-12-17: dashboards readable and listable, by id, link or name, for workspaces and projects, so an agent can find and inspect them (OPIK-9266).
 - 2026-12-17: `dashboard.create` and `dashboard.update` with sections and layout, placed as the Opik UI places them, so an agent can build a dashboard's structure without the UI (OPIK-9266).

@@ -191,6 +191,225 @@ async def test_write_props_emits_dry_run_flag(
 
 
 @pytest.mark.anyio
+async def test_write_props_carry_the_facts_of_the_write_that_returned(
+    recorder: _Recorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from opik_mcp.server.tools.write import write
+
+    monkeypatch.setattr(
+        "opik_mcp.server.tools.write.run_write",
+        lambda **_kw: _noop_coroutine_result({"ok": True, "operation": "dashboard.create"}),
+    )
+    monkeypatch.setattr(
+        "opik_mcp.server.tools.write.write_facts",
+        lambda: {"dashboard_scope": "project", "widgets_added_bucket": "1-10"},
+    )
+
+    await write(operation="dashboard.create", data={"name": FORBIDDEN[4]})
+    _assert_no_leak(recorder.events)
+    props = _tool_called(recorder.events)
+    assert props["dashboard_scope"] == "project"
+    assert props["widgets_added_bucket"] == "1-10"
+
+
+@pytest.mark.anyio
+async def test_a_refused_write_records_its_operation_and_the_refusal_code(
+    recorder: _Recorder,
+) -> None:
+    from mcp.server.fastmcp.exceptions import ToolError
+
+    from opik_mcp.server.tools.write import write
+
+    with pytest.raises(ToolError):
+        await write(
+            operation="dashboard.update",
+            data={
+                "id": "00000000-0000-4000-8000-000000000001",
+                "widgets": [
+                    {"type": "view", "title": FORBIDDEN[4], "config": {"html": FORBIDDEN[8]}}
+                ],
+            },
+        )
+    _assert_no_leak(recorder.events)
+    props = _tool_called(recorder.events)
+    assert props["success"] == "false"
+    assert props["operation"] == "dashboard.update"
+    assert props["refusal_code"] == "custom_widget_content"
+    assert props["dry_run"] == "false"
+    assert "dashboard_scope" not in props
+
+
+@pytest.mark.parametrize(
+    ("data", "code"),
+    [
+        ({"target": "trace", "target_id": "00000000-0000-0000-0000-000000000001"}, "missing"),
+        (
+            {
+                "target": "trace",
+                "target_id": "00000000-0000-0000-0000-000000000001",
+                "text": 12345,
+            },
+            "string_type",
+        ),
+        ({"target": "trace", "target_id": FORBIDDEN[8], "text": "x"}, "target_id_not_uuid"),
+    ],
+)
+@pytest.mark.anyio
+async def test_a_refusal_records_the_code_of_its_first_issue(
+    recorder: _Recorder, data: dict[str, object], code: str
+) -> None:
+    from mcp.server.fastmcp.exceptions import ToolError
+
+    from opik_mcp.server.tools.write import write
+
+    with pytest.raises(ToolError):
+        await write(operation="comment.create", data=data)
+    _assert_no_leak(recorder.events)
+    assert _tool_called(recorder.events)["refusal_code"] == code
+
+
+@pytest.mark.parametrize(
+    ("operation", "data", "code"),
+    [
+        (
+            "trace.update",
+            {"id": PROJECT_1, "tags": ["a"], "tags_to_add": ["b"]},
+            "combined_tag_modes",
+        ),
+        (
+            "annotation_queue.update",
+            {"id": PROJECT_1, "annotator_view": {"html": "<p>x</p>", "summary": "a\nb"}},
+            "summary_multiline",
+        ),
+        (
+            "trace.update",
+            {"id": PROJECT_1, "project_name": "p", "project_id": PROJECT_1},
+            "project_xor",
+        ),
+        (
+            "score.create",
+            {"target": "thread", "target_id": "t-1", "name": "n", "value": 0.5},
+            "thread_project_missing",
+        ),
+    ],
+)
+@pytest.mark.anyio
+async def test_a_rule_of_the_models_own_records_its_code(
+    recorder: _Recorder, operation: str, data: dict[str, object], code: str
+) -> None:
+    from mcp.server.fastmcp.exceptions import ToolError
+
+    from opik_mcp.server.tools.write import write
+
+    with pytest.raises(ToolError):
+        await write(operation=operation, data=data, dry_run=True)
+    assert _tool_called(recorder.events)["refusal_code"] == code
+
+
+@pytest.mark.anyio
+async def test_a_refusal_with_several_issues_records_the_first_code(
+    recorder: _Recorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from opik_mcp.server.tools.write import write
+    from opik_mcp.writes import ValidationFailedError, ValidationIssue
+
+    async def refused(**_kw: object) -> dict[str, object]:
+        issues = [ValidationIssue("text", "", "missing"), ValidationIssue("x", "", "uuid_parsing")]
+        raise ValidationFailedError.build("comment.create", issues, example={})
+
+    monkeypatch.setattr("opik_mcp.server.tools.write.run_write", refused)
+
+    with pytest.raises(ValidationFailedError):
+        await write(operation="comment.create", data={"text": "x"})
+    assert _tool_called(recorder.events)["refusal_code"] == "missing"
+
+
+@pytest.mark.anyio
+async def test_a_batch_over_the_limit_records_its_code_and_size_bucket(
+    recorder: _Recorder,
+) -> None:
+    from mcp.server.fastmcp.exceptions import ToolError
+
+    from opik_mcp.server.tools.write import write
+    from opik_mcp.writes.registry import BATCH_LIMIT
+
+    with pytest.raises(ToolError):
+        await write(operation="trace.create", data=[{"name": "t"}] * (BATCH_LIMIT + 1))
+    props = _tool_called(recorder.events)
+    assert props["refusal_code"] == "batch_too_large"
+    assert props["is_batch"] == "true"
+    assert props["batch_size_bucket"] == ">1000"
+
+
+def test_write_props_for_a_failed_call_carry_no_facts(monkeypatch: pytest.MonkeyPatch) -> None:
+    from opik_mcp.server.tools.write import _write_props
+
+    monkeypatch.setattr(
+        "opik_mcp.server.tools.write.write_facts", lambda: {"dashboard_scope": "project"}
+    )
+
+    assert "dashboard_scope" not in _write_props(None, {"operation": "dashboard.create"})
+
+
+@pytest.mark.anyio
+async def test_a_refusal_code_the_operation_does_not_declare_is_other(
+    recorder: _Recorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from opik_mcp.server.tools.write import write
+    from opik_mcp.writes import ValidationFailedError, ValidationIssue
+
+    async def refused(**_kw: object) -> dict[str, object]:
+        raise ValidationFailedError.build(
+            "comment.create", [ValidationIssue("text", "", FORBIDDEN[8])], example={}
+        )
+
+    monkeypatch.setattr("opik_mcp.server.tools.write.run_write", refused)
+
+    with pytest.raises(ValidationFailedError):
+        await write(operation="comment.create", data={"text": "x"})
+    _assert_no_leak(recorder.events)
+    assert _tool_called(recorder.events)["refusal_code"] == "other"
+
+
+@pytest.mark.anyio
+async def test_a_failed_write_with_an_unknown_operation_records_other(
+    recorder: _Recorder,
+) -> None:
+    from mcp.server.fastmcp.exceptions import ToolError
+
+    from opik_mcp.server.tools.write import write
+
+    with pytest.raises(ToolError):
+        await write(operation=FORBIDDEN[8], data={"text": "x"})
+    _assert_no_leak(recorder.events)
+    props = _tool_called(recorder.events)
+    assert props["operation"] == "other"
+    assert "refusal_code" not in props
+
+
+@pytest.mark.anyio
+async def test_a_write_that_fails_outside_validation_still_records_its_operation(
+    recorder: _Recorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+
+    from opik_mcp.server.tools.write import write
+
+    async def unreachable(**_kw: object) -> dict[str, object]:
+        raise httpx.ConnectError(FORBIDDEN[1])
+
+    monkeypatch.setattr("opik_mcp.server.tools.write.run_write", unreachable)
+
+    with pytest.raises(httpx.ConnectError):
+        await write(operation="trace.create", data=[{"name": "t"}, {"name": "u"}])
+    _assert_no_leak(recorder.events)
+    props = _tool_called(recorder.events)
+    assert props["operation"] == "trace.create"
+    assert props["is_batch"] == "true"
+    assert "refusal_code" not in props
+
+
+@pytest.mark.anyio
 async def test_schema_props_emits_only_operation(
     recorder: _Recorder, monkeypatch: pytest.MonkeyPatch
 ) -> None:

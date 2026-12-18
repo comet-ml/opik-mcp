@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Annotated, Any, Literal
 
 from mcp.server.fastmcp import Context, FastMCP
@@ -58,7 +59,7 @@ def _list_props(_result: Any, kwargs: dict[str, Any]) -> dict[str, str]:
     }
 
 
-def _list_failure_props(cause: BaseException) -> dict[str, str]:
+def _list_failure_props(cause: BaseException, _kwargs: Mapping[str, object]) -> dict[str, str]:
     """``oql_reject=<field>:<operator>`` for a refused filter, so a dashboard
     can count which filters agents get wrong; ``exception_type`` alone says
     only which kind of mistake. Bounded by ``OQLError.reject_shape``: fixed

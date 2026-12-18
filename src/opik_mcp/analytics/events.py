@@ -254,6 +254,9 @@ HostLlmFamily = Literal[
     "unknown",
 ]
 
+# ``dashboard_scope``: which kind of dashboard a dashboard write made or changed.
+DashboardScope = Literal["workspace", "project"]
+
 # ``reason``: shutdown classification. See ``__main__._emit_server_shutdown``
 # call sites in ``main()``.
 ShutdownReason = Literal[
