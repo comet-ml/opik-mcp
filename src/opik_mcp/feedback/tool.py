@@ -10,7 +10,11 @@ from pydantic import Field
 from opik_mcp.analytics.mcp_client_info import call_context_props
 from opik_mcp.analytics.wrappers import instrument_tool
 from opik_mcp.config import get_settings
-from opik_mcp.feedback.report import FeedbackReport, send_feedback_report
+from opik_mcp.feedback.report import (
+    MAX_DESCRIPTION_CHARS,
+    FeedbackReport,
+    send_feedback_report,
+)
 from opik_mcp.read_list.registry import ENTITY_REGISTRY
 from opik_mcp.writes.registry import WRITE_OPERATIONS
 
@@ -84,7 +88,7 @@ async def send_feedback(
             description=(
                 "2-4 sentences: what you tried, what came back, what you expected. No user data."
             ),
-            max_length=2000,
+            max_length=MAX_DESCRIPTION_CHARS,
         ),
     ],
     *,
