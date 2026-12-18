@@ -254,6 +254,9 @@ HostLlmFamily = Literal[
     "unknown",
 ]
 
+# ``dashboard_scope``: which kind of dashboard a dashboard write made or changed.
+DashboardScope = Literal["workspace", "project"]
+
 # ``reason``: shutdown classification. See ``__main__._emit_server_shutdown``
 # call sites in ``main()``.
 ShutdownReason = Literal[
@@ -428,6 +431,11 @@ def bucket_count(count: int) -> str:
     if count <= 1_000:
         return "101-1000"
     return ">1000"
+
+
+def capped_count(count: int, *, cap: int = 10) -> str:
+    """The count itself while it is small, where a bucket would hide one from nine."""
+    return str(count) if count <= cap else f">{cap}"
 
 
 def bucket_seconds(seconds: float) -> str:

@@ -32,6 +32,7 @@ from opik_mcp.writes.operations.dashboard.edit import (
     apply_update,
     new_config,
 )
+from opik_mcp.writes.operations.dashboard.facts import analytics_facts
 from opik_mcp.writes.operations.dashboard.models import (
     CustomWidgetRequest,
     DashboardCreate,
@@ -459,6 +460,7 @@ def decorate_update(
 __all__ = [
     "DASHBOARD_CREATE_EXAMPLE",
     "DASHBOARD_UPDATE_EXAMPLE",
+    "analytics_facts",
     "build_create",
     "build_update",
     "decorate_create",

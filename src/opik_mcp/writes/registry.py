@@ -46,6 +46,7 @@ from opik_mcp.writes.wire import (
     ConfirmFn,
     DecorateFn,
     DryRunNoteFn,
+    FactsFn,
     PrepareFn,
     RetryFn,
     ValidateFn,
@@ -106,6 +107,9 @@ class WriteOperation:
     read-back shows: a created record's id from ``Location``, or a field the
     backend dropped (one that ignores unknown fields answers 2xx anyway). An
     error it raises is logged and dropped, never the write's result."""
+    facts_fn: FactsFn | None = None
+    """Analytics properties of a write the backend accepted, beyond the ones
+    every write sends. An error it raises is logged and dropped."""
 
 
 # Internal mutable map, frozen via ``MappingProxyType`` before export so
@@ -126,6 +130,7 @@ _REGISTRY: dict[str, WriteOperation] = {
             "Log a single trace (or a batch). Sets up the parent for spans/scores/comments."
         ),
         example=observability.TRACE_CREATE_EXAMPLE,
+        failure_modes=("combined_tag_modes", "project_xor"),
     ),
     "trace.update": WriteOperation(
         name="trace.update",
@@ -139,6 +144,7 @@ _REGISTRY: dict[str, WriteOperation] = {
         batch_endpoint="/v1/private/traces/batch",
         description="Finalize or amend an existing trace by id.",
         example=observability.TRACE_UPDATE_EXAMPLE,
+        failure_modes=("combined_tag_modes", "project_xor"),
     ),
     "span.create": WriteOperation(
         name="span.create",
@@ -153,6 +159,7 @@ _REGISTRY: dict[str, WriteOperation] = {
         parent_id_fields=("trace_id",),
         description="Log a single span on an existing trace (or a batch).",
         example=observability.SPAN_CREATE_EXAMPLE,
+        failure_modes=("combined_tag_modes", "project_xor"),
     ),
     "score.create": WriteOperation(
         name="score.create",
@@ -170,7 +177,12 @@ _REGISTRY: dict[str, WriteOperation] = {
         parent_id_fields=("target", "target_id"),
         description="Attach a numeric feedback score to a trace, span, or thread.",
         example=observability.SCORE_CREATE_EXAMPLE,
-        failure_modes=("thread_requires_batch", "heterogeneous_targets"),
+        failure_modes=(
+            "thread_requires_batch",
+            "heterogeneous_targets",
+            "target_id_not_uuid",
+            "thread_project_missing",
+        ),
     ),
     "comment.create": WriteOperation(
         name="comment.create",
@@ -186,6 +198,11 @@ _REGISTRY: dict[str, WriteOperation] = {
         parent_id_fields=("target", "target_id"),
         description="Attach a free-text comment to a trace, span, or thread.",
         example=observability.COMMENT_CREATE_EXAMPLE,
+        failure_modes=(
+            "target_id_not_uuid",
+            "thread_not_found",
+            "thread_project_missing",
+        ),
     ),
     "prompt_version.save": WriteOperation(
         name="prompt_version.save",
@@ -424,7 +441,12 @@ _REGISTRY: dict[str, WriteOperation] = {
             "automation routes matching items in."
         ),
         example=annotation_queue.ANNOTATION_QUEUE_CREATE_EXAMPLE,
-        failure_modes=("project_scope_missing", "filters_invalid", "automation_unsupported"),
+        failure_modes=(
+            "project_scope_missing",
+            "filters_invalid",
+            "automation_unsupported",
+            "summary_multiline",
+        ),
     ),
     "annotation_queue.update": WriteOperation(
         name="annotation_queue.update",
@@ -452,6 +474,7 @@ _REGISTRY: dict[str, WriteOperation] = {
             "filters_invalid",
             "automation_unsupported",
             "automation_missing",
+            "summary_multiline",
         ),
     ),
     "dashboard.create": WriteOperation(
@@ -460,6 +483,7 @@ _REGISTRY: dict[str, WriteOperation] = {
         prepare_fn=dashboard.prepare_create,
         build_fn=dashboard.build_create,
         decorate_fn=dashboard.decorate_create,
+        facts_fn=dashboard.analytics_facts,
         dry_run_note_fn=dashboard.dry_run_note,
         pydantic_model=dashboard.models.DashboardCreate,
         endpoint="/v1/private/dashboards",
@@ -511,6 +535,7 @@ _REGISTRY: dict[str, WriteOperation] = {
         prepare_fn=dashboard.prepare_update,
         build_fn=dashboard.build_update,
         decorate_fn=dashboard.decorate_update,
+        facts_fn=dashboard.analytics_facts,
         dry_run_note_fn=dashboard.dry_run_note,
         pydantic_model=dashboard.models.DashboardUpdate,
         endpoint="/v1/private/dashboards/{id}",

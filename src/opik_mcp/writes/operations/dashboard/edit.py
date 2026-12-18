@@ -59,6 +59,8 @@ class EditResult:
     """Per widget id, the config fields a new metric or run pick reset, as the editor does."""
     notes: list[str] = field(default_factory=list)
     """What the call asked for that took effect differently; never a change by itself."""
+    before: Mapping[str, object] = field(default_factory=dict)
+    """The config an update started from."""
 
     def note_waiting_breakdown(
         self,
@@ -882,7 +884,7 @@ def apply_update(
     """The config this update makes of ``config``, resolved against the state the call ends in,
     or ``EditRefused``."""
     board = _Board(config)
-    result = EditResult(config=board.config)
+    result = EditResult(config=board.config, before=config)
     update = _sections_by_id(board, update)
     removed_sections, _ = _resolve(board, update)
     _remove_widgets(board, list(update.remove_widgets or []), result)
