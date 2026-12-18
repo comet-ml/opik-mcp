@@ -11,7 +11,10 @@ from mcp.server.fastmcp import FastMCP
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import CallToolResult, TextContent
 
+from opik_mcp.feedback.report import MAX_DESCRIPTION_CHARS, REPORTS_PER_WINDOW
 from opik_mcp.feedback.tool import ToolName
+from opik_mcp.identity.context import inbound_authorization
+from opik_mcp.identity.store import ResolvedIdentity, remember_identity
 from tests.feedback.build import API_KEY, FakeEndpoint, build_feedback_server, fake_endpoint
 
 GOOD = (
@@ -144,3 +147,63 @@ async def test_the_tool_argument_names_every_other_tool(server: FastMCP[object])
         "ToolName in src/opik_mcp/feedback/tool.py must list every other "
         f"tool and 'none'; tools/list sends {others}."
     )
+
+
+@pytest.mark.anyio
+async def test_links_images_and_html_reach_the_team_as_plain_words(
+    server: FastMCP[object], endpoint: FakeEndpoint
+) -> None:
+    description = (
+        "read failed ![x](https://img.example/a.png) see [the docs](https://docs.example/x) "
+        "<script>alert(1)</script> <https://evil.example|click> www.example.org @channel "
+        "<!here> <!channel> <@U0123ABCD> !everyone"
+    )
+    [result] = await _send(server, _arguments(description))
+
+    assert not result.isError, _text(result)
+    [sent] = endpoint.feedback_properties()
+    flattened = sent["description"]
+    for rendered in ("](", "<", ">", "https://", "www.example"):
+        assert rendered not in flattened, f"{rendered!r} survived in {flattened!r}"
+    for rendered in ("@channel", "!here", "@U0", "!everyone"):
+        assert rendered not in flattened, f"{rendered!r} survived in {flattened!r}"
+    assert "the docs" in flattened
+
+
+@pytest.mark.anyio
+async def test_a_caller_past_the_hourly_limit_is_refused_and_nothing_is_sent(
+    server: FastMCP[object], endpoint: FakeEndpoint
+) -> None:
+    results = await _send(server, *[_arguments() for _ in range(REPORTS_PER_WINDOW + 1)])
+
+    assert [result.isError for result in results] == [False] * REPORTS_PER_WINDOW + [True]
+    assert len(endpoint.feedback_properties()) == REPORTS_PER_WINDOW
+
+
+@pytest.mark.anyio
+async def test_a_description_over_the_limit_is_refused_and_nothing_is_sent(
+    server: FastMCP[object], endpoint: FakeEndpoint
+) -> None:
+    [result] = await _send(server, _arguments("x" * (MAX_DESCRIPTION_CHARS + 1)))
+
+    assert result.isError, _text(result)
+    assert endpoint.feedback_properties() == []
+
+
+@pytest.mark.anyio
+async def test_one_user_shares_the_hourly_limit_across_credentials(
+    server: FastMCP[object], endpoint: FakeEndpoint
+) -> None:
+    user = ResolvedIdentity(user_name="someone", workspace_name=None, workspace_id=None)
+    for credential in ("Bearer first-token", "Bearer refreshed-token"):
+        remember_identity(credential, user)
+    token = inbound_authorization.set("Bearer first-token")
+    try:
+        await _send(server, *[_arguments() for _ in range(REPORTS_PER_WINDOW)])
+        inbound_authorization.set("Bearer refreshed-token")
+        [result] = await _send(server, _arguments())
+    finally:
+        inbound_authorization.reset(token)
+
+    assert result.isError, _text(result)
+    assert len(endpoint.feedback_properties()) == REPORTS_PER_WINDOW
