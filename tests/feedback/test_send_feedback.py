@@ -207,3 +207,26 @@ async def test_one_user_shares_the_hourly_limit_across_credentials(
 
     assert result.isError, _text(result)
     assert len(endpoint.feedback_properties()) == REPORTS_PER_WINDOW
+
+
+@pytest.mark.anyio
+async def test_a_bare_domain_reaches_the_team_unlinked(
+    server: FastMCP[object], endpoint: FakeEndpoint
+) -> None:
+    [result] = await _send(server, _arguments("log in at evil-site.com/login or www.example.org"))
+
+    assert not result.isError, _text(result)
+    [sent] = endpoint.feedback_properties()
+    assert sent["description"] == "log in at evil-site[.]com/login or www[.]example[.]org"
+
+
+@pytest.mark.anyio
+async def test_zero_width_and_bidi_characters_are_removed(
+    server: FastMCP[object], endpoint: FakeEndpoint
+) -> None:
+    hidden = "".join(chr(c) for c in (0x200B, 0x200F, 0x202E, 0x2060, 0x2066, 0xFEFF))
+    [result] = await _send(server, _arguments(f"read{hidden} failed"))
+
+    assert not result.isError, _text(result)
+    [sent] = endpoint.feedback_properties()
+    assert sent["description"] == "read failed"

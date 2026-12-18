@@ -98,6 +98,10 @@ _MARKDOWN_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
 _ANGLE_TAG = re.compile(r"<[^<>]*>")
 _URL_SCHEME = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*):/+")
 _WWW = re.compile(r"(?i)\bwww\.")
+# Slack links a bare domain too; the lookahead leaves each label free to match next.
+_DOMAIN_DOT = re.compile(r"(?i)\b([a-z0-9-]+)\.(?=[a-z]{2,63}\b)")
+# Zero-width and bidi format characters, which hide or reorder what a reader sees.
+_INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
 _BROADCAST = re.compile(r"(?i)[@!](channel|here|everyone)\b")
 _MARKUP_CHARS = str.maketrans({"<": "(", ">": ")", "&": "+", "`": "'", "|": "/"})
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
@@ -105,11 +109,12 @@ _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 def plain_text(text: str) -> str:
     """``text`` with nothing a renderer would turn into a link, an image or markup."""
-    text = _CONTROL.sub("", text[:MAX_DESCRIPTION_CHARS])
+    text = _INVISIBLE.sub("", _CONTROL.sub("", text[:MAX_DESCRIPTION_CHARS]))
     text = _MARKDOWN_LINK.sub(r"\1", text)
     text = _ANGLE_TAG.sub("", text)
     text = _URL_SCHEME.sub(r"\1[:]//", text)
     text = _WWW.sub("www[.]", text)
+    text = _DOMAIN_DOT.sub(r"\1[.]", text)
     text = _BROADCAST.sub(r"\1", text)
     return text.translate(_MARKUP_CHARS)
 
