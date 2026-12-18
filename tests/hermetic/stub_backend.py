@@ -205,6 +205,8 @@ class StubBackend:
     oauth_workspace: str = "stub-oauth-workspace"
     #: What the API-key check route answers a key not in ``dead_bearers``.
     auth_check_status: int = 200
+    #: Its body; bytes are sent raw, as a firewall in front of Opik would.
+    auth_check_body: object = None
 
     port: int = 0
     _httpd: ThreadingHTTPServer | None = None
@@ -265,6 +267,9 @@ class StubBackend:
         headers: dict[str, str] | None = None,
     ) -> tuple[int, object]:
         query = query or {}
+        if path == "/v1/private/auth/workspace" and not (headers or {}).get("comet-workspace"):
+            # RemoteAuthService refuses a missing workspace before it checks the key.
+            return 403, {"code": 403, "message": "Workspace name should be provided"}
         if _bearer(headers or {}) in self.dead_bearers:
             # opik-backend's AuthFilter, which runs before any resource.
             return 401, {"code": 401, "message": "User not allowed to access workspace"}
@@ -277,6 +282,8 @@ class StubBackend:
         if not self.has_agent_insights_api and path.startswith("/v1/private/agent-insights/"):
             return 404, {"code": 404, "message": "HTTP 404 Not Found"}
         if method == "GET" and path == "/v1/private/auth/workspace":
+            if self.auth_check_body is not None:
+                return self.auth_check_status, self.auth_check_body
             return self.auth_check_status, {"workspaceName": self.oauth_workspace}
         if method == "POST" and path == "/opik/auth-oauth":
             return 200, load("oauth_introspection", workspace=self.oauth_workspace)
@@ -515,10 +522,14 @@ def _handler_for(stub: StubBackend) -> type[BaseHTTPRequestHandler]:
             status, payload = stub.answer(method, path, as_object, query, headers)
             # A 201 or a 204 from opik-backend carries no body, and the server
             # reads an empty one differently from ``null``.
-            encoded = b"" if payload is None else json.dumps(payload).encode()
+            is_raw = isinstance(payload, bytes)
+            if isinstance(payload, bytes):
+                encoded = payload
+            else:
+                encoded = b"" if payload is None else json.dumps(payload).encode()
             self.send_response(status)
             if encoded:
-                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Type", "text/html" if is_raw else "application/json")
             self.send_header("Content-Length", str(len(encoded)))
             self.end_headers()
             self.wfile.write(encoded)

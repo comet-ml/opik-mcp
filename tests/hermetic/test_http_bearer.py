@@ -129,6 +129,40 @@ async def test_only_a_backend_failure_lets_an_unchecked_key_through(
 
 
 @pytest.mark.anyio
+async def test_a_key_sent_without_a_workspace_is_still_checked(
+    server: HttpServer, backend: StubBackend
+) -> None:
+    """opik-backend answers a missing workspace with 403 before it looks at the key."""
+    backend.dead_bearers.add("no-workspace-key")
+    response = await post_initialize(server, headers={"Authorization": "Bearer no-workspace-key"})
+
+    assert response.status_code == 401, response.text
+    (check,) = backend.requests
+    assert check.headers.get("comet-workspace") == "default"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("check_body", "served_status"),
+    [
+        (b"<html><body>Request blocked</body></html>", 401),
+        (b"", 401),
+        ({"code": 403, "message": "User is not allowed to access workspace"}, 200),
+    ],
+    ids=["firewall-page", "empty", "backend-error"],
+)
+async def test_only_the_backends_own_403_counts_as_a_real_key(
+    server: HttpServer, backend: StubBackend, check_body: object, served_status: int
+) -> None:
+    backend.auth_check_status = 403
+    backend.auth_check_body = check_body
+    key = f"forbidden-key-{served_status}-{type(check_body).__name__}"
+    response = await post_initialize(server, headers={"Authorization": f"Bearer {key}"})
+
+    assert response.status_code == served_status, response.text
+
+
+@pytest.mark.anyio
 async def test_a_live_oauth_token_is_checked_once_and_forwarded(
     server: HttpServer, backend: StubBackend
 ) -> None:

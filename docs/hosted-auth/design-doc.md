@@ -39,8 +39,11 @@ question in [runtime](../runtime/design-doc.md#credential-and-workspace).
   app always sends it. A URL under the resource path would hit the auth middleware (#139).
 - An API key opik-backend answers 401 for gets the same 401 `invalid_token`,
   and nothing runs: not `initialize`, not `tools/list`, not any tool. Tools that never call the backend (`send_feedback`,
-  `read_skill`, `schema`) would otherwise answer any string. A 403 (a real key
-  outside the requested workspace) is let through; each data call is refused.
+  `read_skill`, `schema`) would otherwise answer any string. The check sends the
+  workspace data calls will use, since opik-backend answers a missing one with
+  403 before it looks at the key. Its 403 (a real key outside that workspace,
+  as `{"code": 403, "message": …}`) is let through; each data call is refused.
+  A 403 with any other body, such as a firewall page, is a refusal.
   Any other 4xx from the check (a 429, an oversized header) is a refusal too;
   only a 5xx or no answer lets the request through unchecked.
 - `/.well-known/oauth-protected-resource` serves the RFC 9728 document. The
@@ -191,6 +194,7 @@ chart, [tool-surface](../tool-surface/design-doc.md) the instructions and links.
 
 ## Log
 
+- 2026-12-18: the key check always names a workspace, and only opik-backend's own JSON 403 counts as a real key.
 - 2026-12-18: API keys are checked with opik-backend before any tool runs, so tools that never call it are not open to any string.
 - 2026-12-14: `OPIK_MCP_AUTH=none` with request-derived links, for the server packaged with open-source Opik (OPIK-8918).
 - 2026-09-23: the introspected workspace name also feeds UI links; no link when an OAuth caller's workspace is unknown (#201).
