@@ -56,8 +56,7 @@ sort="duration desc"). Field reference: schema("list.trace"). Readable entity \
 types include trace, span, project, experiment, prompt, dataset, thread, \
 agent_insights_issue. Composite reads (trace, prompt, thread, \
 agent_insights_issue) inline their child collections. For many traces, one \
-list('trace', …, fields=['input','output']) beats a read per row; \
-read('trace', id) digs into one trace and costs two rate-limited calls. \
+list('trace', …, fields=['input','output']) beats a read per row. \
 For a thread, pass the thread link/URI or a project_id — \
 read('thread', …) returns the messages list, and list('thread', project_id=…) \
 enumerates a project's threads. For "how is my project doing", start with \
