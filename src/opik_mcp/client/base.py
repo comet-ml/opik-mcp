@@ -40,6 +40,8 @@ _DEFAULT_TIMEOUT: Final = 30.0
 # Ids are UUIDs or percent-encoded text; anything else in a segment is caller
 # input that would change the URL's structure (a scheme, a query, a fragment).
 _PATH_SEGMENT: Final = re.compile(r"[A-Za-z0-9_.~%-]+")
+_CONTROL_CHAR: Final = re.compile(r"[\x00-\x1f\x7f]")
+_MAX_DECODES: Final = 5
 
 
 def uuid_segment(value: object, *, what: str) -> str:
@@ -57,12 +59,23 @@ def uuid_segment(value: object, *, what: str) -> str:
         ) from exc
 
 
+def _fully_decoded(segment: str) -> str | None:
+    """``segment`` percent-decoded until it stops changing; None if it never does."""
+    for _ in range(_MAX_DECODES):
+        decoded = unquote(segment)
+        if decoded == segment:
+            return decoded
+        segment = decoded
+    return None
+
+
 def _checked_url(base_url: str, path: str) -> str:
     """``base_url + path``, refused when a segment could reach another endpoint.
 
     Every path is built by interpolating ids into a template, so this is the
-    one place that sees each of them. Dot-segments are refused decoded too: a
-    proxy in front of Opik may decode ``%2e%2e`` before it routes.
+    one place that sees each of them. Dot-segments and control characters are
+    refused after every layer of decoding: a proxy in front of Opik may decode
+    ``%2e%2e``, or ``%252e%252e`` twice, before it routes.
     """
     first, *segments = path.split("/")
     if first:
@@ -71,9 +84,12 @@ def _checked_url(base_url: str, path: str) -> str:
         # A few collection routes are declared with a trailing slash.
         segments.pop()
     for segment in segments:
-        decoded_parts = unquote(segment).replace("\\", "/").split("/")
-        if not _PATH_SEGMENT.fullmatch(segment) or any(
-            not part.strip(".") for part in decoded_parts
+        decoded = _fully_decoded(segment)
+        if (
+            decoded is None
+            or not _PATH_SEGMENT.fullmatch(segment)
+            or _CONTROL_CHAR.search(decoded)
+            or any(not part.strip(".") for part in decoded.replace("\\", "/").split("/"))
         ):
             raise UnsafePathError(
                 f"{segment[:80]!r} is not a valid id. Pass the record's UUID, or its name "
