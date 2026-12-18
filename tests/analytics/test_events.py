@@ -34,6 +34,12 @@ def test_bucket_text_len_thresholds() -> None:
     assert bucket_text_len("a" * 1000) == ">1000"
 
 
+def test_capped_count_is_the_number_up_to_its_cap() -> None:
+    from opik_mcp.analytics.events import capped_count
+
+    assert [capped_count(n) for n in (0, 1, 9, 10, 11, 5000)] == ["0", "1", "9", "10", ">10", ">10"]
+
+
 def test_bucket_count_thresholds() -> None:
     assert bucket_count(0) == "0"
     assert bucket_count(1) == "1-10"
@@ -408,8 +414,8 @@ def test_dashboard_facts_carry_one_bucket_per_built_in_widget_type() -> None:
         [DashboardCreate.model_validate({"name": "Board", "workspace": True})], None
     )
 
-    assert {key for key in facts if key.endswith("_widgets_added_bucket")} == {
-        f"{widget_type}_widgets_added_bucket" for widget_type in BUILT_IN_TYPES
+    assert {key for key in facts if key.endswith("_widgets_added_count")} == {
+        f"{widget_type}_widgets_added_count" for widget_type in BUILT_IN_TYPES
     }
 
 

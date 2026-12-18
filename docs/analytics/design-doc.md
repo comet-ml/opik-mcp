@@ -63,9 +63,11 @@ process serves one connection, so there it means once per process.
   `other`.
 - A write the backend accepted adds what its operation reports through
   `facts_fn`. `dashboard.create` and `dashboard.update` report
-  `dashboard_scope` (`workspace` or `project`) and, as count buckets,
-  `sections_added_bucket`, `widgets_added_bucket`, `widgets_changed_bucket`,
-  `widgets_removed_bucket` and one `<type>_widgets_added_bucket` per built-in
+  `dashboard_scope` (`workspace` or `project`), `details_changed` (an update
+  that changed the name or description) and counts, each the number itself up
+  to 10 and `>10` above: `sections_added_count`, `sections_renamed_count`,
+  `sections_removed_count`, `widgets_added_count`, `widgets_changed_count`,
+  `widgets_removed_count` and one `<type>_widgets_added_count` per built-in
   widget type (`src/opik_mcp/writes/operations/dashboard/facts.py`). An update
   is counted from the config it started from and the one it sent: a widget
   removed with its section counts as removed, and a named widget counts as
@@ -80,7 +82,8 @@ process serves one connection, so there it means once per process.
   `test_a_refused_filter_records_its_field_and_operator_and_no_value` in
   `tests/analytics/test_privacy.py`.
 - Every property is a boolean string, an allowlisted value, a bucket, an
-  integer as a string (`duration_ms`, `http_status`, list `page` and `size`),
+  integer as a string (`duration_ms`, `http_status`, list `page` and `size`,
+  a dashboard write's counts up to 10),
   an exception class name or a SHA-256 digest. The exceptions are the
   workspace fields and `user_id`.
   Free text, paths, argument values, filter values, exception messages and
@@ -135,7 +138,7 @@ To add a property:
    test in `tests/analytics/test_events.py` that it matches the classifier.
 3. Assert its output and a canary in `tests/analytics/test_privacy.py`, as
    `test_read_props_buckets_id_kind_without_leaking` does for `_read_props`.
-4. A new value is a BI schema change (the docstring in `src/opik_mcp/analytics/events.py`). Unverified: whether a new property counts too; say so in the PR for BI to be safe.
+4. A new value of an existing property is a BI schema change (the docstring in `src/opik_mcp/analytics/events.py`): charts that read the property see it. A new property needs no change on the receiving side; it arrives as a new column once the first event carries it.
 
 Boundaries:
 

@@ -393,8 +393,9 @@ A section's layout is the UI's six-column grid.
 ### Analytics
 
 An accepted `dashboard.create` or `dashboard.update` adds to its `tool_called`
-event the dashboard's scope and, as count buckets, the sections and widgets it
-added, the widgets it changed and removed, and the widgets added per built-in
+event the dashboard's scope, whether an update changed the name or
+description, and counts up to 10: the sections it added, renamed and removed,
+the widgets it added, changed and removed, and the widgets added per built-in
 type. An update is counted from what it sent to Opik, so a widget removed with
 its section counts, and a named widget counts as changed only when its
 section, size, title, subtitle or config differ, or its place when the call

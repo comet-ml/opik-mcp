@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 
 from pydantic import BaseModel
 
-from opik_mcp.analytics.events import bucket_count
+from opik_mcp.analytics.events import capped_count
 from opik_mcp.writes.operations.dashboard.base import Json, objects
 from opik_mcp.writes.operations.dashboard.edit import Prepared
 from opik_mcp.writes.operations.dashboard.layout import BUILT_IN_TYPES
@@ -32,16 +32,23 @@ def analytics_facts(items: list[BaseModel], prepared: object) -> dict[str, str]:
         )
     if not (isinstance(item, DashboardUpdate) and isinstance(prepared, Prepared)):
         return {}
+    details_changed = prepared.name is not None or prepared.description is not None
     edit = prepared.edit
     if edit is None:
-        return _facts(scope=prepared.kind)
+        return _facts(scope=prepared.kind, details_changed=details_changed)
     before, after = _widgets(edit.before), _widgets(edit.config)
     stored, kept = Counter(key for key, _ in before), Counter(key for key, _ in after)
     changes = [entry for entry in item.widgets or [] if isinstance(entry, WidgetChange)]
     was, now = _first_copies(before), _first_copies(after)
+    old_titles, new_titles = _section_titles(edit.before), _section_titles(edit.config)
     return _facts(
         scope=prepared.kind,
-        sections_added=len(_section_ids(edit.config) - _section_ids(edit.before)),
+        details_changed=details_changed,
+        sections_added=len(new_titles.keys() - old_titles.keys()),
+        sections_renamed=sum(
+            1 for key, title in new_titles.items() if key in old_titles and old_titles[key] != title
+        ),
+        sections_removed=len(old_titles.keys() - new_titles.keys()),
         added_types=[widget.type for key, widget in after if key not in stored],
         changed=sum(1 for entry in changes if _changed(entry, was, now)),
         removed=sum((stored - kept).values()),
@@ -73,7 +80,10 @@ def _changed(
 def _facts(
     *,
     scope: str,
+    details_changed: bool = False,
     sections_added: int = 0,
+    sections_renamed: int = 0,
+    sections_removed: int = 0,
     added_types: list[object] | None = None,
     changed: int = 0,
     removed: int = 0,
@@ -81,19 +91,22 @@ def _facts(
     types = added_types or []
     return {
         "dashboard_scope": scope,
-        "sections_added_bucket": bucket_count(sections_added),
-        "widgets_added_bucket": bucket_count(len(types)),
-        "widgets_changed_bucket": bucket_count(changed),
-        "widgets_removed_bucket": bucket_count(removed),
+        "details_changed": str(details_changed).lower(),
+        "sections_added_count": capped_count(sections_added),
+        "sections_renamed_count": capped_count(sections_renamed),
+        "sections_removed_count": capped_count(sections_removed),
+        "widgets_added_count": capped_count(len(types)),
+        "widgets_changed_count": capped_count(changed),
+        "widgets_removed_count": capped_count(removed),
         **{
-            f"{widget_type}_widgets_added_bucket": bucket_count(types.count(widget_type))
+            f"{widget_type}_widgets_added_count": capped_count(types.count(widget_type))
             for widget_type in BUILT_IN_TYPES
         },
     }
 
 
-def _section_ids(config: Mapping[str, object]) -> set[object]:
-    return {section.get("id") for section in objects(config.get("sections"))}
+def _section_titles(config: Mapping[str, object]) -> dict[object, object]:
+    return {section.get("id"): section.get("title") for section in objects(config.get("sections"))}
 
 
 def _first_copies(widgets: list[tuple[object, _Widget]]) -> dict[object, _Widget]:

@@ -202,14 +202,14 @@ async def test_write_props_carry_the_facts_of_the_write_that_returned(
     )
     monkeypatch.setattr(
         "opik_mcp.server.tools.write.write_facts",
-        lambda: {"dashboard_scope": "project", "widgets_added_bucket": "1-10"},
+        lambda: {"dashboard_scope": "project", "widgets_added_count": "3"},
     )
 
     await write(operation="dashboard.create", data={"name": FORBIDDEN[4]})
     _assert_no_leak(recorder.events)
     props = _tool_called(recorder.events)
     assert props["dashboard_scope"] == "project"
-    assert props["widgets_added_bucket"] == "1-10"
+    assert props["widgets_added_count"] == "3"
 
 
 @pytest.mark.anyio

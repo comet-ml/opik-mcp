@@ -26,7 +26,7 @@ from opik_mcp.writes.schema_tool import refusal_codes
 TITLE = "Write to Opik"
 
 
-def _write_props(_result: Any, kwargs: dict[str, Any]) -> dict[str, str]:
+def _write_props(result: Any, kwargs: dict[str, Any]) -> dict[str, str]:
     """Analytics labels for the universal write tool.
 
     ``operation`` is the high-cardinality dimension that dashboards key off
@@ -34,7 +34,7 @@ def _write_props(_result: Any, kwargs: dict[str, Any]) -> dict[str, str]:
     label set ADR §4.4 specifies stays useful as Phase 2 grows it.
     """
     props = _call_shape(kwargs)
-    if _result is not None:
+    if result is not None:
         props.update(write_facts())
     return props
 

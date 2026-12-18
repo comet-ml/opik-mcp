@@ -90,11 +90,14 @@ def _serve_create(path: str) -> None:
 
 def _facts(**expected: str) -> Json:
     zeros = {
-        "sections_added_bucket": "0",
-        "widgets_added_bucket": "0",
-        "widgets_changed_bucket": "0",
-        "widgets_removed_bucket": "0",
-        **{f"{widget_type}_widgets_added_bucket": "0" for widget_type in BUILT_IN_TYPES},
+        "details_changed": "false",
+        "sections_added_count": "0",
+        "sections_renamed_count": "0",
+        "sections_removed_count": "0",
+        "widgets_added_count": "0",
+        "widgets_changed_count": "0",
+        "widgets_removed_count": "0",
+        **{f"{widget_type}_widgets_added_count": "0" for widget_type in BUILT_IN_TYPES},
     }
     return {**zeros, **expected}
 
@@ -119,10 +122,10 @@ async def test_a_created_workspace_dashboard_reports_its_scope_sizes_and_widget_
 
     assert write_facts() == _facts(
         dashboard_scope="workspace",
-        sections_added_bucket="1-10",
-        widgets_added_bucket="11-100",
-        text_markdown_widgets_added_bucket="11-100",
-        experiment_leaderboard_widgets_added_bucket="1-10",
+        sections_added_count="2",
+        widgets_added_count=">10",
+        text_markdown_widgets_added_count=">10",
+        experiment_leaderboard_widgets_added_count="1",
     )
     assert CANARY not in json.dumps(write_facts())
 
@@ -139,7 +142,7 @@ async def test_a_created_project_dashboard_without_sections_reports_its_one_defa
 
     await _write("dashboard.create", {"name": "Board", "project_id": PROJECT_ID})
 
-    assert write_facts() == _facts(dashboard_scope="project", sections_added_bucket="1-10")
+    assert write_facts() == _facts(dashboard_scope="project", sections_added_count="1")
 
 
 @pytest.mark.anyio
@@ -154,9 +157,9 @@ async def test_an_update_counts_a_new_widget_apart_from_a_changed_one() -> None:
 
     assert write_facts() == _facts(
         dashboard_scope="workspace",
-        widgets_added_bucket="1-10",
-        widgets_changed_bucket="1-10",
-        text_markdown_widgets_added_bucket="1-10",
+        widgets_added_count="1",
+        widgets_changed_count="1",
+        text_markdown_widgets_added_count="1",
     )
 
 
@@ -167,7 +170,7 @@ async def test_an_update_counts_removed_widgets_and_no_change_for_the_ones_that_
 
     await _write("dashboard.update", {"id": DASHBOARD_ID, "remove_widgets": ["s1-w1", "s1-w2"]})
 
-    assert write_facts() == _facts(dashboard_scope="workspace", widgets_removed_bucket="1-10")
+    assert write_facts() == _facts(dashboard_scope="workspace", widgets_removed_count="2")
 
 
 @pytest.mark.anyio
@@ -177,7 +180,9 @@ async def test_widgets_removed_with_their_section_are_counted() -> None:
 
     await _write("dashboard.update", {"id": DASHBOARD_ID, "remove_sections": ["s2"]})
 
-    assert write_facts() == _facts(dashboard_scope="workspace", widgets_removed_bucket="11-100")
+    assert write_facts() == _facts(
+        dashboard_scope="workspace", sections_removed_count="1", widgets_removed_count=">10"
+    )
 
 
 @pytest.mark.anyio
@@ -186,10 +191,53 @@ async def test_a_renamed_section_is_not_an_added_one() -> None:
     _serve_workspace(_stored())
 
     await _write("dashboard.update", {"id": DASHBOARD_ID, "sections": [{"id": "s1", "title": "B"}]})
-    assert write_facts() == _facts(dashboard_scope="workspace")
+    assert write_facts() == _facts(dashboard_scope="workspace", sections_renamed_count="1")
 
     await _write("dashboard.update", {"id": DASHBOARD_ID, "sections": [{"title": "New"}]})
-    assert write_facts() == _facts(dashboard_scope="workspace", sections_added_bucket="1-10")
+    assert write_facts() == _facts(dashboard_scope="workspace", sections_added_count="1")
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_a_small_count_is_sent_as_it_is_and_a_large_one_capped() -> None:
+    _serve_workspace(_stored(_section("s1", 1)))
+
+    await _write("dashboard.update", {"id": DASHBOARD_ID, "widgets": [_note("A")]})
+    one = write_facts()["widgets_added_count"]
+    await _write(
+        "dashboard.update", {"id": DASHBOARD_ID, "widgets": [_note(f"N{n}") for n in range(9)]}
+    )
+    nine = write_facts()["widgets_added_count"]
+    await _write(
+        "dashboard.update", {"id": DASHBOARD_ID, "widgets": [_note(f"N{n}") for n in range(10)]}
+    )
+    ten = write_facts()["widgets_added_count"]
+
+    assert (one, nine, ten) == ("1", "9", "10")
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_an_update_that_only_changes_sections_or_details_is_not_all_zeros() -> None:
+    _serve_workspace(_stored(_section("s1", 1), _section("s2", 0), _section("s3", 0)))
+
+    await _write(
+        "dashboard.update",
+        {
+            "id": DASHBOARD_ID,
+            "description": "What this shows",
+            "sections": [{"id": "s1", "title": "Renamed"}, {"title": "New"}],
+            "remove_sections": ["s2", "s3"],
+        },
+    )
+
+    assert write_facts() == _facts(
+        dashboard_scope="workspace",
+        details_changed="true",
+        sections_added_count="1",
+        sections_renamed_count="1",
+        sections_removed_count="2",
+    )
 
 
 @pytest.mark.anyio
@@ -201,7 +249,7 @@ async def test_a_change_that_is_already_stored_is_not_counted() -> None:
         "dashboard.update",
         {"id": DASHBOARD_ID, "name": "Other", "widgets": [{"id": "s1-w1", "title": "S1-W1"}]},
     )
-    assert write_facts() == _facts(dashboard_scope="workspace")
+    assert write_facts() == _facts(dashboard_scope="workspace", details_changed="true")
 
     await _write(
         "dashboard.update",
@@ -210,7 +258,7 @@ async def test_a_change_that_is_already_stored_is_not_counted() -> None:
             "widgets": [{"id": "s1-w1", "title": "S1-W1"}, {"id": "s1-w2", "title": "New title"}],
         },
     )
-    assert write_facts() == _facts(dashboard_scope="workspace", widgets_changed_bucket="1-10")
+    assert write_facts() == _facts(dashboard_scope="workspace", widgets_changed_count="1")
 
 
 @pytest.mark.anyio
@@ -225,8 +273,8 @@ async def test_a_stored_change_sent_beside_a_real_one_is_not_counted() -> None:
 
     assert write_facts() == _facts(
         dashboard_scope="workspace",
-        widgets_added_bucket="1-10",
-        text_markdown_widgets_added_bucket="1-10",
+        widgets_added_count="1",
+        text_markdown_widgets_added_count="1",
     )
 
 
@@ -244,7 +292,7 @@ async def test_a_named_widget_that_only_moved_up_after_a_removal_is_not_counted(
         },
     )
 
-    assert write_facts() == _facts(dashboard_scope="workspace", widgets_removed_bucket="1-10")
+    assert write_facts() == _facts(dashboard_scope="workspace", widgets_removed_count="1")
 
 
 @pytest.mark.parametrize(
@@ -265,7 +313,7 @@ async def test_a_resize_and_a_move_each_count_as_a_change(change: Json) -> None:
     )
 
     assert write_facts() == _facts(
-        dashboard_scope="workspace", widgets_changed_bucket="1-10", widgets_removed_bucket="1-10"
+        dashboard_scope="workspace", widgets_changed_count="1", widgets_removed_count="1"
     )
 
 
@@ -282,7 +330,7 @@ async def test_a_new_position_counts_as_a_change() -> None:
         {"id": DASHBOARD_ID, "widgets": [{"id": "s1-w2", "position": {"x": 3, "y": 0}}]},
     )
 
-    assert write_facts() == _facts(dashboard_scope="workspace", widgets_changed_bucket="1-10")
+    assert write_facts() == _facts(dashboard_scope="workspace", widgets_changed_count="1")
 
 
 @pytest.mark.anyio
@@ -296,7 +344,7 @@ async def test_a_stored_layout_entry_with_an_odd_id_does_not_lose_the_facts() ->
         "dashboard.update", {"id": DASHBOARD_ID, "widgets": [{**_note("Added"), "section": "S1"}]}
     )
 
-    assert write_facts()["widgets_added_bucket"] == "1-10"
+    assert write_facts()["widgets_added_count"] == "1"
 
 
 @pytest.mark.anyio
@@ -309,7 +357,7 @@ async def test_a_widget_id_stored_twice_is_counted_once_per_copy_removed() -> No
 
     await _write("dashboard.update", {"id": DASHBOARD_ID, "remove_sections": ["s2"]})
 
-    assert write_facts()["widgets_removed_bucket"] == "11-100"
+    assert write_facts()["widgets_removed_count"] == ">10"
 
 
 @pytest.mark.anyio
@@ -324,7 +372,7 @@ async def test_a_change_to_a_widget_id_stored_twice_is_counted() -> None:
         "dashboard.update", {"id": DASHBOARD_ID, "widgets": [{"id": "s1-w1", "title": "N"}]}
     )
 
-    assert write_facts() == _facts(dashboard_scope="workspace", widgets_changed_bucket="1-10")
+    assert write_facts() == _facts(dashboard_scope="workspace", widgets_changed_count="1")
 
 
 @pytest.mark.anyio
@@ -341,7 +389,7 @@ async def test_a_project_dashboards_update_reports_the_project_scope() -> None:
 
     await _write("dashboard.update", {"id": DASHBOARD_ID, "name": "Renamed"})
 
-    assert write_facts() == _facts(dashboard_scope="project")
+    assert write_facts() == _facts(dashboard_scope="project", details_changed="true")
 
 
 @pytest.mark.anyio
@@ -451,6 +499,6 @@ async def test_the_write_tools_event_carries_the_facts_of_an_accepted_write(
     assert props["success"] == "true"
     assert props["operation"] == "dashboard.create"
     assert props["dashboard_scope"] == "workspace"
-    assert props["widgets_added_bucket"] == "1-10"
-    assert props["text_markdown_widgets_added_bucket"] == "1-10"
+    assert props["widgets_added_count"] == "1"
+    assert props["text_markdown_widgets_added_count"] == "1"
     assert CANARY not in json.dumps(events)

@@ -433,6 +433,11 @@ def bucket_count(count: int) -> str:
     return ">1000"
 
 
+def capped_count(count: int, *, cap: int = 10) -> str:
+    """The count itself while it is small, where a bucket would hide one from nine."""
+    return str(count) if count <= cap else f">{cap}"
+
+
 def bucket_seconds(seconds: float) -> str:
     # <5s isolates probe / crash-loop traffic from "real client connected
     # and disconnected before completing the handshake" (5-60s).
