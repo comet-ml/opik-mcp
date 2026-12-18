@@ -18,7 +18,8 @@ other's fields, so the vocabulary is declared per call rather than per entity.
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, Final
 
 from opik_mcp.client.protocols import OpikListClient, OpikReadClient
 from opik_mcp.config import Settings
@@ -27,7 +28,7 @@ from opik_mcp.read_list.entities.dataset.items import fetch_item, list_items, pr
 from opik_mcp.read_list.entities.dataset.vocabulary import CASES, COMPARED
 from opik_mcp.read_list.handler import EntityHandler, ParentPage
 from opik_mcp.read_list.paging import name_candidates
-from opik_mcp.read_list.ui_links import scoped_entity_links
+from opik_mcp.read_list.ui_links import ProjectArea, scoped_entity_links
 from opik_mcp.read_list.uri import opik_uri
 
 __all__ = ["HANDLER", "ITEM_HANDLER", "dataset_links", "fetch_item", "list_items", "project_items"]
@@ -45,6 +46,20 @@ async def list_page(client: OpikListClient, **kw: Any) -> dict[str, Any]:
     return await client.list_datasets(**kw)
 
 
+#: A test suite's ``type`` as opik-backend stores it; OPIK-5795 plans the
+#: rename to ``test_suite``.
+TEST_SUITE_TYPE: Final = "evaluation_suite"
+
+
+def dataset_page(record: Mapping[str, object]) -> tuple[ProjectArea, str]:
+    """The UI area and noun for this record. The UI picks the page from the URL,
+    not the record, so a test suite opened under ``datasets`` shows as a plain
+    dataset, without its assertions."""
+    if record.get("type") == TEST_SUITE_TYPE:
+        return "test-suites", "test suite"
+    return "datasets", "dataset"
+
+
 def dataset_links(settings: Settings, data: dict[str, Any]) -> dict[str, Any]:
     """The dataset's page under its project, or why there is none.
 
@@ -55,7 +70,8 @@ def dataset_links(settings: Settings, data: dict[str, Any]) -> dict[str, Any]:
     a gap in the product, not a link we can synthesise, and saying so beats a
     reader wondering why this record alone came back bare.
     """
-    return scoped_entity_links(settings, data, area="datasets", noun="dataset")
+    area, noun = dataset_page(data)
+    return scoped_entity_links(settings, data, area=area, noun=noun)
 
 
 HANDLER = EntityHandler(
@@ -83,7 +99,9 @@ ITEM_HANDLER = EntityHandler(
     list_record_schema="DatasetItem_Public",
     read_record_schema="DatasetItem_Public",
     fetch_fn=fetch_item,
-    parent_page=ParentPage(fetch=fetch, area="datasets", subpath="items", noun="dataset"),
+    parent_page=ParentPage(
+        fetch=fetch, area="datasets", subpath="items", noun="dataset", page_of=dataset_page
+    ),
     list_fn=list_items,
     list_projection_fn=project_items,
     list_required_kwargs=("dataset_id",),

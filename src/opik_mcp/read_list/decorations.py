@@ -180,18 +180,23 @@ async def _parent_page_note(
     project_id = parent.get("project_id") if isinstance(parent, dict) else None
     if not isinstance(project_id, str) or not project_id:
         return None
+    area, noun = (
+        parent_page.page_of(parent)
+        if parent_page.page_of is not None
+        else (parent_page.area, parent_page.noun)
+    )
     subpath = parent_page.subpath
     url = project_page_url(
         settings,
         project_id,
-        parent_page.area,
+        area,
         subpath=f"{parent_id}/{subpath}" if subpath else parent_id,
     )
     if url is None:
         return None
     name = parent.get("name") if isinstance(parent, dict) else None
     named = f"{name!r}" if isinstance(name, str) and name else "its parent"
-    return f"Open in Opik: the {parent_page.noun} {named} these belong to — {url}"
+    return f"Open in Opik: the {noun} {named} these belong to — {url}"
 
 
 def _link_note(handler: EntityHandler) -> PageNoteFn:
