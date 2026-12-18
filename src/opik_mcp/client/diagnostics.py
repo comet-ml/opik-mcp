@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from opik_mcp.client.base import OpikClientBase, _drop_none
+from opik_mcp.client.base import OpikClientBase, _drop_none, uuid_segment
 
 
 class DiagnosticsEndpoints(OpikClientBase):
@@ -48,7 +48,7 @@ class DiagnosticsEndpoints(OpikClientBase):
         project, which callers treat as a state, not an error.
         """
         return await self._get_json(
-            f"/v1/private/agent-insights/jobs/{project_id}",
+            f"/v1/private/agent-insights/jobs/{uuid_segment(project_id, what='project')}",
             params=None,
             entity_hint=f"agent insights job for project {project_id!r}",
         )
@@ -81,7 +81,7 @@ class DiagnosticsEndpoints(OpikClientBase):
         ``metadata`` is where the Diagnostics job puts ``example_trace_ids``.
         """
         return await self._get_json(
-            f"/v1/private/agent-insights/issues/{issue_id}",
+            f"/v1/private/agent-insights/issues/{uuid_segment(issue_id, what='Diagnostics issue')}",
             params=_drop_none(
                 {"project_id": project_id, "from_date": from_date, "to_date": to_date}
             ),

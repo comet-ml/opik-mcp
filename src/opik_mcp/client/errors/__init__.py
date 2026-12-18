@@ -70,6 +70,10 @@ class OpikValidationError(RuntimeError):
         self.backend_reason = backend_reason
 
 
+class UnsafePathError(OpikValidationError):
+    """A caller-supplied id would change which endpoint a request reaches."""
+
+
 class OpikServerError(RuntimeError):
     """Opik returned a 5xx response."""
 

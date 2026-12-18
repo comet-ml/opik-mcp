@@ -13,6 +13,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
+from opik_mcp.client.base import uuid_segment
 from opik_mcp.config import Settings
 from opik_mcp.read_list.entities.thread import thread_page_url
 from opik_mcp.read_list.entities.trace import trace_page_url
@@ -29,7 +30,7 @@ from opik_mcp.writes.models import (
     _TagsMixin,
     example_uuid,
 )
-from opik_mcp.writes.wire import BuildContext, WireRequest, dump, prepared_id
+from opik_mcp.writes.wire import BuildContext, WireRequest, dump, prepared_id, refuse
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from opik_mcp.writes.registry import WriteOperation
@@ -323,21 +324,32 @@ def build_score_create(
     if target != "thread":
         single.pop("project_name", None)
         single.pop("project_id", None)
-    return WireRequest(f"/v1/private/{target_path}/{target_id}/feedback-scores", single)
+    target_segment = uuid_segment(target_id, what=target)
+    return WireRequest(f"/v1/private/{target_path}/{target_segment}/feedback-scores", single)
 
 
 def build_comment_create(
-    _op: WriteOperation, items: list[BaseModel], ctx: BuildContext
+    op: WriteOperation, items: list[BaseModel], ctx: BuildContext
 ) -> WireRequest:
     """A thread comment's path takes the model UUID ``prepare_fn`` resolved.
     A dry run has none and shows the caller's thread_id in its place."""
     single = dump(items[0])
     target = single.pop("target")
     target_id = single.pop("target_id")
-    if target == "thread" and ctx.prepared_id is not None:
-        target_id = ctx.prepared_id
+    if target == "thread" and ctx.dry_run:
+        target_segment = ctx.prepared_id or target_id
+    elif target == "thread" and ctx.prepared_id is None:
+        raise refuse(
+            op,
+            "target_id",
+            f"thread {target_id!r} was not resolved to its id; check the thread_id and "
+            f"project, then retry write({op.name!r}, data=…).",
+            "thread_not_found",
+        )
+    else:
+        target_segment = uuid_segment(ctx.prepared_id or target_id, what=target)
     return WireRequest(
-        f"/v1/private/{TARGET_PATH[target]}/{target_id}/comments", {"text": single["text"]}
+        f"/v1/private/{TARGET_PATH[target]}/{target_segment}/comments", {"text": single["text"]}
     )
 
 

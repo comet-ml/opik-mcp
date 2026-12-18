@@ -205,6 +205,28 @@ async def test_a_thread_comment_links_to_the_thread_by_its_thread_id() -> None:
 
 
 @pytest.mark.anyio
+async def test_a_live_thread_comment_with_no_resolved_id_is_refused_not_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only a dry run may show the caller's thread_id in the path; a live call
+    whose resolve produced nothing must not send that string instead."""
+
+    async def resolves_nothing(*_args: object) -> None:
+        return None
+
+    op = replace(WRITE_REGISTRY["comment.create"], prepare_fn=resolves_nothing)
+    monkeypatch.setattr(dispatch, "WRITE_REGISTRY", {**WRITE_REGISTRY, "comment.create": op})
+    data = {"target": "thread", "target_id": "support-2026-07-23-alex", "text": "x"}
+    data["project_name"] = "demo"
+    with respx.mock(base_url=OPIK_BASE) as mock, pytest.raises(ValidationFailedError):
+        await run_write(operation="comment.create", data=data, client=_client())
+    assert not mock.calls, [str(call.request.url) for call in mock.calls]
+
+    preview = await run_write(operation="comment.create", data=data, dry_run=True)
+    assert preview["would_call"]["path"].endswith("/support-2026-07-23-alex/comments")
+
+
+@pytest.mark.anyio
 async def test_comment_thread_not_found_surfaces_recovery() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
         mock.post("/v1/private/traces/threads/retrieve").mock(

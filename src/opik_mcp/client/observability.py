@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from opik_mcp.client.base import OpikClientBase, _search_params
+from opik_mcp.client.base import OpikClientBase, _search_params, uuid_segment
 
 
 class ObservabilityEndpoints(OpikClientBase):
@@ -53,7 +53,7 @@ class ObservabilityEndpoints(OpikClientBase):
     async def get_trace(self, trace_id: str) -> dict[str, Any]:
         """``GET /v1/private/traces/{id}`` — trace metadata only (spans fetched separately)."""
         return await self._get_json(
-            f"/v1/private/traces/{trace_id}",
+            f"/v1/private/traces/{uuid_segment(trace_id, what='trace')}",
             params=None,
             entity_hint=f"trace {trace_id!r}",
         )
@@ -181,7 +181,7 @@ class ObservabilityEndpoints(OpikClientBase):
     async def get_span(self, span_id: str) -> dict[str, Any]:
         """``GET /v1/private/spans/{id}`` — single span."""
         return await self._get_json(
-            f"/v1/private/spans/{span_id}",
+            f"/v1/private/spans/{uuid_segment(span_id, what='span')}",
             params=None,
             entity_hint=f"span {span_id!r}",
         )

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from opik_mcp.client.base import OpikClientBase, _ids_param, _search_params
+from opik_mcp.client.base import OpikClientBase, _ids_param, _search_params, uuid_segment
 
 
 class ExperimentEndpoints(OpikClientBase):
@@ -65,7 +65,7 @@ class ExperimentEndpoints(OpikClientBase):
     async def get_experiment(self, experiment_id: str) -> dict[str, Any]:
         """``GET /v1/private/experiments/{id}``."""
         return await self._get_json(
-            f"/v1/private/experiments/{experiment_id}",
+            f"/v1/private/experiments/{uuid_segment(experiment_id, what='experiment')}",
             params=None,
             entity_hint=f"experiment {experiment_id!r}",
         )
@@ -83,8 +83,9 @@ class ExperimentEndpoints(OpikClientBase):
         params: dict[str, Any] = {"experiment_ids": _ids_param(experiment_ids)}
         if filters:
             params["filters"] = filters
+        dataset_segment = uuid_segment(dataset_id, what="dataset")
         return await self._get_json(
-            f"/v1/private/datasets/{dataset_id}/items/experiments/items/stats",
+            f"/v1/private/datasets/{dataset_segment}/items/experiments/items/stats",
             params=params,
             entity_hint=f"dataset {dataset_id!r} experiment stats",
         )
