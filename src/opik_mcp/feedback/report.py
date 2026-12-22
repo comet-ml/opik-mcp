@@ -13,6 +13,7 @@ from opik_mcp.error_kinds import ErrorKind
 from opik_mcp.feedback.redaction import redact
 from opik_mcp.identity.context import inbound_authorization
 from opik_mcp.identity.store import MAX_TRACKED_CREDENTIALS, credential_digest, lookup_identity
+from opik_mcp.refusals import log_tool_refusal
 
 MAX_DESCRIPTION_CHARS: Final = 2000
 REPORTS_PER_WINDOW: Final = 10
@@ -79,6 +80,7 @@ def _take_report_slot(settings: Settings) -> None:
         sent_at.popleft()
     if len(sent_at) >= REPORTS_PER_WINDOW:
         _SENT_AT[key] = sent_at
+        log_tool_refusal("feedback_rate_limited")
         raise FeedbackRateLimitedError(
             f"Feedback limit reached: {REPORTS_PER_WINDOW} reports per hour. Try again later."
         )
