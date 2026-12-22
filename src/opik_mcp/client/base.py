@@ -31,6 +31,7 @@ from opik_mcp.identity.context import (
     inbound_authorization,
     inbound_workspace,
 )
+from opik_mcp.refusals import log_tool_refusal
 
 # --- client --------------------------------------------------------------- #
 
@@ -53,6 +54,8 @@ def uuid_segment(value: object, *, what: str) -> str:
     try:
         return str(uuid.UUID(str(value)))
     except ValueError as exc:
+        # A mistyped name lands here too, so only a path-shaped id is "unsafe_path".
+        log_tool_refusal("unsafe_path" if _reads_as_a_path(str(value)) else "not_uuid")
         raise UnsafePathError(
             f"{what} id {str(value)[:80]!r} is not a UUID. Pass the {what}'s UUID, or its "
             "name where read takes one."
@@ -69,6 +72,15 @@ def _fully_decoded(segment: str) -> str | None:
     return None
 
 
+def _reads_as_a_path(text: str) -> bool:
+    """True when ``text``, decoded, holds a dot-segment, a control character or a URL scheme."""
+    decoded = _fully_decoded(text)
+    if decoded is None or _CONTROL_CHAR.search(decoded) or "://" in decoded:
+        return True
+    parts = decoded.replace("\\", "/").split("/")
+    return any(part and not part.strip(".") for part in parts)
+
+
 def _checked_url(base_url: str, path: str) -> str:
     """``base_url + path``, refused when a segment could reach another endpoint.
 
@@ -79,6 +91,7 @@ def _checked_url(base_url: str, path: str) -> str:
     """
     first, *segments = path.split("/")
     if first:
+        log_tool_refusal("unsafe_path")
         raise UnsafePathError(f"{path[:80]!r} is not an API path.")
     if segments and segments[-1] == "":
         # A few collection routes are declared with a trailing slash.
@@ -91,6 +104,7 @@ def _checked_url(base_url: str, path: str) -> str:
             or _CONTROL_CHAR.search(decoded)
             or any(not part.strip(".") for part in decoded.replace("\\", "/").split("/"))
         ):
+            log_tool_refusal("unsafe_path")
             raise UnsafePathError(
                 f"{segment[:80]!r} is not a valid id. Pass the record's UUID, or its name "
                 "where the entity has one."

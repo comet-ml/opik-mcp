@@ -4,6 +4,7 @@ import logging
 import re
 from urllib.parse import urlparse
 
+from starlette.datastructures import Headers
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -33,6 +34,7 @@ from opik_mcp.identity.store import (
     remember_session,
     remember_validation,
 )
+from opik_mcp.refusals import log_refusal
 from opik_mcp.server.http.paths import _is_unauth_path
 
 logger = logging.getLogger("opik_mcp")
@@ -433,8 +435,13 @@ class AuthRejectionMiddleware:
                 has_api_key=bool(self._settings.opik_api_key),
                 has_as_url=bool(self._settings.opik_mcp_as_url),
             )
+        rejection_reason = _classify_rejection_reason(status_code, auth_header)
+        client = scope.get("client")
+        log_refusal(
+            rejection_reason, headers=Headers(scope=scope), peer=client[0] if client else None
+        )
         props = {
-            "rejection_reason": _classify_rejection_reason(status_code, auth_header),
+            "rejection_reason": rejection_reason,
             "auth_mode": auth_mode,
             "path_bucket": bucket_path(path, self._settings.opik_mcp_http_path),
             "oauth_configured": boot_props.oauth_configured(self._settings),
