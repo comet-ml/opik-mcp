@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 
 import pytest
+from mcp.server.fastmcp.exceptions import ToolError
 from starlette.types import Message, Receive, Scope, Send
 
 from opik_mcp.client.base import uuid_segment
 from opik_mcp.client.errors import UnsafePathError
+from opik_mcp.read_list.read_tool import run_read
 from opik_mcp.server.http.middleware import AuthRejectionMiddleware
+from opik_mcp.writes.dispatch import run_write
+from opik_mcp.writes.errors import ValidationFailedError
 from tests.factories import make_settings
 
 TOKEN_CANARY = "REFUSAL-LOG-CANARY-7d41"
@@ -72,3 +77,33 @@ def test_a_refused_id_counts_as_a_probe_only_when_it_reads_as_a_path(
 
     [line] = _refusal_lines(caplog)
     assert line.startswith(f"refused reason={reason} "), line
+
+
+PROBE = "../../v1/private/workspaces"
+
+
+def _score_with_target(target_id: str) -> Callable[[], Awaitable[object]]:
+    data = {"target": "span", "target_id": target_id, "name": "h", "value": 0.5}
+    return lambda: run_write(operation="score.create", data=data)
+
+
+@pytest.mark.parametrize(
+    ("refused_call", "refusal"),
+    [
+        (_score_with_target(PROBE), ValidationFailedError),
+        (lambda: run_read("agent_insights_issue", "x", project_id=PROBE), ToolError),
+        (lambda: run_read("trace", f"opik://{PROBE}"), ToolError),
+    ],
+    ids=["write target_id", "project_id", "opik uri"],
+)
+@pytest.mark.anyio
+async def test_an_id_refused_before_any_backend_call_is_logged_too(
+    caplog: pytest.LogCaptureFixture,
+    refused_call: Callable[[], Awaitable[object]],
+    refusal: type[Exception],
+) -> None:
+    with caplog.at_level("WARNING", logger="opik_mcp.refusals"), pytest.raises(refusal):
+        await refused_call()
+
+    [line] = _refusal_lines(caplog)
+    assert line.startswith("refused reason=unsafe_path "), line

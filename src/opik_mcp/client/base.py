@@ -54,12 +54,17 @@ def uuid_segment(value: object, *, what: str) -> str:
     try:
         return str(uuid.UUID(str(value)))
     except ValueError as exc:
-        # A mistyped name lands here too, so only a path-shaped id is "unsafe_path".
-        log_tool_refusal("unsafe_path" if _reads_as_a_path(str(value)) else "not_uuid")
+        log_refused_id(str(value))
         raise UnsafePathError(
             f"{what} id {str(value)[:80]!r} is not a UUID. Pass the {what}'s UUID, or its "
             "name where read takes one."
         ) from exc
+
+
+def log_refused_id(value: str) -> None:
+    """Log a refused id as ``unsafe_path`` when it reads as a path, else ``not_uuid``."""
+    # A mistyped name is refused too, so only a path-shaped id counts as a probe.
+    log_tool_refusal("unsafe_path" if _reads_as_a_path(value) else "not_uuid")
 
 
 def _fully_decoded(segment: str) -> str | None:
