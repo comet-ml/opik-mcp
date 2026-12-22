@@ -121,6 +121,8 @@ socket address. Reasons:
 - `unsafe_path`: an id holding a dot-segment, a control character or a URL
   scheme, or a path `_checked_url` refuses. A real client never sends one.
 - `not_uuid`: an id that is not a UUID but reads as a name, such as a mistyped one.
+  Both id reasons also cover ids refused before any backend call: a write's
+  `target_id`, a `project_id` and a malformed `opik://` id.
 - `feedback_rate_limited`: a caller over its feedback limit.
 
 The log is for alerting on probing; the analytics event stays for BI.
@@ -214,6 +216,7 @@ chart, [tool-surface](../tool-surface/design-doc.md) the instructions and links.
 ## Log
 
 - 2026-12-22: each refused request writes one warning line with its reason and the caller's address, so probing can be alerted on.
+- 2026-12-22: ids refused before a backend call (write `target_id`, `project_id`, `opik://` ids) are logged too.
 - 2026-12-18: the key check always names a workspace, and only opik-backend's own JSON 403 counts as a real key.
 - 2026-12-18: API keys are checked with opik-backend before any tool runs, so tools that never call it are not open to any string.
 - 2026-12-14: `OPIK_MCP_AUTH=none` with request-derived links, for the server packaged with open-source Opik (OPIK-8918).

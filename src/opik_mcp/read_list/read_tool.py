@@ -23,6 +23,7 @@ from typing import Any
 import httpx
 from mcp.server.fastmcp.exceptions import ToolError
 
+from opik_mcp.client.base import log_refused_id
 from opik_mcp.client.errors import (
     OpikAuthError,
     OpikNotFoundError,
@@ -154,6 +155,7 @@ async def run_read(
         try:
             parsed = parse_uri(record_id, URI_PATTERNS)
         except InvalidURI as e:
+            log_refused_id(record_id.removeprefix("opik://"))
             raise ToolError(str(e)) from e
         entity_type = parsed.entity_type
         record_id = parsed.entity_id
