@@ -110,8 +110,8 @@ sends the user's choice back. The steps an agent follows are in the
   `candidates`, recent trace ids with the `signal` that listed each. `next`
   names the cheapest calls that show what the starter is judged on: a trace
   page where a page can (`MAX_TRACES`), with scores where they tell a good
-  case; a read each with spans for `right_tools` and `grounded`, and a thread
-  read for `remembers` (`MAX_WHOLE_READS`). `find_and_fix` reads on to 60
+  case; a read each with spans for `right_tools` and `grounded`, a few of each
+  signal, and a thread read for `remembers` (`MAX_WHOLE_READS`). `find_and_fix` reads on to 60
   when its first page is small, as a wrong answer that logged no error is on
   no list of candidates.
   `trace_url` is one link template for all of them.

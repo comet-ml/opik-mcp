@@ -73,8 +73,14 @@ def next_step(project_id: str, starter_id: str, candidates: object) -> str:
             f"its trace_id.{_THEN}"
         )
     if starter_id in _READS_SPANS or not signals <= _LISTABLE:
+        # In the order given, ten failures would leave nothing to compare them with.
+        lead = (
+            f"Read {MAX_WHOLE_READS} candidates at most, a few of each signal: "
+            if len(signals) > 1
+            else in_order
+        )
         return (
-            f"{in_order}read('trace', id, "
+            f"{lead}read('trace', id, "
             f"fields=['trace.input','trace.output','trace.error_info','spans']).{_THEN}"
         )
     return _page_step(project_id, starter_id, has_errors="error" in signals)

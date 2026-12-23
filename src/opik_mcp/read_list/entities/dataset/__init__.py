@@ -50,7 +50,7 @@ def stored_assertions(version: Mapping[str, object] | None) -> list[str]:
     return assertions
 
 
-async def fetch_record(client: OpikReadClient, entity_id: str) -> dict[str, Any]:
+async def fetch_record(client: OpikReadClient, entity_id: str) -> dict[str, object]:
     """The record alone, for a page of cases that only links to it."""
     return await client.get_dataset(entity_id)
 

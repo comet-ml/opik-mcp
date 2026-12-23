@@ -114,6 +114,16 @@ async def test_a_starter_judged_on_spans_is_read_by_id_with_them(starter: str, s
 
 
 @pytest.mark.anyio
+async def test_candidates_of_several_signals_are_not_read_as_failures_only() -> None:
+    client = _client("failed_tool_call", "tool_call", "recent")
+    step = str((await _read(client, "right_tools"))["next"])
+
+    assert "a few of each signal" in step
+    assert "in the order given" not in step
+    assert f"{MAX_WHOLE_READS} candidates at most" in step
+
+
+@pytest.mark.anyio
 async def test_a_starter_judged_on_earlier_turns_reads_the_conversation() -> None:
     step = str((await _read(_client("later_turn"), "remembers"))["next"])
 
