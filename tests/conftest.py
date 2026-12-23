@@ -61,6 +61,7 @@ def _reset_analytics_wrappers_state() -> Generator[None]:
         _reset_seen_tools_listed_for_tests,
     )
     from opik_mcp.client.rate_limit import reset_rate_limit_state_for_tests
+    from opik_mcp.feedback.report import reset_feedback_rate_limit_for_tests
     from opik_mcp.identity.store import reset_identities_for_tests
     from opik_mcp.read_list.project_scope import reset_project_cache_for_tests
 
@@ -78,6 +79,7 @@ def _reset_analytics_wrappers_state() -> Generator[None]:
     # Bucket readings are process-wide and keyed by workspace; one test's
     # empty bucket would make the next test's request wait.
     reset_rate_limit_state_for_tests()
+    reset_feedback_rate_limit_for_tests()
     # main() sets this sentinel so the build_app() lifespan skips its own emit.
     # Clear it between tests or a test that calls main() leaves the build_app()
     # lifespan (e.g. the session http_client fixture) permanently muted.
@@ -140,8 +142,13 @@ def _disable_workspace_introspection() -> Generator[None]:
     async def _unknown(*_args: object, **_kwargs: object) -> Introspection:
         return Introspection(status="unknown")
 
+    async def _key_unknown(*_args: object, **_kwargs: object) -> str:
+        return "unknown"
+
     mp = pytest.MonkeyPatch()
     mp.setattr("opik_mcp.server.http.middleware.introspect_oauth_token", _unknown)
+    # The API-key check is the same call for a key, and fails open the same way.
+    mp.setattr("opik_mcp.server.http.middleware.check_api_key", _key_unknown)
     try:
         yield
     finally:

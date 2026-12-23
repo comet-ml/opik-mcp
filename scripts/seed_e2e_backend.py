@@ -144,6 +144,14 @@ class PromptCase:
 
 
 @dataclass(frozen=True)
+class DashboardCase:
+    name: str
+    id: str
+    section_titles: tuple[str, ...]
+    widget_types: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class IssueCase:
     id: str
     name: str
@@ -185,6 +193,8 @@ class Manifest:
     answer_prompt: PromptCase
     churn_prompt: PromptCase
     open_issue: IssueCase
+    workspace_dashboard: DashboardCase
+    project_dashboard: DashboardCase
 
     def to_json(self) -> str:
         return json.dumps(dataclasses.asdict(self), indent=2)
@@ -241,6 +251,7 @@ class Plan:
     prompt_versions: list[tuple[str, str]] = field(default_factory=list)
     rules: list[JsonObject] = field(default_factory=list)
     issues: list[JsonObject] = field(default_factory=list)
+    dashboard_configs: dict[str, JsonObject] = field(default_factory=dict)
     all_trace_count: int = 0
     all_span_count: int = 0
     scored_trace_count: int = 0
@@ -646,6 +657,15 @@ def build_plan(anchor: datetime, *, window: timedelta, project_id: str, prefix: 
         answer_prompt=answer_prompt,
         churn_prompt=churn_prompt,
         open_issue=open_issue,
+        workspace_dashboard=DashboardCase(
+            f"{prefix}-workspace-board", "", ("Overview",), ("text_markdown",)
+        ),
+        project_dashboard=DashboardCase(
+            f"{prefix}-project-board",
+            "",
+            ("Overview", "Notes"),
+            ("project_metrics", "project_stats_card", "text_markdown"),
+        ),
     )
     return Plan(
         manifest=manifest,
@@ -658,10 +678,55 @@ def build_plan(anchor: datetime, *, window: timedelta, project_id: str, prefix: 
         prompt_versions=prompt_versions,
         rules=rules,
         issues=issues,
+        dashboard_configs={
+            manifest.workspace_dashboard.name: _dashboard_config(
+                manifest.workspace_dashboard, project_id=None
+            ),
+            manifest.project_dashboard.name: _dashboard_config(
+                manifest.project_dashboard, project_id=project_id
+            ),
+        },
         all_trace_count=len(b.traces),
         all_span_count=len(b.spans),
         scored_trace_count=len({s["id"] for s in b.trace_scores if s["name"] == "correctness"}),
     )
+
+
+def _widget(case_name: str, widget_type: str, project_id: str | None) -> JsonObject:
+    configs: dict[str, JsonObject] = {
+        "text_markdown": {"content": "Seeded by the opik-mcp live suite."},
+        "project_metrics": {"metricType": "TRACE_COUNT", "chartType": "line"},
+        "project_stats_card": {"source": "traces", "metric": "trace_count"},
+    }
+    config = dict(configs[widget_type])
+    if project_id and widget_type != "text_markdown":
+        config["projectId"] = project_id
+    return {
+        "id": f"{case_name}-{widget_type}",
+        "type": widget_type,
+        "title": widget_type.replace("_", " "),
+        "config": config,
+    }
+
+
+def _dashboard_config(case: DashboardCase, *, project_id: str | None) -> JsonObject:
+    """The UI's version-4 config: the widgets go round-robin into the sections,
+    each placed in a two-column row so nothing overlaps."""
+    widgets: list[list[JsonObject]] = [[] for _ in case.section_titles]
+    layouts: list[list[JsonObject]] = [[] for _ in case.section_titles]
+    for n, widget_type in enumerate(case.widget_types):
+        at = n % len(case.section_titles)
+        widget = _widget(case.name, widget_type, project_id)
+        slot = len(widgets[at])
+        widgets[at].append(widget)
+        layouts[at].append(
+            {"i": widget["id"], "x": (slot % 2) * 3, "y": (slot // 2) * 4, "w": 3, "h": 4}
+        )
+    sections: list[JsonObject] = [
+        {"id": f"{case.name}-s{n}", "title": title, "widgets": widgets[n], "layout": layouts[n]}
+        for n, title in enumerate(case.section_titles)
+    ]
+    return {"version": 4, "lastModified": 0, "sections": sections}
 
 
 # --- the backend ---------------------------------------------------------------
@@ -811,6 +876,25 @@ def _write(backend: Backend, plan: Plan) -> None:
         backend.call("POST", "/automations/evaluators/", rule)
     backend.call(
         "POST",
+        "/dashboards",
+        {
+            "name": m.workspace_dashboard.name,
+            "description": "live suite",
+            "config": plan.dashboard_configs[m.workspace_dashboard.name],
+        },
+    )
+    backend.call(
+        "POST",
+        "/insights-views",
+        {
+            "name": m.project_dashboard.name,
+            "description": "live suite",
+            "project_id": m.project_id,
+            "config": plan.dashboard_configs[m.project_dashboard.name],
+        },
+    )
+    backend.call(
+        "POST",
         "/agent-insights/issues",
         {
             "project_id": m.project_id,
@@ -838,13 +922,19 @@ def _thread_exists(backend: Backend, project: str, thread_id: str) -> bool:
 
 
 def _resolve_ids(backend: Backend, manifest: Manifest) -> Manifest:
-    """Fill in the ids the backend assigns itself: the datasets'."""
+    """Fill in the ids the backend assigns itself: the datasets' and dashboards'."""
     small = _by_name(backend, "/datasets", manifest.small_dataset.name)
     wide = _by_name(backend, "/datasets", manifest.wide_dataset.name)
+    board = _by_name(backend, "/dashboards", manifest.workspace_dashboard.name)
+    project_board = _by_name(backend, "/insights-views", manifest.project_dashboard.name)
     return dataclasses.replace(
         manifest,
         small_dataset=dataclasses.replace(manifest.small_dataset, id=str(small["id"])),
         wide_dataset=dataclasses.replace(manifest.wide_dataset, id=str(wide["id"])),
+        workspace_dashboard=dataclasses.replace(manifest.workspace_dashboard, id=str(board["id"])),
+        project_dashboard=dataclasses.replace(
+            manifest.project_dashboard, id=str(project_board["id"])
+        ),
     )
 
 
@@ -907,6 +997,12 @@ def verify(backend: Backend, plan: Plan) -> list[str]:
     for exp in (m.baseline, m.candidate):
         row = _as_object(backend.call("GET", f"/experiments/{exp.id}"))
         expect(f"items in {exp.name}", row.get("trace_count"), wanted=m.small_dataset.item_count)
+    for path, board in (
+        ("/dashboards", m.workspace_dashboard),
+        ("/insights-views", m.project_dashboard),
+    ):
+        stored = _as_object(backend.call("GET", f"{path}/{board.id}")).get("config")
+        expect(f"config of {board.name}", stored, wanted=plan.dashboard_configs[board.name])
     return problems
 
 
@@ -950,6 +1046,8 @@ def _taken(backend: Backend, plan: Plan) -> list[str]:
         ("/experiments", m.candidate.name),
         ("/prompts", m.answer_prompt.name),
         ("/prompts", m.churn_prompt.name),
+        ("/dashboards", m.workspace_dashboard.name),
+        ("/insights-views", m.project_dashboard.name),
     ]
     taken: list[str] = []
     for path, name in wanted:
@@ -1037,8 +1135,8 @@ def _created(row: JsonObject) -> datetime:
 
 
 def delete_named(backend: Backend, prefix: str, *, older_than: datetime | None = None) -> list[str]:
-    """Delete every project, experiment, dataset, prompt and annotation queue named
-    with ``prefix``.
+    """Delete every project, experiment, dataset, prompt, annotation queue and
+    dashboard named with ``prefix``.
 
     ``older_than`` keeps what was created after it, so a sweep for a crashed
     run's leftovers never takes a run that is still going. Each pass deletes
@@ -1046,6 +1144,14 @@ def delete_named(backend: Backend, prefix: str, *, older_than: datetime | None =
     Returns what went.
     """
     gone: list[str] = []
+    for kind, path, delete_path in (
+        ("project dashboard", "/insights-views", "/insights-views/delete-batch"),
+        ("dashboard", "/dashboards", "/dashboards/delete-batch"),
+    ):
+        named = functools.partial(_named, backend, path, prefix, older_than)
+        for mine in _pages(named, what=f"{kind}s"):
+            _delete(backend, "POST", delete_path, [r["id"] for r in mine])
+            gone += [f"{kind} {r['name']}" for r in mine]
     projects = functools.partial(_named, backend, "/projects", prefix, older_than)
     for page in _pages(projects, what="projects"):
         for project in page:

@@ -58,7 +58,9 @@
         "evaluation_starter_build.start",
         "evaluation_starter.create",
         "annotation_queue.create",
-        "annotation_queue.update"
+        "annotation_queue.update",
+        "dashboard.create",
+        "dashboard.update"
       ],
       "title": "Operation",
       "type": "string"

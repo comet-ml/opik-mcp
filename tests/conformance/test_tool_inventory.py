@@ -129,6 +129,26 @@ from opik_mcp.server import mcp
 #   23,474  OPIK-9726 — `automation` on `annotation_queue.create` and
 #           `.update`. +37 bytes, all on the `write` description's queue
 #           line; the fields sit behind `schema('annotation_queue.*')`.
+#   23,474  2026-12-17, OPIK-9266 PR 1, shared groundwork (fetch_args,
+#           search_takes_project, prepare_fn returning any object): no
+#           surface change.
+#   23,646  OPIK-9266 PR 2, read and list: `dashboard` joins the read and
+#           list enums, `list.name` and the types `read` finds by name, read
+#           says a dashboard read takes up to three calls, and its project
+#           arguments say a dashboard name is looked up in the project passed.
+#           +172 bytes (read +127, list +45); 25,455 with send_feedback.
+#   23,919  OPIK-9266 PR 3, create and update: `dashboard.create` and
+#           `dashboard.update` join the write and schema enums and the write
+#           description. +273 bytes (write +235, schema +38).
+#   23,954  OPIK-9266 PR 4, the five widgets: the two descriptions say
+#           widgets are added and edited; the fields sit behind schema().
+#           +35 bytes. The `write` description's dashboard lines start past
+#           the 2,048-character cut some hosts apply, so those hosts see the
+#           `read_skill` line for `opik-build-dashboards` instead.
+#   23,934  OPIK-9266 PR 5, the skill: `opik-build-dashboards` and its
+#           routing line join `read_skill`, whose intro says the same in
+#           fewer words so the line fits the host's cut. -20 bytes; 25,743
+#           with send_feedback, 257 under the ceiling.
 #   24,134  2026-12-15, evaluation starters (OPIK-9738). +660 bytes: three
 #           operations on `write` and `schema`
 #           (`evaluation_starter_build.start`, `evaluation_starter.create`,
@@ -208,6 +228,7 @@ EXPECTED_ENTITY_ENUM: dict[str, tuple[str, ...]] = {
     "read": (
         "agent_insights_issue",
         "annotation_queue",
+        "dashboard",
         "dataset",
         "dataset_item",
         "evaluation_starter_build",
@@ -221,6 +242,7 @@ EXPECTED_ENTITY_ENUM: dict[str, tuple[str, ...]] = {
     "list": (
         "agent_insights_issue",
         "annotation_queue",
+        "dashboard",
         "dataset",
         "dataset_item",
         "experiment",
@@ -412,6 +434,11 @@ def test_budget_report_names_the_biggest_tool_first() -> None:
 # 5,300. A host that defers tools learns the tool only from this text.
 # 2026-12-01, OPIK-9240: the line names a 5xx and asks for the report without
 # asking the user, +75 bytes: 4,978 by default and 5,164 in an AI Spend workspace.
+# 4,990 by default at the head of main before OPIK-9266.
+# 2026-12-17, OPIK-9266 PR 3: the write line lists `dashboard.create` and
+# `dashboard.update`, generated from the registry, +36 bytes.
+# OPIK-9266 PR 5: the read_skill line lists `opik-build-dashboards`, +23 bytes:
+# 5,049 by default and 5,235 in an AI Spend workspace.
 # 2026-12-15, evaluation starters: the write line names three more operations,
 # +87 bytes: 5,077 by default and 5,263 in an AI Spend workspace, from 4,990 and
 # 5,176 measured before the change.

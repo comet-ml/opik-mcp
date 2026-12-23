@@ -7,9 +7,10 @@ names this call for the schema, rather than inlining it.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, get_args
 
 from mcp.server.fastmcp.exceptions import ToolError
+from pydantic_core.core_schema import ErrorType
 
 from opik_mcp.config import get_settings
 from opik_mcp.features.toggles import FeatureToggles
@@ -34,6 +35,23 @@ _UNIVERSAL_FAILURE_MODES: tuple[str, ...] = (
     "batch_unsupported",
     "batch_too_large",
 )
+
+
+_SCHEMA_ERROR_TYPES: frozenset[str] = frozenset(get_args(ErrorType))
+"""Pydantic's own error types: a fixed list of the library's, never text from a call."""
+
+
+def declared_refusal_codes() -> frozenset[str]:
+    """The issue codes this server names: the universal ones and every operation's."""
+    return frozenset(_UNIVERSAL_FAILURE_MODES).union(
+        *(op.failure_modes for op in WRITE_REGISTRY.values())
+    )
+
+
+def refusal_codes() -> frozenset[str]:
+    """Every issue code a refused write can carry: the declared ones and the schema
+    validator's error types."""
+    return declared_refusal_codes() | _SCHEMA_ERROR_TYPES
 
 
 SCHEMA_KEYS: tuple[str, ...] = (*WRITE_OPERATIONS, *LIST_SCHEMA_KEYS)

@@ -1,0 +1,56 @@
+{
+  "version": 4,
+  "sections": [
+    {
+      "id": "s1",
+      "title": "A",
+      "widgets": [
+        {
+          "id": "w1",
+          "type": "text_markdown",
+          "title": "Notes",
+          "subtitle": "",
+          "config": {
+            "content": "hi"
+          }
+        },
+        {
+          "id": "w2",
+          "type": "project_metrics",
+          "title": "M",
+          "config": {
+            "metricType": "FEEDBACK_SCORES",
+            "feedbackScores": [
+              "acc"
+            ],
+            "breakdown": {
+              "field": "tags"
+            }
+          }
+        }
+      ],
+      "layout": [
+        {
+          "i": "w1",
+          "x": 0,
+          "y": 0,
+          "w": 2,
+          "h": 4
+        },
+        {
+          "i": "w2",
+          "x": 2,
+          "y": 0,
+          "w": 2,
+          "h": 4
+        }
+      ]
+    },
+    {
+      "id": "s2",
+      "title": "B",
+      "widgets": [],
+      "layout": []
+    }
+  ]
+}

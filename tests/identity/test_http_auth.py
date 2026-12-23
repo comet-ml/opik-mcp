@@ -44,9 +44,8 @@ async def test_non_bearer_scheme_returns_401(http_client: httpx.AsyncClient) -> 
 
 @pytest.mark.anyio
 async def test_api_key_bearer_initializes(http_client: httpx.AsyncClient) -> None:
-    """API keys are not validated locally: opik-mcp accepts the bearer and
-    forwards it. ``initialize`` makes no outbound opik-backend call, so it
-    succeeds regardless of whether the key would later be accepted upstream.
+    """A bearer whose check gets no answer is accepted and forwarded: conftest
+    stubs the API-key check to ``unknown``, the fail-open outcome.
     (The OAuth-shaped bearer below is still accepted here only because conftest
     stubs introspection to ``unknown`` — the fail-open outcome.)
     """

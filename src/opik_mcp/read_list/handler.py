@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 
-from opik_mcp.client.protocols import OpikListClient, OpikReadClient
+from opik_mcp.client.protocols import OpikListClient
 from opik_mcp.config import Settings
 from opik_mcp.features.toggles import FeatureToggles
 from opik_mcp.read_list.ui_links import ProjectArea, ViewPage
@@ -25,7 +25,13 @@ from opik_mcp.read_list.uri import UriPattern
 # fetcher is still ``(client, id)`` and is called positionally; only the
 # ``needs_project`` branch in ``read_tool`` passes the extra kwargs.
 FetchFn = Callable[..., Awaitable[dict[str, Any]]]
-SearchByNameFn = Callable[[OpikReadClient, str], Awaitable[list[dict[str, Any]]]]
+# Widened to ``...`` for the same reason as ``FetchFn``: a search that declares
+# ``search_takes_project`` is also passed ``project_id`` / ``project_name``.
+SearchByNameFn = Callable[..., Awaitable[list[dict[str, Any]]]]
+#: A name-search candidate may carry, under this key, keyword arguments for the
+#: entity's fetch: what the search already learned (the record, where it lives),
+#: so the read that follows a single match need not ask the backend again.
+FETCH_ARGS = "fetch_args"
 ListFn = Callable[..., Awaitable[dict[str, Any]]]
 LinkFn = Callable[[Settings, dict[str, Any]], dict[str, str]]
 
@@ -540,6 +546,14 @@ class EntityHandler:
     a thread, and filtering traces by a thread's score returns nothing that
     looks like good news. The entity description is the wrong home for it:
     nothing surfaces those to the agent."""
+    on_demand_keys: tuple[str, ...] = ()
+    """Top-level keys of the read record that cost a backend call of their own:
+    the collection first, then the notices about it.
+
+    ``fetch_fn`` then takes ``with_on_demand``, False when the caller's
+    ``fields`` name none of them, so a projection does not spend a rate-limited
+    call on a part it would drop. The keys stay declared, so the answer still
+    offers them."""
     id_only: bool = False
     """True if the entity is addressed only by UUID (no name lookup).
 
@@ -556,6 +570,12 @@ class EntityHandler:
     project_id=…, project_name=…)`` and requires one of them; otherwise it
     calls ``fetch_fn(client, id)`` exactly as before. Orthogonal to ``id_only``.
     """
+    search_takes_project: bool = False
+    """Does ``search_by_name_fn`` take the caller's ``project_id`` /
+    ``project_name``? For an entity whose records live both outside and
+    inside projects, where a name is looked up in the project the caller
+    named, or outside any when none was named. The scope is optional, unlike
+    ``needs_project``."""
     shown_when: Callable[[FeatureToggles], bool] | None = None
     """The toggle that shows this entity, asked as a predicate; ``None`` is always
     shown. While it answers False the entity is refused as unknown and no list
@@ -567,6 +587,7 @@ class EntityHandler:
 
 
 __all__ = [
+    "FETCH_ARGS",
     "EntityHandler",
     "FetchFn",
     "FieldType",

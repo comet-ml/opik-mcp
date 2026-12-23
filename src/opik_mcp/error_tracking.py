@@ -123,6 +123,8 @@ def setup_sentry(settings: Settings) -> bool:
         integrations=[],
         traces_sample_rate=0.0,
         send_default_pii=False,
+        # On by default, and the locals of a failed call hold trace and prompt text.
+        include_local_variables=False,
         before_send=_build_before_send(),
         shutdown_timeout=2.0,
     )

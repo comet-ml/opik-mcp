@@ -1,0 +1,54 @@
+{
+  "version": 4,
+  "lastModified": 1,
+  "sections": [
+    {
+      "id": "s-1",
+      "title": "Overview",
+      "expanded": true,
+      "widgets": [
+        {
+          "id": "w-1",
+          "type": "project_metrics",
+          "title": "Daily cost",
+          "config": {
+            "metricType": "COST",
+            "chartType": "line"
+          }
+        },
+        {
+          "id": "w-2",
+          "type": "view",
+          "title": "Custom chart",
+          "config": {
+            "view_id": "v-1",
+            "version": 3
+          }
+        }
+      ],
+      "layout": [
+        {
+          "i": "w-1",
+          "x": 0,
+          "y": 0,
+          "w": 3,
+          "h": 4,
+          "minW": 1
+        },
+        {
+          "i": "w-2",
+          "x": 3,
+          "y": 0,
+          "w": 3,
+          "h": 4
+        }
+      ]
+    },
+    {
+      "id": "s-2",
+      "title": "Empty",
+      "widgets": [],
+      "layout": []
+    }
+  ]
+}

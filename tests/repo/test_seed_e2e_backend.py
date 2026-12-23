@@ -48,6 +48,7 @@ def test_every_record_the_seed_writes_lives_under_its_prefix() -> None:
         plan.manifest.candidate.name,
         *(name for name, _ in plan.prompt_versions),
         *(str(rule["name"]) for rule in plan.rules),
+        *plan.dashboard_configs,
     ]
     outside = [name for name in named if not name.startswith(PREFIX)]
     assert (projects, outside) == ({PREFIX}, [])

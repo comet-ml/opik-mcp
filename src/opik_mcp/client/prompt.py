@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from opik_mcp.client.base import OpikClientBase
+from opik_mcp.client.base import OpikClientBase, uuid_segment
 
 
 class PromptEndpoints(OpikClientBase):
@@ -34,7 +34,7 @@ class PromptEndpoints(OpikClientBase):
         ``list_prompt_versions`` — that's the single source of truth.
         """
         return await self._get_json(
-            f"/v1/private/prompts/{prompt_id}",
+            f"/v1/private/prompts/{uuid_segment(prompt_id, what='prompt')}",
             params=None,
             entity_hint=f"prompt {prompt_id!r}",
         )
@@ -48,7 +48,7 @@ class PromptEndpoints(OpikClientBase):
     ) -> dict[str, Any]:
         """``GET /v1/private/prompts/{id}/versions`` — full version history."""
         return await self._get_json(
-            f"/v1/private/prompts/{prompt_id}/versions",
+            f"/v1/private/prompts/{uuid_segment(prompt_id, what='prompt')}/versions",
             params={"page": page, "size": size},
             entity_hint=f"prompt {prompt_id!r} versions",
         )

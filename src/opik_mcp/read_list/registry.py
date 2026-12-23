@@ -14,6 +14,7 @@ from __future__ import annotations
 from opik_mcp.read_list.entities import (
     agent_insights_issue,
     annotation_queue,
+    dashboard,
     dataset,
     evaluation_starter_build,
     experiment,
@@ -47,6 +48,7 @@ ENTITY_REGISTRY: dict[str, EntityHandler] = {
         online_rule.HANDLER,
         agent_insights_issue.HANDLER,
         annotation_queue.HANDLER,
+        dashboard.HANDLER,
         evaluation_starter_build.HANDLER,
         *spend.HANDLERS,
     )

@@ -33,7 +33,7 @@ from opik_mcp.writes.scopes import (
     SCOPE_TRACE_SPAN_THREAD_ANNOTATE,
     SCOPE_TRACE_SPAN_THREAD_LOG,
 )
-from opik_mcp.writes.wire import ConfirmFn
+from opik_mcp.writes.wire import BuildContext, ConfirmFn, WireRequest, prepared_id
 
 OPIK_BASE = "https://opik.test"
 
@@ -202,6 +202,28 @@ async def test_a_thread_comment_links_to_the_thread_by_its_thread_id() -> None:
     assert out["url"] == (
         f"{OPIK_BASE}/ws/projects/{project_id}/logs?logsType=threads&thread=support-2026-07-23-alex"
     )
+
+
+@pytest.mark.anyio
+async def test_a_live_thread_comment_with_no_resolved_id_is_refused_not_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only a dry run may show the caller's thread_id in the path; a live call
+    whose resolve produced nothing must not send that string instead."""
+
+    async def resolves_nothing(*_args: object) -> None:
+        return None
+
+    op = replace(WRITE_REGISTRY["comment.create"], prepare_fn=resolves_nothing)
+    monkeypatch.setattr(dispatch, "WRITE_REGISTRY", {**WRITE_REGISTRY, "comment.create": op})
+    data = {"target": "thread", "target_id": "support-2026-07-23-alex", "text": "x"}
+    data["project_name"] = "demo"
+    with respx.mock(base_url=OPIK_BASE) as mock, pytest.raises(ValidationFailedError):
+        await run_write(operation="comment.create", data=data, client=_client())
+    assert not mock.calls, [str(call.request.url) for call in mock.calls]
+
+    preview = await run_write(operation="comment.create", data=data, dry_run=True)
+    assert preview["would_call"]["path"].endswith("/support-2026-07-23-alex/comments")
 
 
 @pytest.mark.anyio
@@ -1497,7 +1519,7 @@ async def _note_what_was_kept(
     resp: httpx.Response,
     out: dict[str, object],
     settings: Settings,
-    project_id: str | None,
+    prepared: object,
 ) -> None:
     out["warning"] = f"checked {len(items)} item(s) of {op.name}, answered {resp.status_code}"
 
@@ -1509,7 +1531,7 @@ async def _break_after_the_write(
     resp: httpx.Response,
     out: dict[str, object],
     settings: Settings,
-    project_id: str | None,
+    prepared: object,
 ) -> None:
     raise KeyError("an answer this hook did not expect")
 
@@ -1569,3 +1591,96 @@ async def test_a_failing_confirm_never_turns_an_accepted_write_into_an_error(
             client=_client(),
         )
     assert out["ok"] is True
+
+
+# --- prepare_fn hands an object to build_fn and decorate_fn ------------- #
+
+
+@pytest.mark.anyio
+async def test_what_prepare_returns_reaches_build_and_decorate_unopened(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The dispatcher passes ``prepare_fn``'s result through without looking
+    inside, so an operation can carry its own object from the read it made to
+    the request it builds and the answer it decorates."""
+    carried = object()
+    seen: list[object] = []
+
+    async def prepare(op: WriteOperation, items: list[BaseModel], client: OpikClient) -> object:
+        return carried
+
+    def build(op: WriteOperation, items: list[BaseModel], ctx: BuildContext) -> WireRequest:
+        seen.append(ctx.prepared)
+        return WireRequest(
+            "/v1/private/traces/threads/close", {"project_name": "p", "thread_id": "t"}
+        )
+
+    def decorate(
+        op: WriteOperation,
+        items: list[BaseModel],
+        out: dict[str, object],
+        settings: Settings,
+        prepared: object,
+    ) -> None:
+        seen.append(prepared)
+
+    op = replace(
+        WRITE_REGISTRY["thread.close"], prepare_fn=prepare, build_fn=build, decorate_fn=decorate
+    )
+    monkeypatch.setattr(dispatch, "WRITE_REGISTRY", {**WRITE_REGISTRY, "thread.close": op})
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        mock.put("/v1/private/traces/threads/close").mock(return_value=httpx.Response(204))
+        await run_write(
+            operation="thread.close",
+            data={"project_name": "p", "thread_id": "t"},
+            client=_client(),
+            settings=_UI_SETTINGS,
+        )
+
+    assert seen == [carried, carried]
+
+
+@pytest.mark.anyio
+async def test_an_accepted_write_is_answered_as_accepted_when_its_decoration_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def decorate(
+        op: WriteOperation,
+        items: list[BaseModel],
+        out: dict[str, object],
+        settings: Settings,
+        prepared: object,
+    ) -> None:
+        raise KeyError("an answer this hook did not expect")
+
+    op = replace(WRITE_REGISTRY["trace.update"], decorate_fn=decorate)
+    monkeypatch.setattr(dispatch, "WRITE_REGISTRY", {**WRITE_REGISTRY, "trace.update": op})
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        mock.patch(f"/v1/private/traces/{_TRACE_ID}").mock(return_value=httpx.Response(204))
+        out = await run_write(
+            operation="trace.update",
+            data={"id": _TRACE_ID, "tags_to_add": ["checked"]},
+            client=_client(),
+        )
+
+    assert out["ok"] is True
+
+
+@pytest.mark.parametrize(
+    ("prepared", "expected"),
+    [
+        ("0193a300-0000-7000-8000-00000000b001", "0193a300-0000-7000-8000-00000000b001"),
+        (None, None),
+    ],
+    ids=["a resolved id", "a dry run"],
+)
+def test_prepared_id_reads_a_resolved_id_or_nothing(prepared: object, expected: str | None) -> None:
+    assert prepared_id(prepared) == expected
+    assert BuildContext(prepared=prepared).prepared_id == expected
+
+
+def test_prepared_id_refuses_a_value_that_is_not_an_id() -> None:
+    """An operation whose builder reads an id but whose prepare returned something
+    else fails loudly instead of sending a placeholder path or the wrong id."""
+    with pytest.raises(TypeError):
+        prepared_id(object())

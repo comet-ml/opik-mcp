@@ -53,7 +53,8 @@ and the skill pack, so it is for clients the installer doesn't support.
 |---|---|---|---|
 | Opik Cloud (`www.comet.com`) | [the hosted server](#opik-cloud-the-hosted-server), run by Comet | Streamable HTTP | in the browser (OAuth); no API key |
 | Self-hosted Comet that runs the MCP server (off by default) | the hosted server at `https://<host>/opik/api/v1/mcp`, run by the deployment | Streamable HTTP | in the browser (OAuth); no API key |
-| Any other self-hosted Comet, open-source Opik | [the local server](#self-hosted-and-open-source-opik-the-local-server), this package | stdio | env vars; an API key only where the deployment needs one |
+| Open-source Opik that runs the MCP server | `<your Opik URL>/api/v1/mcp`, started with the rest of Opik | Streamable HTTP | none |
+| Any other self-hosted Comet or open-source Opik | [the local server](#self-hosted-and-open-source-opik-the-local-server), this package | stdio | env vars; an API key only where the deployment needs one |
 
 Clients load MCP servers when a session starts, so start a new session
 afterwards.
@@ -550,9 +551,12 @@ prompt versions. Past that, `spansTruncated` / `messagesTruncated` /
 that continues from where the inlined part stopped.
 
 **Supported entities:** `project`, `trace`, `span`, `dataset`, `dataset_item`,
-`experiment`, `prompt`, `thread`, `agent_insights_issue`. Name-based lookup is
-available for `project`, `experiment`, `prompt`, `dataset` (slower — two API
-calls — and may return multiple matches). `thread` and `agent_insights_issue`
+`experiment`, `prompt`, `thread`, `agent_insights_issue`, `dashboard`. Name-based
+lookup is available for `project`, `experiment`, `prompt`, `dataset`, `dashboard`
+(slower — two API calls, a dashboard one to three — and may return multiple
+matches); a dashboard name is looked up in the project given, else among the
+workspace's dashboards.
+`thread` and `agent_insights_issue`
 are project-scoped: pass `project_id` or `project_name`, or a link/URI that
 carries the project. `dataset` and `dataset_item` were called `test_suite` and
 `test_suite_item` before; the old names still resolve, but they are not
@@ -875,6 +879,8 @@ backend response.
 | `evaluation_starter.create` | Create a starter's dataset or test suite with its cases and checks in one call. |
 | `annotation_queue.create` | Create a project's annotation queue, optionally with a custom annotator view and an automation that routes matching traces or threads in. |
 | `annotation_queue.update` | Change an annotation queue; set, replace or clear its annotator view; replace, stop or restart its automation. |
+| `dashboard.create` | Create a workspace or project dashboard, with its sections and built-in widgets. |
+| `dashboard.update` | Change a dashboard: name, description, sections; add or edit built-in widgets; move, resize or remove any widget. |
 
 ```python
 write(
@@ -941,6 +947,9 @@ The hosted server on Opik Cloud takes none of them.
 | `OPIK_MCP_RESOURCE_URI` | _unset_ | Canonical public URI of this server, advertised as `resource` in the protected-resource metadata and used to derive the `WWW-Authenticate` hint. |
 | `OPIK_MCP_OAUTH_VALIDATION_CACHE_TTL_S` | `30` | How long a "valid" answer from opik-backend's token introspection is trusted before the next request on the same OAuth token asks again. Bounds the backend load added by per-request validation and the window in which an expired token is still forwarded (that window also ends on the first 401 the backend returns). Capped by the token's own `expires_at` when the backend reports one. |
 | `OPIK_MCP_LOG_LEVEL` | `INFO` | stderr logger threshold. |
+| `OPIK_MCP_AUTH` | `required` | `none` serves HTTP requests that carry no `Authorization` header and calls Opik without one. Only for open-source Opik, whose backend has no auth: anyone who can reach the server reaches the data, as with its REST API. Refuses to start together with `OPIK_MCP_AS_URL` or `OPIK_API_KEY`. |
+| `OPIK_MCP_ALLOWED_HOSTS` | loopback | Comma-separated `Host` values the HTTP server accepts. With `OPIK_MCP_AUTH=none` any host is accepted until you set it. |
+| `OPIK_MCP_PUBLIC_UI_URL` | _unset_ | The Opik UI address users open, such as `https://opik.example.com`; links use it. Unset with `OPIK_MCP_AUTH=none`, links follow the address each request came in on, including `X-Forwarded-Prefix`. |
 
 #### Choosing a transport
 
@@ -970,6 +979,7 @@ Keep the default `127.0.0.1` bind (and prefer stdio) on shared networks.
 |---|---|---|
 | `OPIK_MCP_ANALYTICS_ENABLED` | `true` | Set to `false` to disable all non-Sentry telemetry. |
 | `OPIK_MCP_SENTRY_ENABLED | `true` | Set to `false` to disable all Sentry telemetry. |
+| `OPIK_MCP_DEPLOYMENT` | _unset_ | Stamped on every analytics event as `deployment`. The open-source Opik stack sets `oss-hosted`. |
 =======
 
 ---

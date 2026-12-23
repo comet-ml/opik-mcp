@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from urllib.parse import urlparse
 
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
@@ -12,10 +13,12 @@ from opik_mcp.analytics import EVENT_AUTH_REJECTED, boot_props, track_event
 from opik_mcp.analytics.environment import cached_call_context_env
 from opik_mcp.analytics.events import bucket_path
 from opik_mcp.config import Settings, get_settings
+from opik_mcp.identity.api_key import check_api_key
 from opik_mcp.identity.context import (
     classify_bearer,
     inbound_authorization,
     inbound_mcp_session_id,
+    inbound_ui_base,
     inbound_workspace,
     resolved_workspace_name,
     settings_auth_mode,
@@ -43,14 +46,15 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
     every request and answered with an ``invalid_token`` 401 when dead — the
     resource-server duty the MCP authorization spec puts on us, and the only
     signal a host has to refresh (OPIK-8252). Any other well-formed
-    ``Authorization: Bearer …`` is an API key and is **not validated locally**:
-    the full header value is captured into a ContextVar and forwarded verbatim
-    on the outbound call to opik-backend (see :mod:`opik_mcp.identity.context`),
-    whose ``AuthFilter`` is its single point of enforcement. Deployments where
-    the backend enforces auth are protected end-to-end; OSS installs without
-    backend auth are as open via MCP as via their own REST API.
+    ``Authorization: Bearer …`` is an API key: it is checked against
+    opik-backend once per cache window (``identity.api_key``) and answered with
+    the same ``invalid_token`` 401 when refused, then captured into a ContextVar
+    and forwarded verbatim on every outbound call (see
+    :mod:`opik_mcp.identity.context`). OSS installs without backend auth accept
+    any key, so they are as open via MCP as via their own REST API.
 
-    Missing/empty ``Authorization`` returns 401 with a ``WWW-Authenticate``
+    Under ``OPIK_MCP_AUTH=none`` a request without a bearer is served with no
+    credentials. Otherwise missing/empty ``Authorization`` returns 401 with a ``WWW-Authenticate``
     header that points MCP hosts at
     ``/.well-known/oauth-protected-resource`` so they can bootstrap the
     OAuth dance per RFC 6750 + RFC 9728. Health probes and the metadata
@@ -77,6 +81,32 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
         if _is_unauth_path(path):
             return await call_next(request)
 
+        settings = get_settings()
+        if settings.opik_mcp_auth == "required":
+            return await self._authenticate_and_forward(request, call_next)
+        ui_base_token = inbound_ui_base.set(link_base(request, settings))
+        try:
+            if request_bearer(request):
+                return await self._authenticate_and_forward(request, call_next)
+            return await self._forward_without_credentials(request, call_next)
+        finally:
+            inbound_ui_base.reset(ui_base_token)
+
+    async def _forward_without_credentials(
+        self, request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
+        """Serve a request that carries no credentials (``OPIK_MCP_AUTH=none`` only)."""
+        workspace_token = inbound_workspace.set(request.headers.get("comet-workspace"))
+        session_id_token = inbound_mcp_session_id.set(request.headers.get("mcp-session-id"))
+        try:
+            return await call_next(request)
+        finally:
+            inbound_workspace.reset(workspace_token)
+            inbound_mcp_session_id.reset(session_id_token)
+
+    async def _authenticate_and_forward(
+        self, request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
         auth = request.headers.get("authorization", "")
         if not auth:
             return self._unauthorized()
@@ -97,19 +127,21 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
         # a host has to run the ``refresh_token`` grant — a dead token that
         # reached opik-backend used to come back as a tool error inside HTTP 200,
         # and hosts kept a "connected" connector that could not make a call.
-        # API-key bearers are forwarded untouched: opik-backend's AuthFilter is
-        # their single point of enforcement.
+        # API-key bearers are checked the same way: some tools never call the
+        # backend, so its AuthFilter alone would leave them open to any string.
         identity = None
+        workspace = request.headers.get("comet-workspace")
         if auth_mode == "oauth":
             outcome = await self._validate_oauth_bearer(auth, oauth_token)
             if isinstance(outcome, Response):
                 return outcome
             identity = outcome
+        elif not await self._api_key_accepted(auth, workspace):
+            return self._invalid_token()
 
         # Capture the inbound auth + workspace headers for the duration of
         # this request so the outbound :class:`OpikClient` can forward them.
         auth_token = inbound_authorization.set(auth)
-        workspace = request.headers.get("comet-workspace")
         workspace_token = inbound_workspace.set(workspace)
         # TELEMETRY ONLY — see ``identity.context.inbound_mcp_session_id``. The
         # session id is the stable unit the hosted funnel needs: a client keeps it
@@ -201,6 +233,21 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
             remember_identity(oauth_token, introspection.identity)
         return introspection.identity
 
+    async def _api_key_accepted(self, auth: str, workspace: str | None) -> bool:
+        """False only when opik-backend refused the key. Acceptance is cached like OAuth's.
+
+        Keyed with the workspace: the backend answers 401 for a key asking for
+        a workspace it is not in, and that must not decide the key's own one.
+        """
+        settings = get_settings()
+        cache_key = f"{auth}\n{workspace or ''}"
+        if lookup_validation(cache_key) == "valid":
+            return True
+        status = await check_api_key(auth, workspace=workspace, settings=settings)
+        if status == "valid":
+            remember_validation(cache_key, ttl_s=settings.opik_mcp_oauth_validation_cache_ttl_s)
+        return status != "invalid"
+
     def _unauthorized(self) -> Response:
         # No credentials presented: RFC 6750 §3.1 says the challenge carries no
         # ``error`` parameter in that case. Pointing MCP hosts at protected-
@@ -237,6 +284,53 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
         parts.extend(f'{key}="{value}"' for key, value in params.items())
         parts.append(f'resource_metadata="{self._resource_metadata_url}"')
         return {"WWW-Authenticate": "Bearer " + ", ".join(parts)}
+
+
+def request_bearer(request: Request) -> str | None:
+    """The ``Authorization`` value when it is a bearer.
+
+    Any other scheme belongs to a proxy in front of Opik, not to Opik.
+    """
+    auth = request.headers.get("authorization", "")
+    return auth if auth.lower().startswith("bearer ") else None
+
+
+def link_base(request: Request, settings: Settings) -> str | None:
+    """The UI address links take from the request, ``None`` when the settings name it."""
+    if settings.opik_mcp_auth == "required" or settings.opik_mcp_public_ui_url:
+        return None
+    return request_ui_base(request)
+
+
+def request_ui_base(request: Request) -> str | None:
+    """Opik UI address the request came in on, from the proxy headers, or ``None``.
+
+    Headers are caller-supplied, so a forged value only bends the links in the
+    forger's own answers; anything that is not a plain host is dropped.
+    """
+    host = _first_header_value(request, "x-forwarded-host") or request.headers.get("host")
+    if not host or not _PLAIN_HOST.fullmatch(host):
+        return None
+    scheme = _first_header_value(request, "x-forwarded-proto") or request.url.scheme
+    if scheme not in ("http", "https"):
+        return None
+    # The frontend nginx sends the Helm rootPath here; the UI lives under it.
+    prefix = (_first_header_value(request, "x-forwarded-prefix") or "").rstrip("/")
+    if prefix and not _PLAIN_PATH.fullmatch(prefix):
+        prefix = ""
+    return f"{scheme}://{host}{prefix}"
+
+
+_PLAIN_HOST = re.compile(r"[A-Za-z0-9.-]+(:[0-9]{1,5})?|\[[0-9A-Fa-f:.]+\](:[0-9]{1,5})?")
+_PLAIN_PATH = re.compile(r"(/[A-Za-z0-9._~-]+)+")
+
+
+def _first_header_value(request: Request, name: str) -> str | None:
+    # A proxy chain appends, so the first entry is the one the client used.
+    value = request.headers.get(name)
+    if not value:
+        return None
+    return value.split(",")[0].strip() or None
 
 
 def _has_absolute_resource_metadata_url(settings: Settings) -> bool:

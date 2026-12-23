@@ -4,14 +4,17 @@ errors are in ``client.errors``."""
 from __future__ import annotations
 
 import json as _json
+import re
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any, Final
+from urllib.parse import unquote
 
 import httpx
 
 from opik_mcp.client.backend_failures import request_answered, request_started
-from opik_mcp.client.errors import OpikServerError, raise_for_status
+from opik_mcp.client.errors import OpikServerError, UnsafePathError, raise_for_status
 from opik_mcp.client.rate_limit import WaitBudget, budget_scope, send_within_budget
 from opik_mcp.config import (
     DEFAULT_WORKSPACE,
@@ -32,6 +35,67 @@ from opik_mcp.identity.context import (
 # --- client --------------------------------------------------------------- #
 
 _DEFAULT_TIMEOUT: Final = 30.0
+
+
+# Ids are UUIDs or percent-encoded text; anything else in a segment is caller
+# input that would change the URL's structure (a scheme, a query, a fragment).
+_PATH_SEGMENT: Final = re.compile(r"[A-Za-z0-9_.~%-]+")
+_CONTROL_CHAR: Final = re.compile(r"[\x00-\x1f\x7f]")
+_MAX_DECODES: Final = 5
+
+
+def uuid_segment(value: object, *, what: str) -> str:
+    """``value`` as the canonical UUID a path segment takes.
+
+    Every id opik-backend reads from a path is a ``UUID``; the canonical form is
+    also what its ``UUID.fromString`` accepts, and needs no encoding.
+    """
+    try:
+        return str(uuid.UUID(str(value)))
+    except ValueError as exc:
+        raise UnsafePathError(
+            f"{what} id {str(value)[:80]!r} is not a UUID. Pass the {what}'s UUID, or its "
+            "name where read takes one."
+        ) from exc
+
+
+def _fully_decoded(segment: str) -> str | None:
+    """``segment`` percent-decoded until it stops changing; None if it never does."""
+    for _ in range(_MAX_DECODES):
+        decoded = unquote(segment)
+        if decoded == segment:
+            return decoded
+        segment = decoded
+    return None
+
+
+def _checked_url(base_url: str, path: str) -> str:
+    """``base_url + path``, refused when a segment could reach another endpoint.
+
+    Every path is built by interpolating ids into a template, so this is the
+    one place that sees each of them. Dot-segments and control characters are
+    refused after every layer of decoding: a proxy in front of Opik may decode
+    ``%2e%2e``, or ``%252e%252e`` twice, before it routes.
+    """
+    first, *segments = path.split("/")
+    if first:
+        raise UnsafePathError(f"{path[:80]!r} is not an API path.")
+    if segments and segments[-1] == "":
+        # A few collection routes are declared with a trailing slash.
+        segments.pop()
+    for segment in segments:
+        decoded = _fully_decoded(segment)
+        if (
+            decoded is None
+            or not _PATH_SEGMENT.fullmatch(segment)
+            or _CONTROL_CHAR.search(decoded)
+            or any(not part.strip(".") for part in decoded.replace("\\", "/").split("/"))
+        ):
+            raise UnsafePathError(
+                f"{segment[:80]!r} is not a valid id. Pass the record's UUID, or its name "
+                "where the entity has one."
+            )
+    return f"{base_url}{path}"
 
 
 def _drop_none(d: dict[str, Any]) -> dict[str, Any]:
@@ -148,7 +212,7 @@ class OpikClientBase:
         Non-2xx maps to the same typed errors as the write path via
         ``errors.raise_for_status`` so resource callers don't have to translate.
         """
-        url = f"{self._base_url}{path}"
+        url = _checked_url(self._base_url, path)
         async with self._http() as http:
             request = http.build_request("GET", url, params=params, headers=self._headers())
             resp = await self._send(http, request)
@@ -211,7 +275,7 @@ class OpikClientBase:
         params: dict[str, Any] | None,
         entity_hint: str,
     ) -> object:
-        url = f"{self._base_url}{path}"
+        url = _checked_url(self._base_url, path)
         content = _json.dumps(json, separators=(",", ":")).encode()
         async with self._http() as http:
             request = http.build_request(
@@ -237,7 +301,7 @@ class OpikClientBase:
         expected_status: int,
         entity_hint: str,
     ) -> httpx.Response:
-        url = f"{self._base_url}{path}"
+        url = _checked_url(self._base_url, path)
         # We serialize manually so dicts are emitted in insertion order and the
         # body is byte-stable for tests; httpx's default json= keeps insertion
         # order in 3.13 too, but encoding it ourselves removes that dependency.
@@ -275,7 +339,7 @@ class OpikClientBase:
         shape. 2xx with non-empty body is returned as-is for the caller to
         parse (some endpoints echo the created entity).
         """
-        url = f"{self._base_url}{path}"
+        url = _checked_url(self._base_url, path)
         # Stable byte-order serialization (matches ``_request``) so respx-based
         # tests can assert on the exact request body. The dispatcher's ``_dump``
         # already JSON-serializes datetimes/UUIDs via ``model_dump(mode='json')``,

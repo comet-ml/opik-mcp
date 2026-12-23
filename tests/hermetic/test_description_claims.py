@@ -70,7 +70,9 @@ from tests.hermetic.stub_records import (
     ANNOTATION_QUEUE_ID,
     ANNOTATION_QUEUE_NAME,
     ANNOTATOR_VIEW_HTML,
+    PROJECT_DASHBOARD_ID,
     STARTER_BUILD_ID,
+    WORKSPACE_DASHBOARD_ID,
 )
 
 _TIMEOUT_S = 90
@@ -353,6 +355,24 @@ CLAIMS: tuple[Claim, ...] = (
         "annotation_queue",
         "A queue with no custom view says so",
         "annotation_queue_without_a_view_says_so",
+    ),
+    # -- dashboard ---------------------------------------------------------------- #
+    Claim(
+        "dashboard",
+        "A workspace or project dashboard: its sections, and each widget's type, title, "
+        "stored config and layout (x, y, w, h)",
+        "dashboard_reads_as_sections_of_placed_widgets",
+    ),
+    Claim(
+        "dashboard",
+        "A list returns the workspace's dashboards; project_id or project_name lists "
+        "that project's",
+        "dashboard_lists_the_workspace_or_one_project",
+    ),
+    Claim(
+        "dashboard",
+        "A read by id takes one to three calls, by name two or three",
+        "dashboard_read_costs_up_to_three_calls",
     ),
     # -- agent_insights_issue --------------------------------------------------------- #
     Claim(
@@ -903,6 +923,54 @@ async def _annotation_queue_without_a_view(drive: Driver) -> None:
     plain = await drive.read_json(entity_type="annotation_queue", id=ANNOTATION_QUEUE_ID)
     assert plain["annotator_view"] is None
     assert plain["annotatorViewHtml"].startswith("none")
+
+
+@probe("dashboard_reads_as_sections_of_placed_widgets")
+async def _dashboard_structure(drive: Driver) -> None:
+    for dashboard_id, kind in (
+        (WORKSPACE_DASHBOARD_ID, "workspace"),
+        (PROJECT_DASHBOARD_ID, "project"),
+    ):
+        read = await drive.read_json(entity_type="dashboard", id=dashboard_id)
+        assert read["kind"] == kind
+        widgets = read["sections"][0]["widgets"]
+        assert [w["type"] for w in widgets] == ["project_metrics", "text_markdown"]
+        assert widgets[0]["title"] == "Daily cost"
+        assert widgets[0]["config"] == {"metricType": "COST", "chartType": "line"}
+        assert widgets[0]["layout"] == {"x": 0, "y": 0, "w": 4, "h": 5}
+
+
+@probe("dashboard_read_costs_up_to_three_calls")
+async def _dashboard_read_cost(drive: Driver) -> None:
+    # (read, calls the stub backend sees): the bounds the sentence states, and the exact
+    # count, so a read that grows a call fails here.
+    reads: tuple[tuple[dict[str, str], int], ...] = (
+        ({"id": PROJECT_DASHBOARD_ID}, 3),
+        ({"id": WORKSPACE_DASHBOARD_ID}, 1),
+        ({"id": "Support costs", "project_name": PROJECT_NAME}, 2),
+        ({"id": "Workspace costs"}, 2),
+    )
+    for read, expected in reads:
+        before = len(drive.backend.requests)
+        await drive.read_json(entity_type="dashboard", **read)
+        calls = len(drive.backend.requests) - before
+        by_name = read["id"] not in (PROJECT_DASHBOARD_ID, WORKSPACE_DASHBOARD_ID)
+        assert (2 <= calls <= 3) if by_name else (1 <= calls <= 3), (read, calls)
+        assert calls == expected, (read, calls)
+
+
+@probe("dashboard_lists_the_workspace_or_one_project")
+async def _dashboard_rows(drive: Driver) -> None:
+    workspace = await drive.call("list", entity_type="dashboard")
+    assert WORKSPACE_DASHBOARD_ID in workspace
+    assert "section_count | widget_count" in workspace
+    assert PROJECT_DASHBOARD_ID not in workspace
+    for scope in ({"project_name": PROJECT_NAME}, {"project_id": PROJECT_ID}):
+        project = await drive.call("list", entity_type="dashboard", **scope)
+        assert PROJECT_DASHBOARD_ID in project, scope
+        assert WORKSPACE_DASHBOARD_ID not in project, scope
+        sent = [r for r in drive.backend.requests if r.path == "/v1/private/insights-views"]
+        assert sent[-1].query.get("project_id") == [PROJECT_ID], scope
 
 
 @probe("online_rule_is_where_score_names_come_from")

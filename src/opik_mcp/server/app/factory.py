@@ -39,7 +39,7 @@ def build_app() -> ASGIApp:
     # so hosted deployments must add their public host (and browser-client
     # origins). Applied here for the same read-at-build-time reason as above.
     mcp.settings.transport_security = TransportSecuritySettings(
-        enable_dns_rebinding_protection=settings.opik_mcp_dns_rebinding_protection,
+        enable_dns_rebinding_protection=settings.dns_rebinding_protection_enabled,
         allowed_hosts=settings.allowed_hosts_list,
         allowed_origins=settings.allowed_origins_list,
     )

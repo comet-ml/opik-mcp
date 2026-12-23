@@ -37,7 +37,7 @@ from opik_mcp.read_list.project_scope import resolve_project_id
 from opik_mcp.read_list.ui_links import ProjectArea, project_page_url
 from opik_mcp.writes.errors import BackendError
 from opik_mcp.writes.models import _RequiredProjectMixin, _StrictBase
-from opik_mcp.writes.wire import BuildContext, WireRequest, dump, refuse
+from opik_mcp.writes.wire import BuildContext, WireRequest, dump, prepared_id, refuse
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from opik_mcp.writes.registry import WriteOperation
@@ -168,7 +168,7 @@ def build_job_action(op: WriteOperation, items: list[BaseModel], ctx: BuildConte
     """The project is in the path and the payload was only ever scope, so the
     body is empty. A dry run has no resolved id unless the caller passed one,
     and echoes the template in its place."""
-    project_id = ctx.prepared or _passed_project_id(items) or "{project_id}"
+    project_id = ctx.prepared_id or _passed_project_id(items) or "{project_id}"
     return WireRequest(op.endpoint.format(project_id=project_id))
 
 
@@ -177,7 +177,7 @@ def build_issue_action(
 ) -> WireRequest:
     """The issue is in the path; the body is the project and the new status."""
     single = dump(items[0])
-    scope = ctx.prepared or _passed_project_id(items) or "{project_id}"
+    scope = ctx.prepared_id or _passed_project_id(items) or "{project_id}"
     return WireRequest(
         op.endpoint.format(issue_id=single["issue_id"]),
         {"project_id": scope, "status": ISSUE_STATUS[op.name]},
@@ -236,9 +236,10 @@ def decorate(
     items: list[BaseModel],
     out: dict[str, Any],
     settings: Settings,
-    project_id: str | None,
+    prepared: object,
 ) -> None:
     """Add the page to open and, for a trigger, what to expect there."""
+    project_id = prepared_id(prepared)
     if project_id is None:
         return
     if op.name in ISSUE_OPS:
@@ -263,7 +264,7 @@ def decorate(
         )
 
 
-def dry_run_note(op: WriteOperation, items: list[BaseModel], _prepared: str | None) -> str | None:
+def dry_run_note(op: WriteOperation, items: list[BaseModel], _prepared: object) -> str | None:
     """What a preview cannot show, and only when the caller passed a name:
     with a UUID in hand the preview is the real request, and saying otherwise
     would undersell it."""

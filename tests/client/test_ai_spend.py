@@ -173,6 +173,18 @@ async def test_session_narrative_quotes_id_and_window_is_optional() -> None:
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("session_id", ["%2e%2e", "%2e%2e%2f%2e%2e", "%0a", "%00", "%7f"])
+async def test_an_id_that_decodes_twice_to_a_dot_segment_or_control_is_never_sent(
+    session_id: str,
+) -> None:
+    with respx.mock(base_url=OPIK_BASE, assert_all_called=False) as mock:
+        route = mock.route()
+        with pytest.raises(OpikValidationError, match="is not a valid id"):
+            await _client().get_spend_session_narrative(session_id, project_name="p")
+    assert not route.called
+
+
+@pytest.mark.anyio
 async def test_403_becomes_spend_admin_required_error() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
         mock.post(f"{SPEND}/summary").mock(return_value=httpx.Response(403))

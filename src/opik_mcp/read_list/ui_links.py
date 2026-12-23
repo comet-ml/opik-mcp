@@ -28,6 +28,7 @@ from opik_mcp.config import DEFAULT_WORKSPACE, Settings, opik_rest_base
 from opik_mcp.identity.context import (
     classify_bearer,
     inbound_authorization,
+    inbound_ui_base,
     inbound_workspace,
     resolved_workspace_name,
 )
@@ -36,11 +37,19 @@ from opik_mcp.identity.context import (
 def opik_ui_base(settings: Settings) -> str | None:
     """Opik **UI** base URL, or ``None`` when Opik's location is unconfigured.
 
-    Derived from :func:`opik_rest_base` — the single source of truth for where
-    Opik lives (``OPIK_URL`` override, else ``COMET_URL_OVERRIDE + "/opik/api"``).
+    ``OPIK_MCP_PUBLIC_UI_URL`` wins, then the address the request came in on
+    (set only under ``OPIK_MCP_AUTH=none``, where ``OPIK_URL`` is an in-cluster
+    address no user can open). Otherwise derived from :func:`opik_rest_base`,
+    the single source of truth for where Opik lives (``OPIK_URL`` override,
+    else ``COMET_URL_OVERRIDE + "/opik/api"``).
     That base is the REST **API** base (``…/opik/api``); the UI lives at the
     same origin without the trailing ``/api`` segment, so we strip it.
     """
+    if settings.opik_mcp_public_ui_url:
+        return settings.opik_mcp_public_ui_url.rstrip("/")
+    request_base = inbound_ui_base.get()
+    if request_base:
+        return request_base
     base = opik_rest_base(settings)
     if base is None:
         return None

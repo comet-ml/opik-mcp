@@ -17,10 +17,10 @@ is an OAuth token. Any other bearer is an API key.
 
 | | OAuth token | API key |
 |---|---|---|
-| Checked by opik-mcp | Introspected on every request, with a short cache | No |
+| Checked by opik-mcp | Introspected on every request, with a short cache | `GET /v1/private/auth/workspace` on every request, with the same cache |
 | Forwarded to opik-backend | The full `Authorization` header | The full `Authorization` header |
 | Workspace | Taken from the token by opik-backend; an inbound `Comet-Workspace` header is forwarded and checked against it | The inbound `Comet-Workspace` header, else `OPIK_WORKSPACE` (or `COMET_WORKSPACE`), else `default` |
-| Dead credential | HTTP 401 `invalid_token`, so the host refreshes. A backend 401 on a data call first comes back as a tool error inside HTTP 200; the retry gets the 401 | A tool error inside HTTP 200 that says to check `OPIK_API_KEY` and `OPIK_WORKSPACE` |
+| Dead credential | HTTP 401 `invalid_token`, so the host refreshes. A backend 401 on a data call first comes back as a tool error inside HTTP 200; the retry gets the 401 | HTTP 401 `invalid_token`; a key refused only inside the cache window first comes back as a tool error that says to check `OPIK_API_KEY` and `OPIK_WORKSPACE` |
 
 Whether a hosted API-key call should fall back to `OPIK_WORKSPACE` is an open
 question in [runtime](../runtime/design-doc.md#credential-and-workspace).
@@ -29,7 +29,7 @@ question in [runtime](../runtime/design-doc.md#credential-and-workspace).
 
 - Health, discovery and OAuth-flow paths need no auth, including anything
   under `/.well-known/` or `/mcp/.well-known/` (`_is_unauth_path`).
-- A missing header, a scheme other than `Bearer` or an empty token gets 401
+- Unless `OPIK_MCP_AUTH=none`, a missing header, a scheme other than `Bearer` or an empty token gets 401
   `{"error": "unauthorized"}`.
 - An OAuth token that opik-backend calls dead gets 401 `invalid_token`, and
   nothing is forwarded. Hosts run the `refresh_token` grant on this code.
@@ -37,13 +37,44 @@ question in [runtime](../runtime/design-doc.md#credential-and-workspace).
   is the protected-resource URL at the host root of `OPIK_MCP_RESOURCE_URI`,
   or the relative path when that is unset (`_resource_metadata_url`). The served
   app always sends it. A URL under the resource path would hit the auth middleware (#139).
-- A well-formed API key is never refused here. `initialize` succeeds, and the
-  first tool call carries the backend's answer as a tool error.
+- An API key opik-backend answers 401 for gets the same 401 `invalid_token`,
+  and nothing runs: not `initialize`, not `tools/list`, not any tool. Tools that never call the backend (`send_feedback`,
+  `read_skill`, `schema`) would otherwise answer any string. The check sends the
+  workspace data calls will use, since opik-backend answers a missing one with
+  403 before it looks at the key. Its 403 (a real key outside that workspace,
+  as `{"code": 403, "message": …}`) is let through; each data call is refused.
+  A 403 with any other body, such as a firewall page, is a refusal.
+  Any other 4xx from the check (a 429, an oversized header) is a refusal too;
+  only a 5xx or no answer lets the request through unchecked.
 - `/.well-known/oauth-protected-resource` serves the RFC 9728 document. The
   paths in `_PROXIED_OAUTH_PATHS` are proxied to `OPIK_MCP_AS_URL`. Both
   answer 503 when that setting is unset.
 - `/health/ready` sends a HEAD to `COMET_URL_OVERRIDE` (the default Comet URL if empty).
+  With `OPIK_MCP_AUTH=none` it asks the Opik backend instead.
   A 5xx, a timeout or a network error is not ready; a malformed URL is a 500 on purpose.
+
+### No auth, for open-source Opik
+
+`OPIK_MCP_AUTH=none` is the mode the open-source Opik stack runs. Its backend
+has no auth, so a request without `Authorization` is served and forwarded
+without one; a request that carries a bearer takes the usual path. Any other
+scheme, such as Basic from a proxy in front of Opik, counts as no credentials.
+Each tool call uses the credentials of its own request, never the handshake's.
+
+- Access is the same as the open-source REST API: anyone who can reach the
+  server reaches the data.
+- It refuses to start next to `OPIK_MCP_AS_URL`, so a copied value cannot open
+  an OAuth deployment.
+- It refuses to start with `OPIK_API_KEY` set, so no anonymous caller acts
+  with the server's key.
+- Links use `OPIK_MCP_PUBLIC_UI_URL` when set. Otherwise they use the address
+  the request came in on: `X-Forwarded-Host` or `Host`, `X-Forwarded-Proto`,
+  and `X-Forwarded-Prefix` for a Helm `rootPath` (`request_ui_base`). A value
+  that is not a plain host or path is dropped. `OPIK_URL` is an in-cluster
+  address no user can open.
+- The Host check is off unless `OPIK_MCP_ALLOWED_HOSTS` is set, because users
+  reach an install on addresses it cannot know (a LAN IP, any domain). The
+  Origin check (`OPIK_MCP_ALLOWED_ORIGINS`) turns on and off with it.
 
 ### OAuth validation and refresh
 
@@ -101,7 +132,9 @@ chart, [tool-surface](../tool-surface/design-doc.md) the instructions and links.
 ## Decisions
 
 - opik-mcp mints no tokens and keeps no session store; opik-backend mints them. No ADR yet (OPIK-8497).
-- API keys are forwarded unchecked; opik-backend's auth filter enforces them.
+- API keys are checked before any tool runs, because some tools never reach
+  opik-backend's auth filter. Only a 5xx or no answer fails open, as for OAuth;
+  any other 4xx is a refusal. An accepted key is cached like an OAuth token.
   OAuth tokens are introspected because the MCP authorization spec requires a
   401 for an expired token, the host's only signal to refresh. A dead token
   used to come back inside HTTP 200, and users lost the connector about an
@@ -117,6 +150,8 @@ chart, [tool-surface](../tool-surface/design-doc.md) the instructions and links.
   follow cross-origin redirects during discovery (#139).
 - The audience check only logs. The AS and opik-mcp are configured
   separately, and a strict check could lock every host out in one deploy (#182).
+- The no-auth mode is an explicit setting, not "no AS and no key": a missing
+  value on an OAuth deployment must not open it (OPIK-8918).
 - Credentials are kept only as SHA-256 digests in LRU maps, so the stores never hold a bearer in plaintext (#161).
 
 ### Traps
@@ -135,6 +170,10 @@ chart, [tool-surface](../tool-surface/design-doc.md) the instructions and links.
 
 - Shape checks, the 401 challenge and API keys initializing:
   `tests/identity/test_http_auth.py`, `tests/identity/test_oauth_passthrough_mode.py`.
+- A refused API key gets 401 before any tool:
+  `test_a_refused_api_key_gets_401_before_any_tool_can_run`; every tool and
+  `tools/list`, for no header, a malformed one, a refused key and an accepted
+  one: `tests/hermetic/test_http_tool_auth.py`.
 - An API key keeps its wording on a backend 401:
   `test_upstream_401_in_api_key_mode_keeps_the_api_key_wording`.
 - `invalid_token`, fail-open, the cache and its eviction:
@@ -149,9 +188,15 @@ chart, [tool-surface](../tool-surface/design-doc.md) the instructions and links.
   `test_a_forwarded_api_key_bearer_is_not_resolved_as_our_own`;
   the install's own key: `tests/identity/test_account_identity.py`.
 - Rejection buckets and skipped paths: `tests/analytics/test_auth_rejected.py`.
+- No-auth mode, request-derived links, the Host check and the AS guard:
+  `tests/server/test_no_auth_mode.py`; over a socket:
+  `tests/hermetic/test_http_no_auth.py`.
 
 ## Log
 
+- 2026-12-18: the key check always names a workspace, and only opik-backend's own JSON 403 counts as a real key.
+- 2026-12-18: API keys are checked with opik-backend before any tool runs, so tools that never call it are not open to any string.
+- 2026-12-14: `OPIK_MCP_AUTH=none` with request-derived links, for the server packaged with open-source Opik (OPIK-8918).
 - 2026-09-23: the introspected workspace name also feeds UI links; no link when an OAuth caller's workspace is unknown (#201).
 - 2026-09-04: expired OAuth tokens get 401 `invalid_token`, with a validation cache, so hosts refresh (#182).
 - 2026-08-13: caller identity resolved for OAuth tokens and API keys, so events name the user (#161).

@@ -85,6 +85,14 @@ project if set, tool selection, the link rule, and today's UTC date.
   declares and the record leaves out comes back `null`, and the marker says
   `not set: …` (see [Record shapes](#record-shapes)). A dotted path into a
   score list returns that entry whole (`trace.feedback_scores.helpfulness`).
+  On `trace`, a `fields` list that names no span key (`spans`, `moreSpans`,
+  `spanBodies`, `spansTruncated`, `spansError`) skips the spans call, and the
+  marker lists `spans` as omitted
+  (`test_a_trace_read_whose_fields_name_no_span_skips_the_spans_call`). The
+  same holds for `thread` and its messages
+  (`test_a_thread_read_whose_fields_name_no_message_skips_the_turns_call`) and
+  `prompt` and its versions
+  (`test_a_prompt_read_whose_fields_name_no_version_skips_the_versions_call`).
 - A backend failure is one sentence: what was asked and what to change
   (`raise_for_status` in `src/opik_mcp/client/errors/__init__.py`). A missing record
   adds the `list('<type>', …)` call for a listable type
@@ -216,7 +224,15 @@ cannot tell an empty field from an unknown one.
 
 Root modules stay generic ([ADR 0004](../decisions/0004-entity-logic-in-its-namespace.md));
 `entity_names_at_root` in `tests/repo/ratchets.json` is empty and stays so: a root table
-for one entity is a missing hook on `EntityHandler`.
+for one entity is a missing hook on `EntityHandler`. One such hook is
+`search_takes_project`: a handler that sets it gets the caller's `project_id` /
+`project_name` in `search_by_name_fn`, so a name is looked up in the project
+named (a dashboard's), and the read refuses a non-UUID `project_id` first
+(`tests/read_list/test_name_search_scope.py`). A candidate a name search
+returns may carry `fetch_args` (`FETCH_ARGS` in `handler.py`), keyword
+arguments the read passes to the entity's fetch after a single match, so a
+search that already has the record need not ask for it again; the candidates
+refusal never prints them.
 
 `decorations.block` runs an optional part of a read under a deadline. A
 failure or timeout becomes `{"error": "Could not load …"}` and the read still
@@ -339,6 +355,9 @@ Boundaries:
 ## Log
 
 - 2026-12-15: `EntityHandler.is_read_to_wait` marks an entity whose read is never answered from the repeat-read cache; `evaluation_starter_build` joins the `read` enum, three starter operations the `write` and `schema` enums (+742 bytes).
+- 2026-12-17: `search_takes_project` passes the caller's project to an entity's name search, and a candidate may carry `fetch_args` for the fetch, so a dashboard name is found inside a project and read from its search row without a root table (OPIK-9266).
+- 2026-12-10: a projected trace read whose fields name no span no longer calls the spans endpoint; instructions and skills send many-trace questions to `list` (OPIK-9681).
+- 2026-12-11: projected thread and prompt reads skip the messages and versions calls the same way (OPIK-9681).
 - 2026-11-23: `fields=` takes the fields of each entity's schema from opik's OpenAPI spec, so a field the backend left out is `not set` instead of refused; a daily workflow keeps the spec copy current (OPIK-8948).
 - 2026-11-06: each tool's title is repeated in its annotations, for the Connectors Directory listing; +158 bytes (#272).
 - 2026-10-23: `read_view_fn` lets an entity state a long field of its own by size on a read without `fields`; "covered by Phase 1" left the instructions (OPIK-8951).

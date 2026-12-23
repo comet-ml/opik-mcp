@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import logging
+from contextvars import ContextVar
 from typing import Any
 
 import httpx
@@ -50,6 +51,16 @@ from opik_mcp.writes.wire import BuildContext, WireRequest, dump, safe_body
 
 logger = logging.getLogger("opik_mcp.writes.dispatch")
 
+# A ContextVar and not a module global: two writes can be in flight on one
+# server, and each must report its own facts.
+_WRITE_FACTS: ContextVar[dict[str, str] | None] = ContextVar("write_facts", default=None)
+
+
+def write_facts() -> dict[str, str]:
+    """The ``facts_fn`` properties of the write that just returned; empty after a
+    dry run, a failed write, or an operation without one."""
+    return dict(_WRITE_FACTS.get() or {})
+
 
 # Map ``target`` discriminator → URL path segment used by the Opik BE for
 # score/comment endpoints. Centralizing the table prevents drift between
@@ -71,6 +82,7 @@ async def run_write(
     Everything an operation does differently is a hook on its registry entry,
     so nothing here knows what any particular operation is for.
     """
+    _WRITE_FACTS.set({})
     op = _stage1_lookup(operation)
     items, is_batch = _stage2_validate(op, data)
     _stage3_authorize(op, scopes)
@@ -82,7 +94,7 @@ async def run_write(
     # client, no backend calls — so it never depends on config or network.
     http_client: OpikClient | None = None
     resolved_settings = settings or get_settings()
-    prepared: str | None = None
+    prepared: object = None
     if not dry_run:
         http_client = client if client is not None else make_opik_client(resolved_settings)
         if op.prepare_fn is not None:
@@ -129,8 +141,15 @@ async def run_write(
         path=request.path,
         item_count=_rows_sent(op=op, items=items, body=request.body),
     )
+    # The backend has accepted the write: a failure from here on must not
+    # answer it as failed, or a retry would repeat it.
     if op.decorate_fn is not None:
-        op.decorate_fn(op, items, out, resolved_settings, prepared)
+        try:
+            op.decorate_fn(op, items, out, resolved_settings, prepared)
+        except Exception:
+            logger.warning(
+                "decorating %s failed; the write itself succeeded", op.name, exc_info=True
+            )
     if op.confirm_fn is not None:
         try:
             await op.confirm_fn(op, http_client, items, resp, out, resolved_settings, prepared)
@@ -138,6 +157,11 @@ async def run_write(
             logger.warning(
                 "confirm after %s failed; the write itself succeeded", op.name, exc_info=True
             )
+    if op.facts_fn is not None:
+        try:
+            _WRITE_FACTS.set(op.facts_fn(items, prepared))
+        except Exception:
+            logger.debug("facts for %s failed; the write itself succeeded", op.name, exc_info=True)
     return out
 
 

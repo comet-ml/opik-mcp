@@ -31,12 +31,14 @@ says whether the tool or the model was wrong.
 
 **A fresh fixture per run.** Every run seeds its own fixture: one project named
 after the run, plus datasets, experiments, prompts and rules carrying the same
-name, all under `mcp-live-run-<run>`. It takes seconds locally and under a
+name, all under `mcp-live-run-<run>`. Dashboards are deleted through the
+backend by that name, since the MCP never deletes one. It takes seconds locally and under a
 minute on cloud, and the run deletes it at the end with everything its writes
 created. No fixture outlives a run, so none can go stale or drift in a shared
 workspace. The online rules are created disabled, so cloud never runs the
 seeded LLM judges. The fixture has a content axis (errored traces, threads,
-scores, two experiments with known regressions, Diagnostics issues) and a size
+scores, two experiments with known regressions, Diagnostics issues, a workspace
+and a project dashboard with widgets) and a size
 axis: a tiny, a typical, a heavy and a wide trace, a short and a long thread, a
 small and a wide dataset, a prompt with a long history, more rules and score
 names than the project summary lists. Each large case crosses the limit a read
@@ -159,6 +161,7 @@ OPIK_URL=http://127.0.0.1:28080 uv run python scripts/seed_e2e_backend.py --pref
 
 ## Log
 
+- 2026-12-17: the fixture seeds a workspace and a project dashboard and the wipe deletes both kinds by name, so the dashboard reads and writes are checked live (OPIK-9266).
 - 2026-09-25: live tool e2e against a seeded open source Opik on every PR and a
   cloud workspace nightly, with a Slack alert (#211).
 - 2026-12-09: open source runs under cloud's read limits, the record-shapes

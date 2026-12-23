@@ -98,6 +98,10 @@ _PROJECT_SCOPED = re.compile(r"^https?://[^\s?#]*?/projects/[^/?#]+/(?P<area>[^?
 #: The backend's own redirect, which resolves workspace and project server-side.
 _SESSION_REDIRECT = re.compile(r"^https?://[^\s?#]*?/v1/session/redirect/")
 
+#: A workspace dashboard's page, ``/$workspaceName/dashboards/$dashboardId`` in the
+#: UI (its ``ResourceLink``); the one page outside a project the server links to.
+_WORKSPACE_DASHBOARD = re.compile(r"^https?://[^\s?#]*?/[^/?#]+/dashboards/[0-9a-fA-F-]{36}$")
+
 _SRC = pathlib.Path(__file__).resolve().parents[2] / "src" / "opik_mcp"
 
 #: The one module allowed to write a UI path. Everything else calls it.
@@ -150,12 +154,14 @@ def ui_path_offenders(source: str, *, filename: str) -> list[str]:
 def live_project_url(url: str) -> bool:
     """Is this a URL the Opik UI actually serves?
 
-    True for a project-scoped page whose area the router defines, and for the
-    backend redirect, which derives both workspace and project from the id it
-    is given. False for everything else — including the paths that still
+    True for a project-scoped page whose area the router defines, a workspace
+    dashboard's page, and the backend redirect, which derives both workspace
+    and project from the id it is given. False for everything else — including the paths that still
     resolve today by way of the compatibility shim.
     """
     if _SESSION_REDIRECT.match(url):
+        return True
+    if "/projects/" not in url and _WORKSPACE_DASHBOARD.match(url):
         return True
     match = _PROJECT_SCOPED.match(url)
     if match is None:

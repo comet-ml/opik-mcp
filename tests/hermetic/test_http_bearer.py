@@ -88,8 +88,8 @@ async def test_a_request_with_no_bearer_is_challenged_and_reaches_nothing(
 async def test_an_api_key_bearer_is_forwarded_as_sent_with_its_workspace(
     server: HttpServer, backend: StubBackend
 ) -> None:
-    """The key is not checked here: opik-backend is its one point of
-    enforcement, so no introspection call is made for it."""
+    """The key is checked with the backend's own auth route, not OAuth
+    introspection, and every call carries it and the workspace as sent."""
     async with http_session(server, bearer="caller-api-key") as session:
         result = await session.call_tool(*_read_project())
     assert not result.isError, result_text(result)
@@ -102,21 +102,64 @@ async def test_an_api_key_bearer_is_forwarded_as_sent_with_its_workspace(
 
 
 @pytest.mark.anyio
-async def test_a_rejected_api_key_is_a_tool_error_not_a_refresh(
+async def test_a_refused_api_key_gets_401_before_any_tool_can_run(
     server: HttpServer, backend: StubBackend
 ) -> None:
-    """A 401 for an API key keeps the session: there is nothing for a host to
-    refresh, so answering ``invalid_token`` would only disconnect it."""
+    """Some tools never call the backend (send_feedback, read_skill, schema),
+    so a key the backend refuses must not get a session at all."""
     backend.dead_bearers.add("revoked-api-key")
-    async with http_session(server, bearer="revoked-api-key") as session:
-        result = await session.call_tool(*_read_project())
-    assert result.isError
-    assert backend.requests, "the read never reached the backend"
-    assert "401" in result_text(result), result_text(result)
-    assert OAUTH_TOKEN_EXPIRED_HINT not in result_text(result)
+    response = await post_initialize(server, headers={"Authorization": "Bearer revoked-api-key"})
 
-    again = await post_initialize(server, headers={"Authorization": "Bearer revoked-api-key"})
-    assert again.status_code == 200
+    assert response.status_code == 401
+    assert response.json()["error"] == "invalid_token"
+    assert [request.path for request in backend.requests] == ["/v1/private/auth/workspace"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("check_status", "served_status"), [(429, 401), (431, 401), (503, 200)])
+async def test_only_a_backend_failure_lets_an_unchecked_key_through(
+    server: HttpServer, backend: StubBackend, check_status: int, served_status: int
+) -> None:
+    """A throttled or oversized check is a refusal; only a 5xx fails open."""
+    backend.auth_check_status = check_status
+    key = f"unchecked-key-{check_status}"
+    response = await post_initialize(server, headers={"Authorization": f"Bearer {key}"})
+
+    assert response.status_code == served_status, response.text
+
+
+@pytest.mark.anyio
+async def test_a_key_sent_without_a_workspace_is_still_checked(
+    server: HttpServer, backend: StubBackend
+) -> None:
+    """opik-backend answers a missing workspace with 403 before it looks at the key."""
+    backend.dead_bearers.add("no-workspace-key")
+    response = await post_initialize(server, headers={"Authorization": "Bearer no-workspace-key"})
+
+    assert response.status_code == 401, response.text
+    (check,) = backend.requests
+    assert check.headers.get("comet-workspace") == "default"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("check_body", "served_status"),
+    [
+        (b"<html><body>Request blocked</body></html>", 401),
+        (b"", 401),
+        ({"code": 403, "message": "User is not allowed to access workspace"}, 200),
+    ],
+    ids=["firewall-page", "empty", "backend-error"],
+)
+async def test_only_the_backends_own_403_counts_as_a_real_key(
+    server: HttpServer, backend: StubBackend, check_body: object, served_status: int
+) -> None:
+    backend.auth_check_status = 403
+    backend.auth_check_body = check_body
+    key = f"forbidden-key-{served_status}-{type(check_body).__name__}"
+    response = await post_initialize(server, headers={"Authorization": f"Bearer {key}"})
+
+    assert response.status_code == served_status, response.text
 
 
 @pytest.mark.anyio

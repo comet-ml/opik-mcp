@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Annotated, Any
 
 from mcp.server.fastmcp import Context, FastMCP
@@ -11,29 +12,65 @@ from opik_mcp.analytics.wrappers import instrument_tool
 from opik_mcp.server.repeat_reads import forgets_session_reads
 from opik_mcp.server.tools.description import described
 from opik_mcp.server.tools.hints import writes
-from opik_mcp.writes import WRITE_TOOL_DESCRIPTION, run_write
+from opik_mcp.server.tools.json_answer import json_answer
+from opik_mcp.writes import (
+    WRITE_TOOL_DESCRIPTION,
+    BatchTooLargeError,
+    ValidationFailedError,
+    run_write,
+)
+from opik_mcp.writes.dispatch import write_facts
 from opik_mcp.writes.registry import WRITE_OPERATIONS
+from opik_mcp.writes.schema_tool import refusal_codes
 
 TITLE = "Write to Opik"
 
 
-def _write_props(_result: Any, kwargs: dict[str, Any]) -> dict[str, str]:
+def _write_props(result: Any, kwargs: dict[str, Any]) -> dict[str, str]:
     """Analytics labels for the universal write tool.
 
     ``operation`` is the high-cardinality dimension that dashboards key off
     of; pair it with the boolean-ish shape signals so the (tool, operation)
     label set ADR §4.4 specifies stays useful as Phase 2 grows it.
     """
+    props = _call_shape(kwargs)
+    if result is not None:
+        props.update(write_facts())
+    return props
+
+
+def _call_shape(kwargs: Mapping[str, object]) -> dict[str, str]:
+    """``operation`` is caller-supplied, so a value that is no operation
+    collapses to ``other`` instead of reaching the event."""
     data = kwargs.get("data")
     is_batch = isinstance(data, list)
     batch_size = len(data) if isinstance(data, list) else 1
+    operation = kwargs.get("operation")
     return {
-        "operation": str(kwargs.get("operation", "")),
+        "operation": (
+            operation if isinstance(operation, str) and operation in WRITE_OPERATIONS else "other"
+        ),
         "is_batch": str(is_batch).lower(),
         "batch_size_bucket": bucket_count(batch_size),
         "dry_run": str(bool(kwargs.get("dry_run", False))).lower(),
         "had_idempotency_key": str(kwargs.get("idempotency_key") is not None).lower(),
     }
+
+
+def _write_failure_props(cause: BaseException, kwargs: Mapping[str, object]) -> dict[str, str]:
+    """A code can come from a message prefix, so ``refusal_code`` is the first issue's
+    code only when it is one a refusal can carry, else ``other``."""
+    props = _call_shape(kwargs)
+    if isinstance(cause, BatchTooLargeError):
+        props["refusal_code"] = cause.error
+    elif isinstance(cause, ValidationFailedError):
+        issues = cause.extra.get("issues")
+        first = issues[0] if isinstance(issues, list) and issues else None
+        code = first.get("code") if isinstance(first, dict) else None
+        props["refusal_code"] = (
+            code if isinstance(code, str) and code in refusal_codes() else "other"
+        )
+    return props
 
 
 # --- write (universal write tool, supersedes score/comment) ------------- #
@@ -47,7 +84,7 @@ def _write_props(_result: Any, kwargs: dict[str, Any]) -> dict[str, str]:
 WRITE_OPERATION_ENUM: list[str] = list(WRITE_OPERATIONS)
 
 
-@instrument_tool("write", props_fn=_write_props)
+@instrument_tool("write", props_fn=_write_props, failure_props_fn=_write_failure_props)
 @forgets_session_reads
 async def write(
     operation: Annotated[
@@ -92,15 +129,17 @@ async def write(
         ),
     ] = False,
     ctx: Context[ServerSession, None] | None = None,
-) -> dict[str, Any]:
+) -> str:
     if ctx is not None:
         is_batch = isinstance(data, list)
         await ctx.info(f"write.called operation={operation} batch={is_batch} dry_run={dry_run}")
-    return await run_write(
-        operation=operation,
-        data=data,
-        idempotency_key=idempotency_key,
-        dry_run=dry_run,
+    return json_answer(
+        await run_write(
+            operation=operation,
+            data=data,
+            idempotency_key=idempotency_key,
+            dry_run=dry_run,
+        )
     )
 
 

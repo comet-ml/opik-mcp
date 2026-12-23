@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Annotated, Any, Literal
 
 from mcp.server.fastmcp import Context, FastMCP
@@ -58,7 +59,7 @@ def _list_props(_result: Any, kwargs: dict[str, Any]) -> dict[str, str]:
     }
 
 
-def _list_failure_props(cause: BaseException) -> dict[str, str]:
+def _list_failure_props(cause: BaseException, _kwargs: Mapping[str, object]) -> dict[str, str]:
     """``oql_reject=<field>:<operator>`` for a refused filter, so a dashboard
     can count which filters agents get wrong; ``exception_type`` alone says
     only which kind of mistake. Bounded by ``OQLError.reject_shape``: fixed
@@ -84,7 +85,7 @@ async def list_entities(
         Field(
             description=(
                 "Optional substring filter on entity name. Supported for project, "
-                "experiment, prompt, dataset; ignored for sub-collections."
+                "experiment, prompt, dataset, dashboard; ignored for sub-collections."
             ),
             max_length=200,
         ),
@@ -282,8 +283,8 @@ async def list_entities(
       trace_id (no sort); read('dataset_item', id) is one case whole
     - prompt_version: prompt_id
 
-    Workspace-wide types (project, experiment, prompt, dataset) accept
-    an optional `name` substring filter. trace, span, thread, experiment and
+    Workspace-wide types (project, experiment, prompt, dataset, dashboard)
+    accept an optional `name` substring filter. trace, span, thread, experiment and
     dataset_item accept an OQL `filters` string; all but dataset_item also
     take a `sort`, and trace, span, thread take a `since`/`until` window and
     free-text `search`.

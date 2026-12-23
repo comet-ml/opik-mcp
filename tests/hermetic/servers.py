@@ -164,10 +164,16 @@ def _wait_until_live(process: subprocess.Popen[bytes], port: int, stderr: IO[byt
 
 @asynccontextmanager
 async def http_session(
-    server: HttpServer, *, bearer: str, workspace: str | None = WORKSPACE
+    server: HttpServer,
+    *,
+    bearer: str | None,
+    workspace: str | None = WORKSPACE,
+    extra_headers: dict[str, str] | None = None,
 ) -> AsyncIterator[ClientSession]:
     """A session over Streamable HTTP, sending the headers a host sends."""
-    headers = {"Authorization": f"Bearer {bearer}"}
+    headers = dict(extra_headers or {})
+    if bearer is not None:
+        headers["Authorization"] = f"Bearer {bearer}"
     if workspace is not None:
         headers["Comet-Workspace"] = workspace
     with anyio.fail_after(SESSION_TIMEOUT_S):

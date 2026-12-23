@@ -46,6 +46,8 @@ STARTER_BUILD_ID = "0199c6a4-3a4c-7f1e-9d2b-000000000070"
 #: The set the stub says a starter build became.
 STARTER_DATASET_ID = "0199c6a4-3a4c-7f1e-9d2b-000000000071"
 ANNOTATOR_VIEW_HTML = "<script>kit.mount(({ trace }) => kit.card(trace.output));</script>"
+WORKSPACE_DASHBOARD_ID = "0199c6a4-3a4c-7f1e-9d2b-000000000070"
+PROJECT_DASHBOARD_ID = "0199c6a4-3a4c-7f1e-9d2b-000000000071"
 
 #: What the backend stores for a test suite, on the dataset's ``type`` and on
 #: the experiment's ``evaluation_method``. Not ``test_suite``: opik-backend's
@@ -269,6 +271,24 @@ def metric_results(body: dict[str, object], *, recorded: set[str]) -> dict[str, 
     metric = str(body.get("metric_type"))
     series = fill("metrics", metric_type=metric)
     return {"results": series.get(metric, series["OTHER"])}
+
+
+def workspace_dashboard() -> dict[str, object]:
+    return fill(
+        "dashboard",
+        dashboard_id=WORKSPACE_DASHBOARD_ID,
+        dashboard_name="Workspace costs",
+        dashboard_project_id=None,
+    )
+
+
+def project_dashboard() -> dict[str, object]:
+    return fill(
+        "dashboard",
+        dashboard_id=PROJECT_DASHBOARD_ID,
+        dashboard_name="Support costs",
+        dashboard_project_id=PROJECT_ID,
+    )
 
 
 def annotation_queue_row() -> dict[str, object]:

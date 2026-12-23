@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from opik_mcp.client.base import OpikClientBase, _drop_none
+from opik_mcp.client.base import OpikClientBase, _drop_none, uuid_segment
 
 
 class AnnotationQueueEndpoints(OpikClientBase):
@@ -29,7 +29,7 @@ class AnnotationQueueEndpoints(OpikClientBase):
         """``GET /v1/private/annotation-queues/{id}``: the only call that returns
         ``annotator_view``; list rows never carry it."""
         return await self._get_json(
-            f"/v1/private/annotation-queues/{queue_id}",
+            f"/v1/private/annotation-queues/{uuid_segment(queue_id, what='annotation queue')}",
             params=None,
             entity_hint=f"annotation queue {queue_id!r}",
         )

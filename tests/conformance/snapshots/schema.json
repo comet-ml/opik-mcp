@@ -25,6 +25,8 @@
         "evaluation_starter.create",
         "annotation_queue.create",
         "annotation_queue.update",
+        "dashboard.create",
+        "dashboard.update",
         "list.trace",
         "list.span",
         "list.thread",

@@ -43,6 +43,7 @@ from tests.hermetic.stub_records import (
     EXPERIMENT_B,
     ISSUE_ID,
     OTHER_SUITE_ID,
+    PROJECT_DASHBOARD_ID,
     PROJECT_ID,
     PROJECT_NAME,
     PROMPT_ID,
@@ -55,6 +56,7 @@ from tests.hermetic.stub_records import (
     THREAD_MODEL_ID,
     THREAD_TRACE_IDS,
     TRACE_ID,
+    WORKSPACE_DASHBOARD_ID,
     annotation_queue_row,
     dataset,
     dataset_version,
@@ -64,11 +66,13 @@ from tests.hermetic.stub_records import (
     metric_results,
     page,
     page_size,
+    project_dashboard,
     prompt_version,
     span,
     starter_build,
     thread,
     traces,
+    workspace_dashboard,
 )
 from tests.hermetic.stub_spend import spend_answer
 
@@ -211,6 +215,10 @@ class StubBackend:
     dead_bearers: set[str] = field(default_factory=set)
     #: The workspace token introspection names for a live OAuth token.
     oauth_workspace: str = "stub-oauth-workspace"
+    #: What the API-key check route answers a key not in ``dead_bearers``.
+    auth_check_status: int = 200
+    #: Its body; bytes are sent raw, as a firewall in front of Opik would.
+    auth_check_body: object = None
 
     port: int = 0
     _httpd: ThreadingHTTPServer | None = None
@@ -271,6 +279,9 @@ class StubBackend:
         headers: dict[str, str] | None = None,
     ) -> tuple[int, object]:
         query = query or {}
+        if path == "/v1/private/auth/workspace" and not (headers or {}).get("comet-workspace"):
+            # RemoteAuthService refuses a missing workspace before it checks the key.
+            return 403, {"code": 403, "message": "Workspace name should be provided"}
         if _bearer(headers or {}) in self.dead_bearers:
             # opik-backend's AuthFilter, which runs before any resource.
             return 401, {"code": 401, "message": "User not allowed to access workspace"}
@@ -284,6 +295,10 @@ class StubBackend:
             return 404, {"code": 404, "message": "HTTP 404 Not Found"}
         if self.evaluation_starters_state is None and path.startswith(_STARTERS):
             return 404, {"code": 404, "message": "HTTP 404 Not Found"}
+        if method == "GET" and path == "/v1/private/auth/workspace":
+            if self.auth_check_body is not None:
+                return self.auth_check_status, self.auth_check_body
+            return self.auth_check_status, {"workspaceName": self.oauth_workspace}
         if method == "POST" and path == "/opik/auth-oauth":
             return 200, load("oauth_introspection", workspace=self.oauth_workspace)
         if method == "POST" and path == ANALYTICS_PATH:
@@ -348,6 +363,10 @@ class StubBackend:
             f"{_STARTERS}/builds/{STARTER_BUILD_ID}": lambda: starter_build(
                 self.starter_build_status
             ),
+            "/v1/private/dashboards": lambda: page([workspace_dashboard()]),
+            f"/v1/private/dashboards/{WORKSPACE_DASHBOARD_ID}": workspace_dashboard,
+            "/v1/private/insights-views": lambda: page([project_dashboard()]),
+            f"/v1/private/insights-views/{PROJECT_DASHBOARD_ID}": project_dashboard,
         }
         if path in routes:
             return 200, routes[path]()
@@ -416,6 +435,16 @@ class StubBackend:
             return 201, starter_build("building")
         if method == "POST" and path == f"{_STARTERS}/proposals":
             return 201, starter_build("accepted")
+        # A dashboard create and update answer with the stored record, which the
+        # server reads the new id and sections from.
+        if method == "POST" and path == "/v1/private/insights-views":
+            return 201, project_dashboard()
+        if method == "PATCH" and path == f"/v1/private/insights-views/{PROJECT_DASHBOARD_ID}":
+            return 200, project_dashboard()
+        if method == "POST" and path == "/v1/private/dashboards":
+            return 201, workspace_dashboard()
+        if method == "PATCH" and path == f"/v1/private/dashboards/{WORKSPACE_DASHBOARD_ID}":
+            return 200, workspace_dashboard()
         job = _JOB.fullmatch(path)
         if job is None:
             return None
@@ -519,10 +548,14 @@ def _handler_for(stub: StubBackend) -> type[BaseHTTPRequestHandler]:
             status, payload = stub.answer(method, path, as_object, query, headers)
             # A 201 or a 204 from opik-backend carries no body, and the server
             # reads an empty one differently from ``null``.
-            encoded = b"" if payload is None else json.dumps(payload).encode()
+            is_raw = isinstance(payload, bytes)
+            if isinstance(payload, bytes):
+                encoded = payload
+            else:
+                encoded = b"" if payload is None else json.dumps(payload).encode()
             self.send_response(status)
             if encoded:
-                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Type", "text/html" if is_raw else "application/json")
             self.send_header("Content-Length", str(len(encoded)))
             self.end_headers()
             self.wfile.write(encoded)

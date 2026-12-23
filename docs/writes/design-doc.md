@@ -23,15 +23,20 @@ promises, what comes back on success and failure, and where to change or add an 
 
 ### Success
 
+The answer is compact JSON, as are `schema()` answers and the error envelope.
+
 ```json
 {"ok": true, "operation": "thread.close", "method": "PUT", "path": "/v1/private/traces/threads/close",
  "status": 204, "batch": false, "item_count": 1, "backend_body": "...", "url": "..."}
 ```
 
 - `item_count` counts the records sent, inside the envelope where there is one.
-- `url` is one UI link per call on observability, thread and annotation queue
-  writes: the row for a single write, the Logs view for a batch. It needs a
-  known project id; a `project_name` alone gives no link.
+- `url` is one UI link per call on observability, thread, annotation queue
+  and dashboard writes: the row for a single write, the Logs view for a batch,
+  the dashboard's page for a dashboard. A project-scoped link needs a known
+  project id, so a `project_name` the write does not resolve gives none; a
+  workspace dashboard's link needs no project, and a dashboard create resolves
+  its `project_name`.
 - `warning`, on an annotation queue write, says the backend accepted the write
   but did not keep the annotator view, or that the view could not be confirmed.
 - A dry run returns `{"dry_run": true, "would_call": {...}}` with method, path,
@@ -99,28 +104,41 @@ the default `ALL_WRITE_SCOPES` applies and every call passes today.
 server.write                  src/opik_mcp/server/tools/write.py
   -> write_tool.run_write     src/opik_mcp/writes/write_tool.py  (WriteError -> ToolError)
   -> dispatch.run_write       src/opik_mcp/writes/dispatch.py
-     lookup, validate, authorize, prepare, build, send, retry, finalize, decorate, confirm
+     lookup, validate, authorize, prepare, build, send, retry, finalize, decorate, confirm, facts
   -> OpikClient.write_json    src/opik_mcp/client/base.py
 ```
 
-- prepare: live calls only; a hook resolves an id the caller did not pass.
+- prepare: live calls only; a hook resolves an id the caller did not pass, or
+  returns any object of the operation's own, so an operation can carry what it
+  read before the write to build and decorate. The dispatcher passes the value
+  unopened (`BuildContext.prepared`); `prepared_id` reads it as an id and
+  raises on anything else.
 - retry: after the send, a hook may reread the answer and send a follow-up
   (a Diagnostics enable that gets 409 switches the existing job on).
 - finalize: a non-2xx status becomes `backend_error`, a 2xx the success result.
+- decorate: after a 2xx, a hook adds what the operation knows, such as a link.
+  An error it raises is logged and dropped, since the write already happened
+  and a failed answer would invite a repeat.
 - confirm: after a 2xx, a hook adds what only the response or a read-back
   shows: the id in `Location` of a record created without one, or a `warning`
   when the backend did not keep what was sent. A backend that ignores unknown
   fields answers 2xx for a write it partly dropped (an annotator view on an
   Opik without custom views). It does not run on a dry run, and an error it
   raises is logged and dropped, since the write already happened.
+- facts: after a 2xx, a hook returns analytics properties of what the write
+  did, which the `write` tool adds to its `tool_called` event through
+  `write_facts`. Allowlisted values, buckets and booleans only
+  ([analytics](../analytics/design-doc.md)). Empty after a dry run, a failed
+  write and an operation without the hook; an error it raises is dropped.
 
 - To change an operation's endpoint, method, scope or batch support, start at
   `src/opik_mcp/writes/registry.py`. Each operation's model and example sit
   beside its builder in `src/opik_mcp/writes/operations/`, and the registry
   entry points at both. The thread lifecycle models are in `observability.py`
   instead of `threads.py`: mypy reads a Pydantic model as explicit `Any`, and
-  `threads.py` is outside the `Any` baseline. The annotation queue models have
-  their own module, `annotation_queue/models.py`, on the baseline; the
+  `threads.py` is outside the `Any` baseline. The annotation queue and dashboard models have
+  their own modules, `annotation_queue/models.py` and `dashboard/models.py`,
+  on the baseline; the
   `explicit_any_findings` count skips a Pydantic model's class line, so such a
   module adds nothing to it. `src/opik_mcp/writes/models.py`
   keeps only the shared mixins, field types and example helpers.
@@ -211,9 +229,20 @@ description and `schema` follow. Also:
   `tests/hermetic/writes/test_dispatch.py`
   (`test_a_backend_rejection_quotes_only_its_error_strings`).
 - An unknown `schema` key: `tests/writes/test_schema_tool.py`.
+- A write's facts are set after an accepted write, empty after a dry run, a
+  refusal and a backend error, and a failing `facts_fn` keeps an accepted
+  write accepted: `tests/writes/test_dashboard_facts.py`.
+- `schema()` and `write()` answer without indentation:
+  `tests/conformance/test_no_duplicate_payload.py`
+  (`test_a_json_answer_is_sent_without_indentation`). A failing decoration keeps
+  an accepted write accepted: `tests/writes/test_dispatch.py`
+  (`test_an_accepted_write_is_answered_as_accepted_when_its_decoration_fails`).
 
 ## Log
 
+- 2026-12-18: a `facts` stage lets an operation report analytics properties of an accepted write (OPIK-9266).
+- 2026-12-17: `schema()` and `write()` answer as compact JSON, and a failing `decorate_fn` no longer turns an accepted write into an error (OPIK-9266).
+- 2026-12-17: `prepare_fn` may return any object, passed unopened to the later hooks, so an operation can carry what it read before the write; `dashboard.create` and `.update` use it (OPIK-9266).
 - 2026-10-23: `annotation_queue.create` and `.update`; a `confirm` stage reads a write back after the send (OPIK-8951).
 - 2026-09-25: error envelopes shrink to a sentence and the retry call; the schema is behind `schema(op)`, `backend_error` is `{status}`, and a 400/409/422 adds a capped `backend_message` (OPIK-8496).
 - 2026-09-25: operation models and examples moved from `models.py` into `writes/operations/`; write errors became plain classes (OPIK-8496).
