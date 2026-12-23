@@ -115,13 +115,10 @@ def test_schema_description_nonempty() -> None:
 def test_supports_batch_implies_endpoint_pair(name: str) -> None:
     """If batch is supported and the BE has a distinct batch path, both must be set.
 
-    ``experiment_item.create`` is an always-envelope operation with
-    ``supports_batch=True`` but no separate ``batch_endpoint`` because the
-    singleton path already accepts the envelope. ``dataset_item.upsert``
-    is also always-envelope but uses ``supports_batch=False`` to reject a
-    top-level array (which would silently lose items past index 0). Both
-    shapes are deliberate, so this assertion only checks the *false*
-    direction (batch_endpoint set → must support batch).
+    The always-envelope operations, ``dataset_item.upsert`` and
+    ``experiment_item.create``, have no ``batch_endpoint`` and use
+    ``supports_batch=False`` to reject a top-level array, which would
+    silently lose envelopes past index 0.
     """
     op = WRITE_REGISTRY[name]
     if op.batch_endpoint is not None:

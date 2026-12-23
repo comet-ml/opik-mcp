@@ -1476,6 +1476,31 @@ async def test_experiment_items_are_counted_through_their_own_envelope() -> None
 
 
 @pytest.mark.anyio
+async def test_a_list_of_experiment_item_envelopes_is_refused_not_cut_to_the_first() -> None:
+    with pytest.raises(ValidationFailedError) as exc_info:
+        await run_write(
+            operation="experiment_item.create",
+            data=[
+                {
+                    "experiment_items": [
+                        {
+                            "experiment_id": "01923456-7890-7abc-8def-000000000001",
+                            "dataset_item_id": "01923456-7890-7abc-8def-000000000002",
+                            "trace_id": f"01923456-7890-7abc-8def-00000000000{n}",
+                        }
+                    ]
+                }
+                for n in (3, 4)
+            ],
+            dry_run=True,
+            client=_client(),
+        )
+    body = json.loads(exc_info.value.to_json())
+    assert [issue["code"] for issue in body["issues"]] == ["batch_unsupported"]
+    assert list(body["example"]) == ["experiment_items"]
+
+
+@pytest.mark.anyio
 async def test_a_top_level_payload_still_counts_itself() -> None:
     result = await run_write(
         operation="trace.create",

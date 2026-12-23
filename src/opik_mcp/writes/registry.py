@@ -280,8 +280,9 @@ _REGISTRY: dict[str, WriteOperation] = {
         endpoint="/v1/private/experiments/items",
         method="POST",
         oauth_scope=SCOPE_EXPERIMENT_CREATE,
-        # Always-array shape via the {experiment_items: [...]} envelope.
-        supports_batch=True,
+        # Always-envelope operation, same as dataset_item.upsert: a top-level
+        # list would lose all but the first envelope.
+        supports_batch=False,
         envelope_items_key="experiment_items",
         parent_id_fields=("experiment_id", "dataset_item_id", "trace_id"),
         description="Attach trace + dataset_item rows to an experiment. Always the array envelope.",
