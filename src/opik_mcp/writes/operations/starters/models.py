@@ -31,7 +31,10 @@ class StarterCase(_StrictBase):
         default=None, description="What the agent receives, for a case written from the code."
     )
     expected_output: InputOutput | str = Field(
-        default=None, description="The correct answer, when the starter compares against one."
+        default=None,
+        description=(
+            "The correct answer, when the starter compares against one. Goes with `input` only."
+        ),
     )
     trace_id: UUID | None = Field(
         default=None,
@@ -54,6 +57,11 @@ class StarterCase(_StrictBase):
         if (self.input is None) == (self.trace_id is None):
             raise ValueError(
                 "case_source_invalid: a case has either `input` or `trace_id`, not both."
+            )
+        if self.trace_id is not None and self.expected_output is not None:
+            raise ValueError(
+                "case_source_invalid: a `trace_id` case keeps no `expected_output`. "
+                "Send the trace's input as `input` next to it instead."
             )
         return self
 

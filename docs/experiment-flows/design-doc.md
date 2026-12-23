@@ -108,28 +108,32 @@ sends the user's choice back. The steps an agent follows are in the
 - `read('starter', id, project_name=…)` returns the guide the caller picks
   traces with: `pick` and `check` in the backend's words, `max_cases`, and
   `candidates`, recent trace ids with the `signal` that listed each. `next`
-  names the cheapest calls that show them: a trace page where a page can,
-  and a read each for the signals no trace filter expresses. Either way it
-  comes to 20 traces at most (`MAX_TRACES`). `find_and_fix` reads on to 60
+  names the cheapest calls that show what the starter is judged on: a trace
+  page where a page can (`MAX_TRACES`), with scores where they tell a good
+  case; a read each with spans for `right_tools` and `grounded`, and a thread
+  read for `remembers` (`MAX_WHOLE_READS`). `find_and_fix` reads on to 60
   when its first page is small, as a wrong answer that logged no error is on
   no list of candidates.
   `trace_url` is one link template for all of them.
 - `write('starter.create', …)` creates the set with its cases and checks in
   one backend call. Every case is written from the code (`input`) or every
   case is a trace the caller picked (`trace_id`); mixing the two is
-  `case_source_invalid`. The body's `flow` says which: `code` or `traces`. A
+  `case_source_invalid`, and so is an `expected_output` on a trace case, which
+  the backend would drop. The body's `flow` says which: `code` or `traces`. A
   case may carry its own `assertions`, which the backend stores on that case
   of a test suite.
 - The create answer does not echo the proposal. It has the set's `id`, `name`
   and `url`; for a test suite `stored_checks`, the assertion sentences the
   backend kept, and `cases_with_own_assertions`; and `run_yourself`, the
-  checks the set does not store (every check of a dataset, the metric checks
-  of a test suite).
+  checks the set does not store: every check of a dataset. A test suite takes
+  assertions only, and stores them.
 - A create sent without an `idempotency_key` gets one made from its content
   (`content_key`), so the same call repeated answers with the set the first
   made. The backend refuses a key it saw with another project, starter or name.
 - `write('starter.dismiss', …)` records that the user wants no
   starters offered for the project. The project is sent as a query parameter.
+- On an Opik without starters, the guide read and both writes say so and point
+  to the SDK path (`has_no_starters`).
 - Both writes take `project_id` or `project_name`; a name is resolved to the id
   the backend requires, and an unknown one is refused before any write.
 
@@ -224,6 +228,7 @@ write → writes/registry.py → writes/operations/evaluation.py build hooks
 
 ## Log
 
+- 2026-12-23: the guide's `next` follows the starter and not only the signals, so spans, conversations and scores are in what the caller reads; a page of a suite's cases no longer loads the suite's assertions.
 - 2026-12-23: `starter.create` makes its own idempotency key. Agents in separate sessions made up nearly the same UUID, and a key that repeats would answer with the earlier set.
 - 2026-12-22: the caller picks a starter's traces itself, with its own key, from a guide the backend keeps. An earlier draft had Opik's assistant build the proposal; that needed Ollie, ran with the workspace owner's key, and left the caller polling. The cost is that the caller reads the traces, so the guide caps how many and names the cheapest calls.
 - 2026-12-15: evaluation starters: one write that creates the set with its cases and checks, a dismissal that the same operation undoes; `read('dataset')` shows a test suite's assertions.

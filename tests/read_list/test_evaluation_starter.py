@@ -11,6 +11,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from opik_mcp.read_list.entities.evaluation_starter import (
     MAX_TRACES,
     MAX_TRACES_READING_ON,
+    MAX_WHOLE_READS,
 )
 from opik_mcp.read_list.read_tool import run_read
 from opik_mcp.read_list.visibility import DEFAULT_LISTABLE_TYPES, DEFAULT_READABLE_TYPES
@@ -99,12 +100,42 @@ async def test_find_and_fix_reads_on_to_its_own_limit_only_when_pages_are_small(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("signal", ["failed_tool_call", "tool_call", "later_turn"])
-async def test_a_signal_no_trace_filter_expresses_is_read_by_id_up_to_a_limit(signal: str) -> None:
-    step = str((await _read(_client(signal, "recent")))["next"])
+@pytest.mark.parametrize(
+    ("starter", "signal"),
+    [("right_tools", "failed_tool_call"), ("right_tools", "recent"), ("grounded", "recent")],
+)
+async def test_a_starter_judged_on_spans_is_read_by_id_with_them(starter: str, signal: str) -> None:
+    step = str((await _read(_client(signal), starter))["next"])
 
     assert "read('trace', id" in step
-    assert "20 at most" in step
+    assert "'spans'" in step
+    assert "list('trace'" not in step, "a list row has no spans"
+    assert f"{MAX_WHOLE_READS} at most" in step
+
+
+@pytest.mark.anyio
+async def test_a_starter_judged_on_earlier_turns_reads_the_conversation() -> None:
+    step = str((await _read(_client("later_turn"), "remembers"))["next"])
+
+    assert f"read('thread', thread_id, project_id='{PROJECT}')" in step
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("starter", "has_scores"),
+    [("correct_answer", True), ("find_and_fix", True), ("follows_prompt", False)],
+)
+async def test_scores_are_on_the_page_only_where_they_tell_a_good_case(
+    starter: str, has_scores: bool
+) -> None:
+    step = str((await _read(_client("recent"), starter))["next"])
+
+    assert ("'feedback_scores'" in step) is has_scores
+
+
+@pytest.mark.anyio
+async def test_the_page_is_not_cut_to_a_window_the_backend_may_have_changed() -> None:
+    assert "since=" not in str((await _read(_client("recent")))["next"])
 
 
 @pytest.mark.anyio
@@ -128,9 +159,19 @@ async def test_a_guide_needs_its_project() -> None:
 
 
 @pytest.mark.anyio
-async def test_an_opik_without_the_guide_is_refused_as_not_found() -> None:
+async def test_a_project_opik_does_not_have_is_refused_as_not_found() -> None:
     with pytest.raises(ToolError, match=r"[Nn]ot found"):
         await _read(FakeOpikClient())
+
+
+@pytest.mark.anyio
+async def test_an_opik_without_starters_says_so_and_not_that_the_id_is_wrong() -> None:
+    client = FakeOpikClient(projects_by_id={PROJECT: {"id": PROJECT, "name": "demo"}})
+
+    with pytest.raises(ToolError, match="no evaluation starters") as refused:
+        await _read(client)
+
+    assert "read_skill('opik-evaluate')" in str(refused.value)
 
 
 def test_a_starter_is_read_and_never_listed() -> None:

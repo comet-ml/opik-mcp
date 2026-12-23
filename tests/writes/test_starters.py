@@ -183,22 +183,16 @@ async def test_the_answer_names_the_set_and_does_not_echo_the_proposal_back() ->
 
 
 @pytest.mark.anyio
-async def test_a_test_suite_reports_the_assertions_opik_stored_and_hands_back_the_rest() -> None:
-    """``stored_checks`` is the backend's record; a metric is never stored."""
+async def test_a_test_suite_reports_the_assertions_as_opik_stored_them() -> None:
     kept: dict[str, object] = {
         "kind": "assertion",
         "text": "Does not promise a delivery date (as stored).",
     }
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.post(f"{STARTERS}/proposals").mock(
-            return_value=_created("evaluation_suite", kept, METRIC)
-        )
-        out = await _write("starter.create", _create(checks=[ASSERTION, METRIC]))
+        mock.post(f"{STARTERS}/proposals").mock(return_value=_created("evaluation_suite", kept))
+        out = await _write("starter.create", _create(checks=[ASSERTION]))
 
     assert out["stored_checks"] == ["Does not promise a delivery date (as stored)."]
-    run_yourself = out["run_yourself"]
-    assert isinstance(run_yourself, dict)
-    assert run_yourself["checks"] == [METRIC]
     assert "cases_with_own_assertions" not in out
 
 
@@ -235,6 +229,7 @@ async def test_a_set_with_nothing_left_to_run_says_nothing_about_running() -> No
         ({"cases": [{"input": "hi", "trace_id": TRACE_ID}]}, "case_source_invalid"),
         ({"cases": [{"reason": "no source at all"}]}, "case_source_invalid"),
         ({"cases": [CODE_CASE, {"trace_id": TRACE_ID}]}, "case_source_invalid"),
+        ({"cases": [{"trace_id": TRACE_ID, "expected_output": "refund"}]}, "case_source_invalid"),
         ({"checks": [{"kind": "assertion", "name": "equals"}]}, "check_text_missing"),
         ({"checks": [{"kind": "metric", "text": "Is polite."}]}, "check_name_missing"),
         ({"cases": [{"input": "hi", "assertions": ["a"] * 6}]}, "too_long"),
@@ -245,6 +240,7 @@ async def test_a_set_with_nothing_left_to_run_says_nothing_about_running() -> No
         "a case with both sources",
         "a case with neither source",
         "a trace next to a case from the code",
+        "an expected output the backend would drop",
         "an assertion without its sentence",
         "a metric without its name",
         "six assertions on one case",
@@ -336,6 +332,11 @@ async def test_a_create_that_differs_in_anything_has_a_key_of_its_own(
     change: dict[str, object],
 ) -> None:
     assert await _key_sent(_create(**change)) != await _key_sent(_create())
+
+
+@pytest.mark.anyio
+async def test_a_case_with_half_an_emoji_is_sent_like_any_other() -> None:
+    assert await _key_sent(_create(cases=[{"input": {"question": "refund? \ud83d"}}]))
 
 
 @pytest.mark.anyio

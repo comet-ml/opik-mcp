@@ -17,14 +17,9 @@ import httpx
 from pydantic import BaseModel
 
 from opik_mcp.client.dataset import TEST_SUITE_ON_WIRE
-from opik_mcp.client.errors import (
-    OpikAuthError,
-    OpikNotFoundError,
-    OpikServerError,
-    OpikValidationError,
-)
 from opik_mcp.client.opik import OpikClient
 from opik_mcp.config import Settings
+from opik_mcp.read_list.entities.evaluation_starter import NO_STARTERS, has_no_starters
 from opik_mcp.read_list.errors import EntityArgValidationError
 from opik_mcp.read_list.project_scope import resolve_project_id
 from opik_mcp.read_list.ui_links import project_page_url
@@ -35,11 +30,6 @@ from opik_mcp.writes.wire import (
     dump,
     prepared_id,
     refuse,
-)
-
-NO_STARTERS: Final = (
-    "This Opik has no evaluation starters: they are turned off, or its backend predates them. "
-    "Build the set with the SDK instead: read_skill('opik-evaluate') from step 2."
 )
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -76,25 +66,6 @@ async def prepare_scope(
         raise refuse(op, "project_name", str(e), "project_scope_missing") from e
 
 
-async def _has_no_starters(client: OpikClient, project_id: str) -> bool:
-    """After a 404 from a starters route: is it the route that is missing?"""
-    # A 404 also comes from an unknown project. Only a project that reads, on a
-    # backend whose offer route does not, proves starters are off.
-    unreadable = (OpikAuthError, OpikValidationError, OpikServerError, httpx.HTTPError)
-    try:
-        await client.get_evaluation_starters(project_id)
-        return False
-    except OpikNotFoundError:
-        pass
-    except unreadable:
-        return False
-    try:
-        await client.get_project(project_id)
-    except (OpikNotFoundError, *unreadable):
-        return False
-    return True
-
-
 async def retry(
     op: WriteOperation,
     client: OpikClient,
@@ -106,7 +77,7 @@ async def retry(
         return request, resp
     body = request.body if isinstance(request.body, dict) else {}
     project_id = body.get("project_id") or (request.query or {}).get("project_id")
-    if isinstance(project_id, str) and project_id and await _has_no_starters(client, project_id):
+    if isinstance(project_id, str) and project_id and await has_no_starters(client, project_id):
         raise refuse(op, "", NO_STARTERS, "starters_unavailable")
     return request, resp
 
@@ -126,7 +97,7 @@ def build_create(op: WriteOperation, items: list[BaseModel], ctx: BuildContext) 
 def content_key(request: WireRequest) -> str:
     """The same create has the same key and any other create another one. A key a
     model makes up can repeat one from an earlier session."""
-    body = json.dumps(request.body, sort_keys=True, ensure_ascii=False)
+    body = json.dumps(request.body, sort_keys=True)
     return hashlib.sha256(body.encode()).hexdigest()
 
 

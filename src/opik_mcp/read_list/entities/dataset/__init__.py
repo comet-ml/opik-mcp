@@ -50,8 +50,13 @@ def stored_assertions(version: Mapping[str, object] | None) -> list[str]:
     return assertions
 
 
+async def fetch_record(client: OpikReadClient, entity_id: str) -> dict[str, Any]:
+    """The record alone, for a page of cases that only links to it."""
+    return await client.get_dataset(entity_id)
+
+
 async def fetch(client: OpikReadClient, entity_id: str) -> dict[str, Any]:
-    dataset = await client.get_dataset(entity_id)
+    dataset = await fetch_record(client, entity_id)
     if dataset.get("type") == TEST_SUITE_ON_WIRE:
 
         async def load() -> list[str]:
@@ -110,7 +115,7 @@ ITEM_HANDLER = EntityHandler(
     list_record_schema="DatasetItem_Public",
     read_record_schema="DatasetItem_Public",
     fetch_fn=fetch_item,
-    parent_page=ParentPage(fetch=fetch, area="datasets", subpath="items", noun="dataset"),
+    parent_page=ParentPage(fetch=fetch_record, area="datasets", subpath="items", noun="dataset"),
     list_fn=list_items,
     list_projection_fn=project_items,
     list_required_kwargs=("dataset_id",),

@@ -754,6 +754,32 @@ async def test_a_case_listing_of_a_workspace_level_dataset_says_nothing() -> Non
 
 
 @pytest.mark.anyio
+async def test_a_case_listing_of_a_test_suite_does_not_load_its_assertions() -> None:
+    """The note needs the suite's name and project; its assertions are a second call."""
+    versions_read: list[str] = []
+
+    class _Suite:
+        async def get_dataset(self, dataset_id: str, /) -> dict[str, object]:
+            return {
+                "id": dataset_id,
+                "name": "refunds",
+                "type": "evaluation_suite",
+                "project_id": PROJECT_7,
+            }
+
+        async def get_dataset_latest_version(self, dataset_id: str, /) -> None:
+            versions_read.append(dataset_id)
+
+    note = await _note_of("dataset_item")(
+        cast("OpikListClient", _Suite()),
+        _settings(),
+        PageContext(parent_id="ds-1", rows=({"id": "c-1"},)),
+    )
+    assert note is not None
+    assert versions_read == []
+
+
+@pytest.mark.anyio
 async def test_a_case_listing_survives_a_parent_that_cannot_be_read() -> None:
     """The rule every decoration lives under: it must never be the reason an
     answered page comes back as an error."""
