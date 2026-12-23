@@ -23,7 +23,6 @@ from tests.hermetic.stub_records import (
     EXPERIMENT_OTHER_SUITE,
     OTHER_SUITE_ID,
     PROJECT_ID,
-    STARTER_BUILD_ID,
     SUITE_ID,
 )
 
@@ -196,14 +195,6 @@ def test_the_starters_offer_is_keyed_by_project_and_carries_the_state_asked_of_i
     assert offer["state"] == "few_traces"
     assert {starter["type"] for starter in offer["starters"]} == {"dataset", "evaluation_suite"}
     assert [starter["id"] for starter in offer["starters"] if starter["dataset_id"]] == ["grounded"]
-
-
-def test_a_starter_build_carries_a_proposal_only_once_it_is_ready(backend: StubBackend) -> None:
-    route = f"/v1/private/evaluation-starters/builds/{STARTER_BUILD_ID}"
-    backend.starter_build_status = "building"
-    assert "proposal" not in _ok(backend, route).json()
-    backend.starter_build_status = "ready"
-    assert _ok(backend, route).json()["proposal"]["cases"]
 
 
 def test_an_opik_from_before_starters_has_none_of_their_routes(backend: StubBackend) -> None:

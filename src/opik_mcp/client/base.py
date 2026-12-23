@@ -325,6 +325,7 @@ class OpikClientBase:
         path: str,
         body: dict[str, Any] | list[Any],
         *,
+        query: dict[str, str] | None = None,
         idempotency_key: str | None = None,
         events: int = 1,
     ) -> httpx.Response:
@@ -352,7 +353,9 @@ class OpikClientBase:
         if idempotency_key is not None:
             headers["Idempotency-Key"] = idempotency_key
         async with self._http() as http:
-            request = http.build_request(method, url, content=content, headers=headers)
+            request = http.build_request(
+                method, url, params=query, content=content, headers=headers
+            )
             return await self._send(http, request, events=events)
 
 

@@ -73,10 +73,12 @@ def test_thread_needs_project_and_is_id_only() -> None:
 
 
 def test_needs_project_is_declared_by_project_scoped_reads_only() -> None:
-    """thread and agent_insights_issue need project scope on read — every other
-    fetcher is (client, id)."""
+    """thread, agent_insights_issue and starter need project scope on read — every
+    other fetcher is (client, id)."""
     for entity_type, handler in ENTITY_REGISTRY.items():
-        assert handler.needs_project is (entity_type in {"thread", "agent_insights_issue"})
+        assert handler.needs_project is (
+            entity_type in {"thread", "agent_insights_issue", "starter"}
+        )
 
 
 def test_optional_kwargs_never_overlap_required_ones() -> None:

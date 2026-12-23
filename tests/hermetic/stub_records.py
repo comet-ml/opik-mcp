@@ -177,16 +177,12 @@ def dataset_version(dataset_id: str) -> dict[str, object]:
     return fill("dataset_version", dataset_id=dataset_id)
 
 
-def starter_build(status: str) -> dict[str, object]:
-    """A starter build as ``EvaluationStarterBuild`` serialises it: null fields absent."""
-    build = fill("evaluation_starter_build", status=status)
-    if status in {"ready", "accepted"}:
-        build["proposal"] = fill("evaluation_starter_proposal")
-    if status == "accepted":
-        build["dataset_id"] = STARTER_DATASET_ID
-    if status == "failed":
-        build["failure_reason"] = "out_of_credits"
-    return build
+def starter_build() -> dict[str, object]:
+    """What a create answers: the record of the set, as ``EvaluationStarterBuild`` serialises it."""
+    return fill("evaluation_starter_build") | {
+        "proposal": fill("evaluation_starter_proposal"),
+        "dataset_id": STARTER_DATASET_ID,
+    }
 
 
 def dataset_item(index: int) -> dict[str, object]:

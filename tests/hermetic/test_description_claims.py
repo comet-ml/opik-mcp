@@ -71,7 +71,6 @@ from tests.hermetic.stub_records import (
     ANNOTATION_QUEUE_NAME,
     ANNOTATOR_VIEW_HTML,
     PROJECT_DASHBOARD_ID,
-    STARTER_BUILD_ID,
     WORKSPACE_DASHBOARD_ID,
 )
 
@@ -468,12 +467,11 @@ CLAIMS: tuple[Claim, ...] = (
         "how much of the window carries an agent label",
         "spend_agent_states_its_label_coverage",
     ),
-    # -- evaluation_starter_build ---------------------------------------------------- #
-    Claim("evaluation_starter_build", "its status", "starter_build_reports_its_status"),
+    # -- starter --------------------------------------------------------------- #
     Claim(
-        "evaluation_starter_build",
-        "once ready, the proposed cases and checks",
-        "starter_build_carries_its_proposal_once_ready",
+        "starter",
+        "which to pick, what to check, and candidates to read first",
+        "starter_guide_says_what_to_pick_and_where_to_look",
     ),
 )
 
@@ -1083,23 +1081,12 @@ async def _issue_window(drive: Driver) -> None:
     assert windowed.query["to_date"] == ["2026-09-09"]
 
 
-@probe("starter_build_reports_its_status")
-async def _starter_build_status(drive: Driver) -> None:
-    for status in ("building", "too_few", "failed"):
-        drive.backend.starter_build_status = status
-        build = await drive.read_json(entity_type="evaluation_starter_build", id=STARTER_BUILD_ID)
-        assert build["status"] == status
-
-
-@probe("starter_build_carries_its_proposal_once_ready")
-async def _starter_build_proposal(drive: Driver) -> None:
-    drive.backend.starter_build_status = "building"
-    build = await drive.read_json(entity_type="evaluation_starter_build", id=STARTER_BUILD_ID)
-    assert "proposal" not in build
-    drive.backend.starter_build_status = "ready"
-    build = await drive.read_json(entity_type="evaluation_starter_build", id=STARTER_BUILD_ID)
-    assert build["proposal"]["cases"][0]["trace_id"] == TRACE_ID
-    assert build["proposal"]["checks"][0]["kind"] == "assertion"
+@probe("starter_guide_says_what_to_pick_and_where_to_look")
+async def _starter_guide(drive: Driver) -> None:
+    guide = await drive.read_json(entity_type="starter", id="follows_prompt", project_id=PROJECT_ID)
+    assert guide["pick"]
+    assert guide["check"]
+    assert guide["candidates"] == [{"trace_id": TRACE_ID, "signal": "recent"}]
 
 
 # --- the coverage guard (runs in `make check`) ------------------------------- #

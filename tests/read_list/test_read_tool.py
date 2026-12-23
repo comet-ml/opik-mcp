@@ -82,8 +82,8 @@ class FakeOpikClient:
     # ``None`` is an Opik from before starters: the route answers 404.
     evaluation_starters: dict[str, object] | None = None
     fail_evaluation_starters_with: Exception | None = None
-    starter_builds: list[dict[str, object]] = field(default_factory=list)
-    starter_build_reads: int = 0
+    starter_guide: dict[str, object] | None = None
+    starter_guides_asked: list[tuple[str, str]] = field(default_factory=list)
     dataset_versions: dict[str, dict[str, object]] = field(default_factory=dict)
     fail_dataset_versions_with: Exception | None = None
 
@@ -225,13 +225,13 @@ class FakeOpikClient:
             raise OpikNotFoundError(f"project {project_id!r} evaluation starters not found (404).")
         return await self._concurrently(self.evaluation_starters)
 
-    async def get_evaluation_starter_build(self, build_id: str) -> dict[str, object]:
-        """Each read answers with the next recorded state, and the last one from then on."""
-        if not self.starter_builds:
-            raise OpikNotFoundError(f"evaluation starter build {build_id!r} not found (404).")
-        state = self.starter_builds[min(self.starter_build_reads, len(self.starter_builds) - 1)]
-        self.starter_build_reads += 1
-        return dict(state)
+    async def get_evaluation_starter_guide(
+        self, project_id: str, starter_id: str
+    ) -> dict[str, object]:
+        self.starter_guides_asked.append((project_id, starter_id))
+        if self.starter_guide is None:
+            raise OpikNotFoundError(f"evaluation starter {starter_id!r} not found (404).")
+        return dict(self.starter_guide)
 
     async def list_datasets(self, **_: Any) -> dict[str, Any]:
         return record("empty_page")

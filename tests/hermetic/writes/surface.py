@@ -52,7 +52,7 @@ class WriteCase:
     arrange: Callable[[StubBackend], None] | None = None
     #: Keys the success envelope must carry beyond the common ones.
     extra_keys: frozenset[str] = field(default_factory=frozenset)
-    #: What the request's path carried after ``?``, which the answer's path keeps.
+    #: What the request carried after ``?``.
     query: str = ""
 
 
@@ -85,8 +85,7 @@ async def assert_the_write_lands_and_links(wire: Wire, case: WriteCase) -> None:
     last = case.sent[-1]
     assert answer["ok"] is True
     assert answer["operation"] == case.operation
-    answered_path = f"{last.path}?{case.query}" if case.query else last.path
-    assert (answer["method"], answer["path"]) == (last.method, answered_path)
+    assert (answer["method"], answer["path"]) == (last.method, last.path)
     assert answer["item_count"] == case.item_count
     assert case.extra_keys <= answer.keys()
 

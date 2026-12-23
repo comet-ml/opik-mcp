@@ -49,6 +49,7 @@ from opik_mcp.writes.wire import (
     DecorateFn,
     DryRunNoteFn,
     FactsFn,
+    KeyFn,
     PrepareFn,
     RetryFn,
     ValidateFn,
@@ -95,6 +96,9 @@ class WriteOperation:
     """Turn validated models into the request. Defaults to the endpoint plus
     an ``exclude_none`` dump of the single item, which is right for the plain
     creates and wrong for anything with a batch envelope or a path id."""
+    key_fn: KeyFn | None = None
+    """The idempotency key when the caller sends none, for a create that would
+    otherwise be refused or doubled when it is repeated."""
     prepare_fn: PrepareFn | None = None
     """Resolve an identifier the wire needs but the caller does not carry, or
     refuse the call. Live path only: a dry run touches no network."""
@@ -423,8 +427,8 @@ _REGISTRY: dict[str, WriteOperation] = {
             "diagnostics_not_enabled",
         ),
     ),
-    "evaluation_starter.dismiss": WriteOperation(
-        name="evaluation_starter.dismiss",
+    "starter.dismiss": WriteOperation(
+        name="starter.dismiss",
         build_fn=starters.build_dismiss,
         prepare_fn=starters.prepare_scope,
         retry_fn=starters.retry,
@@ -433,31 +437,14 @@ _REGISTRY: dict[str, WriteOperation] = {
         method="PUT",
         oauth_scope=SCOPE_DATASET_CREATE,
         supports_batch=False,
-        description=("Stop offering evaluation starters for a project, or offer them again."),
+        description="Stop offering a project's evaluation starters, or resume.",
         example=starters.EVALUATION_STARTER_DISMISS_EXAMPLE,
         failure_modes=("project_scope_missing", "starters_unavailable"),
     ),
-    "evaluation_starter_build.start": WriteOperation(
-        name="evaluation_starter_build.start",
-        build_fn=starters.build_start,
-        prepare_fn=starters.prepare_scope,
-        retry_fn=starters.retry,
-        confirm_fn=starters.confirm_start,
-        pydantic_model=starters.models.EvaluationStarterBuildStart,
-        endpoint="/v1/private/evaluation-starters/builds",
-        method="POST",
-        oauth_scope=SCOPE_DATASET_CREATE,
-        supports_batch=False,
-        description=(
-            "Build a starter from the project's traces, for a starter_id or a goal. Wait "
-            "with read('evaluation_starter_build', id). Uses Ollie credits."
-        ),
-        example=starters.EVALUATION_STARTER_BUILD_START_EXAMPLE,
-        failure_modes=("project_scope_missing", "build_subject_invalid", "starters_unavailable"),
-    ),
-    "evaluation_starter.create": WriteOperation(
-        name="evaluation_starter.create",
+    "starter.create": WriteOperation(
+        name="starter.create",
         build_fn=starters.build_create,
+        key_fn=starters.content_key,
         prepare_fn=starters.prepare_scope,
         retry_fn=starters.retry,
         confirm_fn=starters.confirm,
@@ -467,8 +454,8 @@ _REGISTRY: dict[str, WriteOperation] = {
         oauth_scope=SCOPE_DATASET_CREATE,
         supports_batch=False,
         description=(
-            "Create a starter's dataset or test suite with its cases and checks, after "
-            "the user's yes. Flow: read_skill('opik-evaluate')."
+            "Create a starter's dataset or test suite on the user's yes; "
+            "read_skill('opik-evaluate') first."
         ),
         example=starters.EVALUATION_STARTER_CREATE_EXAMPLE,
         failure_modes=(

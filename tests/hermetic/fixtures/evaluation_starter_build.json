@@ -1,10 +1,10 @@
 {
   "id": "${starter_build_id}",
   "project_id": "${project_id}",
-  "flow": "starter",
+  "flow": "traces",
   "starter_id": "follows_prompt",
   "harness": "claude_code",
-  "status": "${status}",
+  "status": "accepted",
   "dataset_type": "${test_suite_method}",
   "created_at": "2026-12-01T10:00:00Z",
   "created_by": "stub-user",

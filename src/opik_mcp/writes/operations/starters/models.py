@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import ClassVar, Literal
 from uuid import UUID
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, model_validator
 
 from opik_mcp.writes.models import InputOutput, _RequiredProjectMixin, _StrictBase
 
@@ -35,7 +35,7 @@ class StarterCase(_StrictBase):
     )
     trace_id: UUID | None = Field(
         default=None,
-        description="The trace to use as the case, for a case from a build's proposal.",
+        description="The trace to use as the case.",
     )
     reason: str | None = Field(
         default=None, max_length=500, description="Why this trace was picked."
@@ -88,13 +88,6 @@ class EvaluationStarterCreate(_StrictBase, _RequiredProjectMixin):
     starter_id: StarterId = Field(
         description="The starter this set is for; it decides dataset or test suite."
     )
-    build_id: UUID | None = Field(
-        default=None,
-        description=(
-            "The build whose proposal this is. Set it when the cases are traces a build proposed; "
-            "leave it out when the cases are written from the code."
-        ),
-    )
     harness: str = Field(
         min_length=1,
         max_length=50,
@@ -110,46 +103,10 @@ class EvaluationStarterCreate(_StrictBase, _RequiredProjectMixin):
 
     @model_validator(mode="after")
     def _cases_match_source(self) -> EvaluationStarterCreate:
-        from_traces = self.build_id is not None
-        if any((case.trace_id is not None) != from_traces for case in self.cases):
+        if len({case.trace_id is None for case in self.cases}) > 1:
             raise ValueError(
-                "case_source_invalid: with `build_id` every case has `trace_id`; "
-                "without it every case has `input`."
+                "case_source_invalid: either every case has `trace_id` or every case has `input`."
             )
-        return self
-
-
-class EvaluationStarterBuildStart(_StrictBase, _RequiredProjectMixin):
-    """``POST /v1/private/evaluation-starters/builds``."""
-
-    starter_id: StarterId | None = Field(
-        default=None, description="The starter the user picked. Pass this or `goal`, not both."
-    )
-    goal: str | None = Field(
-        default=None,
-        max_length=1000,
-        description="What the user wants to check, in their own words. Pass this or `starter_id`.",
-    )
-    harness: str = Field(
-        min_length=1,
-        max_length=50,
-        description="The coding agent running the flow, e.g. `claude_code`, `cursor`, `codex`.",
-    )
-
-    _missing_project_error: ClassVar[str] = (
-        "project_scope_missing: pass `project_id` or `project_name` to "
-        "identify the project to build from."
-    )
-
-    @field_validator("goal", mode="before")
-    @classmethod
-    def _blank_goal_is_no_goal(cls, value: object) -> object:
-        return None if isinstance(value, str) and not value.strip() else value
-
-    @model_validator(mode="after")
-    def _require_one_subject(self) -> EvaluationStarterBuildStart:
-        if (self.starter_id is None) == (self.goal is None):
-            raise ValueError("build_subject_invalid: pass exactly one of `starter_id` and `goal`.")
         return self
 
 
@@ -168,7 +125,6 @@ class EvaluationStarterDismiss(_StrictBase, _RequiredProjectMixin):
 
 
 __all__ = [
-    "EvaluationStarterBuildStart",
     "EvaluationStarterCreate",
     "EvaluationStarterDismiss",
     "StarterCase",

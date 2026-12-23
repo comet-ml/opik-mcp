@@ -149,16 +149,11 @@ from opik_mcp.server import mcp
 #           routing line join `read_skill`, whose intro says the same in
 #           fewer words so the line fits the host's cut. -20 bytes; 25,743
 #           with send_feedback, 257 under the ceiling.
-#   24,134  2026-12-15, evaluation starters (OPIK-9738). +660 bytes: three
-#           operations on `write` and `schema`
-#           (`evaluation_starter_build.start`, `evaluation_starter.create`,
-#           `evaluation_starter.dismiss`; +517 on `write`, +90 on `schema`)
-#           and `evaluation_starter_build` on the `read` enum (+53). Their
-#           three description lines were cut from 941 to 331 characters to
-#           stay under the ceiling: the flow is in `opik-evaluate`'s
-#           references/starters.md, the field rules in schema(), and each
-#           answer names its next call. With `send_feedback` advertised the
-#           surface is 25,943: 57 bytes of headroom are left.
+#   +84     2026-12-22, evaluation starters (OPIK-9738): `starter` on the
+#           `read` enum, `starter.create` and `starter.dismiss` on `write` and
+#           `schema`. The `write` note on the shape of `data` went, which the
+#           `data` argument states itself; without that cut it is +324. The
+#           flow is in `opik-evaluate`'s references/starters.md.
 #
 # The ceiling used to sit ~400 bytes above the measurement. That proved to be
 # the wrong slack: it was hit three times inside one ticket, and each time the
@@ -231,11 +226,11 @@ EXPECTED_ENTITY_ENUM: dict[str, tuple[str, ...]] = {
         "dashboard",
         "dataset",
         "dataset_item",
-        "evaluation_starter_build",
         "experiment",
         "project",
         "prompt",
         "span",
+        "starter",
         "thread",
         "trace",
     ),
@@ -439,9 +434,8 @@ def test_budget_report_names_the_biggest_tool_first() -> None:
 # `dashboard.update`, generated from the registry, +36 bytes.
 # OPIK-9266 PR 5: the read_skill line lists `opik-build-dashboards`, +23 bytes:
 # 5,049 by default and 5,235 in an AI Spend workspace.
-# 2026-12-15, evaluation starters: the write line names three more operations,
-# +87 bytes: 5,077 by default and 5,263 in an AI Spend workspace, from 4,990 and
-# 5,176 measured before the change.
+# 2026-12-22, evaluation starters: the write line names two more operations, and
+# the read_skill line loses a clause of the same length: +0 bytes.
 INSTRUCTIONS_BUDGET_BYTES = 5_300
 
 

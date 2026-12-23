@@ -65,7 +65,7 @@ async def _block(offer: dict[str, object] | None) -> dict[str, object]:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("state", ["few_traces", "starters", "unavailable"])
+@pytest.mark.parametrize("state", ["few_traces", "starters"])
 async def test_the_block_carries_the_backends_state_and_the_counts_behind_it(state: str) -> None:
     block = await _block(_offer(_starter("find_and_fix"), state=state))
 

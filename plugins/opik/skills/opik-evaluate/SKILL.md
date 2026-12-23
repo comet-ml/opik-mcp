@@ -28,7 +28,7 @@ Ask only at a genuine, non-inferable blocker (see **Blockers**).
 Confirm Opik is reachable (`~/.opik.config` or `OPIK_API_KEY`; otherwise → **Blocker**). Find the entrypoint to evaluate (the function a trace's root span names, or the one the user points at). Check what already exists — `client.get_test_suites(project_name=…)`, `client.get_datasets()` — and reuse before creating.
 In Python, LLM judges (suite assertions, LLM metrics, `evaluate_prompt`) need the `evaluation` extra: install `opik[evaluation]`, not `opik`.
 
-**Nothing exists yet?** With the Opik MCP, start from a starter (`references/starters.md`): it picks the type, builds the cases with the user and creates the set in one call. Then continue from step 6.
+**Nothing exists yet?** With the Opik MCP, start from a starter (`references/starters.md`): it picks the type, builds the cases with the user and creates the set in one call. It replaces steps 2 to 5, their trace reading included: make the offer from `read('project')` alone, and after the user picks read the few traces the starter's guide names. Then continue from step 6.
 
 **Have an eval already?** Audit it first (`references/eval-audit.md`): unvalidated judges, no error analysis, vanity metrics. Fix the worst gap, then run.
 

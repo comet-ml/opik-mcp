@@ -291,20 +291,3 @@ async def test_a_new_key_or_workspace_in_the_same_session_reaches_opik(
         await _call(session, "read", TRACE)
 
     assert backend.reads == 3
-
-
-@pytest.mark.anyio
-async def test_a_record_the_caller_reads_to_wait_on_reaches_opik_every_time(
-    backend: _Backend, clock: list[float]
-) -> None:
-    """A kept answer would say "still building" for a minute after the build finished."""
-    build = {"entity_type": "evaluation_starter_build", "id": TRACE["id"]}
-    async with _session() as session:
-        first = await _call(session, "read", build)
-        clock[0] += 5
-        second = await _call(session, "read", build)
-        await _call(session, "read", TRACE)
-        await _call(session, "read", TRACE)
-
-    assert (first, second) == ("[read: trace] {} #1", "[read: trace] {} #2")
-    assert backend.reads == 3, "the two build reads, and one of the two trace reads"

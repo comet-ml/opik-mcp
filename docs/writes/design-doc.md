@@ -15,7 +15,8 @@ promises, what comes back on success and failure, and where to change or add an 
 - `data` is an object for one write, or an array for a batch where the
   operation allows it (`supports_batch`). `dataset_item.upsert` and
   `experiment_item.create` carry their records inside an envelope object.
-- `idempotency_key` is sent as the `Idempotency-Key` header. If an item's own
+- `idempotency_key` is sent as the `Idempotency-Key` header. Without one, an
+  operation with a `key_fn` makes its own from the request. If an item's own
   `id` differs, the tool-level key wins and a warning is logged.
 - `dry_run` validates and checks scope, then returns the request unsent.
 - `WRITE_OPERATIONS` in `src/opik_mcp/writes/registry.py` lists the operations.

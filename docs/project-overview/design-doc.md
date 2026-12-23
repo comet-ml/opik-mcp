@@ -37,7 +37,7 @@ The answer is one JSON object:
   past the one page read.
 - `evaluation_starters`: what the project can be offered as its first dataset
   or test suite, from `GET /evaluation-starters?project_id=…`. `state` is the
-  backend's: `few_traces`, `starters`, `unavailable` or `dismissed`, with `trace_count` and
+  backend's: `few_traces`, `starters` or `dismissed`, with `trace_count` and
   `min_traces` behind it. `suggested` lists the starters the backend flags,
   in its order, each with `id`, `name`, `type` and `reason`; `more` lists the
   rest without a reason. A starter that already has a set is in neither: it

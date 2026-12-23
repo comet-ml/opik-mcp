@@ -422,19 +422,6 @@ async def test_an_opik_without_evaluation_starters_answers_not_found() -> None:
 
 
 @pytest.mark.anyio
-async def test_a_starter_build_is_read_at_its_own_path() -> None:
-    build = {"id": "b-1", "status": "building"}
-    with respx.mock(base_url=OPIK_BASE) as mock:
-        route = mock.get("/v1/private/evaluation-starters/builds/b-1").mock(
-            return_value=httpx.Response(200, json=build),
-        )
-        body = await _client().get_evaluation_starter_build("b-1")
-
-    assert route.called
-    assert body == build
-
-
-@pytest.mark.anyio
 async def test_get_experiment_hits_singleton_path() -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
         mock.get(f"/v1/private/experiments/{EXPERIMENT_ID}").mock(
@@ -931,3 +918,18 @@ async def test_kpi_cards_maps_a_rejected_filter_to_validation() -> None:
             await _client().get_project_kpi_cards(
                 PROJECT_ID, entity_type="traces", interval_start="2026-09-02T00:00:00Z"
             )
+
+
+@pytest.mark.anyio
+async def test_a_starter_guide_is_asked_for_by_project_and_starter() -> None:
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        route = mock.get("/v1/private/evaluation-starters/guide").mock(
+            return_value=httpx.Response(200, json={"id": "grounded"})
+        )
+        body = await _client().get_evaluation_starter_guide("p-1", "grounded")
+
+    assert body == {"id": "grounded"}
+    assert dict(route.calls.last.request.url.params) == {
+        "project_id": "p-1",
+        "starter_id": "grounded",
+    }

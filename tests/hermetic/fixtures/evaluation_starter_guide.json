@@ -1,0 +1,14 @@
+{
+  "id": "follows_prompt",
+  "name": "Make sure agent follows the system prompt",
+  "type": "${test_suite_method}",
+  "pick": "Traces where a rule of the system prompt applies: some that break a rule and some that follow it.",
+  "check": "One check per rule of the system prompt.",
+  "max_cases": 15,
+  "candidates": [
+    {
+      "trace_id": "${trace_id}",
+      "signal": "recent"
+    }
+  ]
+}

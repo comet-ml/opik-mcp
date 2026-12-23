@@ -354,7 +354,7 @@ Boundaries:
 
 ## Log
 
-- 2026-12-15: `EntityHandler.is_read_to_wait` marks an entity whose read is never answered from the repeat-read cache; `evaluation_starter_build` joins the `read` enum, three starter operations the `write` and `schema` enums (+742 bytes).
+- 2026-12-22: `starter` joins the `read` enum, `starter.create` and `starter.dismiss` the `write` and `schema` enums. To fit, the `write` description no longer repeats the payload shape its `data` argument states (OPIK-9738).
 - 2026-12-17: `search_takes_project` passes the caller's project to an entity's name search, and a candidate may carry `fetch_args` for the fetch, so a dashboard name is found inside a project and read from its search row without a root table (OPIK-9266).
 - 2026-12-10: a projected trace read whose fields name no span no longer calls the spans endpoint; instructions and skills send many-trace questions to `list` (OPIK-9681).
 - 2026-12-11: projected thread and prompt reads skip the messages and versions calls the same way (OPIK-9681).

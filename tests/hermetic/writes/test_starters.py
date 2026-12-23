@@ -1,7 +1,7 @@
 """The evaluation starter writes over both transports.
 
 Their hooks are ``src/opik_mcp/writes/operations/starters/__init__.py``. The
-stub answers a build and a create with the build record opik-backend returns,
+stub answers a create with the build record opik-backend returns,
 which is where the answer's id and stored checks come from.
 """
 
@@ -13,7 +13,6 @@ from tests.hermetic.servers import WORKSPACE, result_json
 from tests.hermetic.stub_records import (
     PROJECT_ID,
     PROJECT_NAME,
-    STARTER_BUILD_ID,
     STARTER_DATASET_ID,
     TRACE_ID,
 )
@@ -43,30 +42,16 @@ SET_PAGE = f"/{WORKSPACE}/projects/{PROJECT_ID}/datasets/{STARTER_DATASET_ID}"
 
 CASES: tuple[WriteCase, ...] = (
     WriteCase(
-        case_id="evaluation_starter.dismiss",
-        operation="evaluation_starter.dismiss",
+        case_id="starter.dismiss",
+        operation="starter.dismiss",
         data={"project_name": PROJECT_NAME},
         sent=(Sent("PUT", f"{STARTERS}/dismissal", {}),),
         url_suffix=None,
         query=f"project_id={PROJECT_ID}",
     ),
     WriteCase(
-        case_id="evaluation_starter_build.start",
-        operation="evaluation_starter_build.start",
-        data={"project_name": PROJECT_NAME, "starter_id": "follows_prompt", "harness": "cursor"},
-        sent=(
-            Sent(
-                "POST",
-                f"{STARTERS}/builds",
-                {"project_id": PROJECT_ID, "starter_id": "follows_prompt", "harness": "cursor"},
-            ),
-        ),
-        url_suffix=None,
-        extra_keys=frozenset({"id", "next"}),
-    ),
-    WriteCase(
-        case_id="evaluation_starter.create-from-the-code",
-        operation="evaluation_starter.create",
+        case_id="starter.create-from-the-code",
+        operation="starter.create",
         data={
             "project_name": PROJECT_NAME,
             "name": "follows-the-prompt",
@@ -94,13 +79,12 @@ CASES: tuple[WriteCase, ...] = (
         extra_keys=frozenset({"id", "name", "stored_checks", "cases_with_own_assertions"}),
     ),
     WriteCase(
-        case_id="evaluation_starter.create-from-a-build",
-        operation="evaluation_starter.create",
+        case_id="starter.create-from-traces",
+        operation="starter.create",
         data={
             "project_id": PROJECT_ID,
             "name": "follows-the-prompt",
             "starter_id": "follows_prompt",
-            "build_id": STARTER_BUILD_ID,
             "harness": "cursor",
             "cases": [TRACE_CASE],
             "checks": [CHECK],
@@ -113,15 +97,15 @@ CASES: tuple[WriteCase, ...] = (
                     "project_id": PROJECT_ID,
                     "name": "follows-the-prompt",
                     "starter_id": "follows_prompt",
-                    "build_id": STARTER_BUILD_ID,
                     "harness": "cursor",
+                    "flow": "traces",
                     "cases": [TRACE_CASE],
                     "checks": [CHECK],
                 },
             ),
         ),
         url_suffix=SET_PAGE,
-        extra_keys=frozenset({"id", "name", "stored_checks"}),
+        extra_keys=frozenset({"id", "name", "stored_checks", "cases_with_own_assertions"}),
     ),
 )
 
@@ -140,37 +124,13 @@ async def test_a_payload_the_operation_does_not_accept_is_refused_before_anythin
     await assert_refused_before_anything_is_sent(wire, operation)
 
 
-async def test_a_started_build_answers_with_the_id_the_read_takes(wire: Wire) -> None:
-    async with wire.connect() as session:
-        started = result_json(
-            await session.call_tool(
-                "write",
-                {
-                    "operation": "evaluation_starter_build.start",
-                    "data": {
-                        "project_id": PROJECT_ID,
-                        "goal": "catch promised delivery dates",
-                        "harness": "cursor",
-                    },
-                },
-            )
-        )
-        read = await session.call_tool(
-            "read", {"entity_type": "evaluation_starter_build", "id": started["id"]}
-        )
-
-    assert started["id"] == STARTER_BUILD_ID
-    assert not read.isError, read.content
-    assert wire.backend.called(f"{STARTERS}/builds/{STARTER_BUILD_ID}")
-
-
 async def test_a_created_set_answers_without_the_proposal_it_was_sent(wire: Wire) -> None:
     async with wire.connect() as session:
         created = result_json(
             await session.call_tool(
                 "write",
                 {
-                    "operation": "evaluation_starter.create",
+                    "operation": "starter.create",
                     "data": {
                         "project_id": PROJECT_ID,
                         "name": "follows-the-prompt",
@@ -197,7 +157,7 @@ async def test_an_opik_without_starters_refuses_the_write_and_points_to_the_sdk(
     async with wire.connect() as session:
         result = await session.call_tool(
             "write",
-            {"operation": "evaluation_starter.dismiss", "data": {"project_id": PROJECT_ID}},
+            {"operation": "starter.dismiss", "data": {"project_id": PROJECT_ID}},
         )
 
     assert result.isError

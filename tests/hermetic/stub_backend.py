@@ -49,7 +49,6 @@ from tests.hermetic.stub_records import (
     PROMPT_ID,
     PROMPT_NAME,
     SPAN_ID,
-    STARTER_BUILD_ID,
     SUITE_ID,
     SUITE_NAME,
     THREAD_ID,
@@ -206,9 +205,6 @@ class StubBackend:
     #: offer's ``state``; ``None`` is an Opik from before evaluation starters,
     #: where every starter route answers Jersey's 404 for an unmatched path.
     evaluation_starters_state: str | None = "starters"
-    #: Where the one starter build stands. A test moves it mid-session, the
-    #: way a build finishes between two reads.
-    starter_build_status: str = "ready"
     #: Bearer tokens the backend no longer accepts. Every route, token
     #: introspection included, answers 401 to a request that carries one. A
     #: test adds a token here partway through a session to expire it.
@@ -360,9 +356,7 @@ class StubBackend:
             "/v1/private/annotation-queues": lambda: page([annotation_queue_row()]),
             queue: self._annotation_queue,
             _STARTERS: lambda: fill("evaluation_starters", state=self.evaluation_starters_state),
-            f"{_STARTERS}/builds/{STARTER_BUILD_ID}": lambda: starter_build(
-                self.starter_build_status
-            ),
+            f"{_STARTERS}/guide": lambda: fill("evaluation_starter_guide"),
             "/v1/private/dashboards": lambda: page([workspace_dashboard()]),
             f"/v1/private/dashboards/{WORKSPACE_DASHBOARD_ID}": workspace_dashboard,
             "/v1/private/insights-views": lambda: page([project_dashboard()]),
@@ -414,7 +408,7 @@ class StubBackend:
         Statuses are the ones opik-backend's OpenAPI spec declares for each
         route. A create answers 201 with no body and most of the rest 204, so
         a success envelope's ``backend_body`` is empty for all of them except
-        a prompt version and a starter build, which echo what was stored.
+        a prompt version and a starter's set, which echo what was stored.
 
         Two routes answer by what the stub holds rather than always
         succeeding, because the server does something different on each
@@ -431,10 +425,8 @@ class StubBackend:
             return 201, None
         if method == "POST" and path == "/v1/private/prompts/versions":
             return 200, prompt_version(self.prompt_version_count)
-        if method == "POST" and path == f"{_STARTERS}/builds":
-            return 201, starter_build("building")
         if method == "POST" and path == f"{_STARTERS}/proposals":
-            return 201, starter_build("accepted")
+            return 201, starter_build()
         # A dashboard create and update answer with the stored record, which the
         # server reads the new id and sections from.
         if method == "POST" and path == "/v1/private/insights-views":

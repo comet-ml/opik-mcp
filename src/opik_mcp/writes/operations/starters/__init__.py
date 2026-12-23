@@ -2,14 +2,15 @@
 
 One backend call does what used to take three (create, add items, attach
 assertions) and decides the type itself: the caller names a starter and the
-backend knows whether that starter is a dataset or a test suite. The cases
-here come from the user's code, which is the one flow that needs no build on
-the backend, so the flow is a constant of this operation and not a field the
-caller could get wrong.
+backend knows whether that starter is a dataset or a test suite. The cases are
+written from the user's code or are traces the caller picked. Which of the two
+follows from the cases, so it is not a field the caller could get wrong.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import TYPE_CHECKING, Final
 
 import httpx
@@ -28,7 +29,13 @@ from opik_mcp.read_list.errors import EntityArgValidationError
 from opik_mcp.read_list.project_scope import resolve_project_id
 from opik_mcp.read_list.ui_links import project_page_url
 from opik_mcp.writes.operations.starters import models
-from opik_mcp.writes.wire import BuildContext, WireRequest, dump, refuse
+from opik_mcp.writes.wire import (
+    BuildContext,
+    WireRequest,
+    dump,
+    prepared_id,
+    refuse,
+)
 
 NO_STARTERS: Final = (
     "This Opik has no evaluation starters: they are turned off, or its backend predates them. "
@@ -38,18 +45,12 @@ NO_STARTERS: Final = (
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from opik_mcp.writes.registry import WriteOperation
 
-#: How the cases were produced. This operation carries cases written from the
-#: user's code; the trace-based flows go through a build on the backend.
+#: How the cases were produced, as the backend records it.
 FLOW_FROM_CODE: Final = "code"
+FLOW_FROM_TRACES: Final = "traces"
 
 
 EVALUATION_STARTER_DISMISS_EXAMPLE: Final[dict[str, str]] = {"project_name": "demo"}
-
-EVALUATION_STARTER_BUILD_START_EXAMPLE: Final[dict[str, object]] = {
-    "project_name": "demo",
-    "starter_id": "find_and_fix",
-    "harness": "claude_code",
-}
 
 EVALUATION_STARTER_CREATE_EXAMPLE: Final[dict[str, object]] = {
     "project_name": "demo",
@@ -77,7 +78,7 @@ async def prepare_scope(
 
 async def _has_no_starters(client: OpikClient, project_id: str) -> bool:
     """After a 404 from a starters route: is it the route that is missing?"""
-    # A 404 also comes from an unknown project or build. Only a project that reads, on a
+    # A 404 also comes from an unknown project. Only a project that reads, on a
     # backend whose offer route does not, proves starters are off.
     unreadable = (OpikAuthError, OpikValidationError, OpikServerError, httpx.HTTPError)
     try:
@@ -104,7 +105,7 @@ async def retry(
     if resp.status_code != 404:
         return request, resp
     body = request.body if isinstance(request.body, dict) else {}
-    project_id = body.get("project_id") or request.path.partition("project_id=")[2]
+    project_id = body.get("project_id") or (request.query or {}).get("project_id")
     if isinstance(project_id, str) and project_id and await _has_no_starters(client, project_id):
         raise refuse(op, "", NO_STARTERS, "starters_unavailable")
     return request, resp
@@ -115,11 +116,18 @@ def build_create(op: WriteOperation, items: list[BaseModel], ctx: BuildContext) 
     passed = body.pop("project_id", None)
     body.pop("project_name", None)
     body["project_id"] = ctx.prepared or (str(passed) if passed is not None else "{project_id}")
-    # With a build the backend takes the build's own flow, which this call cannot know.
-    if body.get("build_id") is None:
-        body["flow"] = FLOW_FROM_CODE
+    # The model refuses a mix, so the first case speaks for all of them.
+    is_from_traces = body["cases"][0].get("trace_id") is not None
+    body["flow"] = FLOW_FROM_TRACES if is_from_traces else FLOW_FROM_CODE
     body.setdefault("checks", [])
     return WireRequest(op.endpoint, body)
+
+
+def content_key(request: WireRequest) -> str:
+    """The same create has the same key and any other create another one. A key a
+    model makes up can repeat one from an earlier session."""
+    body = json.dumps(request.body, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(body.encode()).hexdigest()
 
 
 def build_dismiss(op: WriteOperation, items: list[BaseModel], ctx: BuildContext) -> WireRequest:
@@ -128,44 +136,9 @@ def build_dismiss(op: WriteOperation, items: list[BaseModel], ctx: BuildContext)
     project_id = ctx.prepared or (str(passed) if passed is not None else "{project_id}")
     is_dismissal = getattr(items[0], "dismissed", True)
     return WireRequest(
-        f"{op.endpoint}?project_id={project_id}", method=None if is_dismissal else "DELETE"
-    )
-
-
-def build_start(op: WriteOperation, items: list[BaseModel], ctx: BuildContext) -> WireRequest:
-    body = dump(items[0])
-    passed = body.pop("project_id", None)
-    body.pop("project_name", None)
-    body["project_id"] = ctx.prepared or (str(passed) if passed is not None else "{project_id}")
-    return WireRequest(op.endpoint, body)
-
-
-async def confirm_start(
-    _op: WriteOperation,
-    _client: OpikClient,
-    _items: list[BaseModel],
-    resp: httpx.Response,
-    out: dict[str, object],
-    _settings: Settings,
-    _project_id: str | None,
-) -> None:
-    """Say how to wait: the build answers through a read, not through this call."""
-    started = resp.json()
-    build_id = started.get("id") if isinstance(started, dict) else None
-    if not isinstance(build_id, str):
-        return
-    # The record is the request echoed with a status; what the caller needs is below.
-    out.pop("backend_body", None)
-    out["id"] = build_id
-    if started.get("status") == "failed":
-        out["next"] = (
-            f"The build did not start ({started.get('failure_reason')}). Say so, and offer to "
-            "write the cases from the code instead."
-        )
-        return
-    out["next"] = (
-        f"read('evaluation_starter_build', '{build_id}') in about 20 seconds, and again until "
-        "its status leaves 'building'. Tell the user it takes one to three minutes."
+        op.endpoint,
+        method=None if is_dismissal else "DELETE",
+        query={"project_id": str(project_id)},
     )
 
 
@@ -176,7 +149,7 @@ async def confirm(
     resp: httpx.Response,
     out: dict[str, object],
     settings: Settings,
-    project_id: str | None,
+    prepared: object,
 ) -> None:
     """Hand back what the next step needs: the id and name to run against, and
     the metric checks, which the backend does not keep."""
@@ -200,6 +173,7 @@ async def confirm(
     out.pop("backend_body", None)
     out["id"] = dataset_id
     out["name"] = getattr(item, "name", None)
+    project_id = prepared_id(prepared)
     if project_id is not None:
         url = project_page_url(settings, project_id, "datasets", subpath=dataset_id)
         if url is not None:
@@ -225,14 +199,12 @@ async def confirm(
 
 
 __all__ = [
-    "EVALUATION_STARTER_BUILD_START_EXAMPLE",
     "EVALUATION_STARTER_CREATE_EXAMPLE",
     "EVALUATION_STARTER_DISMISS_EXAMPLE",
     "build_create",
     "build_dismiss",
-    "build_start",
     "confirm",
-    "confirm_start",
+    "content_key",
     "models",
     "prepare_scope",
     "retry",
