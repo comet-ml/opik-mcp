@@ -467,6 +467,12 @@ CLAIMS: tuple[Claim, ...] = (
         "how much of the window carries an agent label",
         "spend_agent_states_its_label_coverage",
     ),
+    # -- starter --------------------------------------------------------------- #
+    Claim(
+        "starter",
+        "which to pick, what to check, and candidates to read first",
+        "starter_guide_says_what_to_pick_and_where_to_look",
+    ),
 )
 
 
@@ -1073,6 +1079,14 @@ async def _issue_window(drive: Driver) -> None:
     # silently drops rows, which is the defect the truncation exists to stop.
     assert windowed.query["from_date"] == ["2026-09-08"]
     assert windowed.query["to_date"] == ["2026-09-09"]
+
+
+@probe("starter_guide_says_what_to_pick_and_where_to_look")
+async def _starter_guide(drive: Driver) -> None:
+    guide = await drive.read_json(entity_type="starter", id="follows_prompt", project_id=PROJECT_ID)
+    assert guide["pick"]
+    assert guide["check"]
+    assert guide["candidates"] == [{"trace_id": TRACE_ID, "signal": "recent"}]
 
 
 # --- the coverage guard (runs in `make check`) ------------------------------- #

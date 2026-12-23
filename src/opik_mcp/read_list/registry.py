@@ -16,6 +16,7 @@ from opik_mcp.read_list.entities import (
     annotation_queue,
     dashboard,
     dataset,
+    evaluation_starter,
     experiment,
     online_rule,
     project,
@@ -48,6 +49,7 @@ ENTITY_REGISTRY: dict[str, EntityHandler] = {
         agent_insights_issue.HANDLER,
         annotation_queue.HANDLER,
         dashboard.HANDLER,
+        evaluation_starter.HANDLER,
         *spend.HANDLERS,
     )
 }

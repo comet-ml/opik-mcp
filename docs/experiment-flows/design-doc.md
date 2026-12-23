@@ -3,9 +3,11 @@
 ## Purpose
 
 This feature lists and reads experiments and datasets, finds a case in a
-dataset, compares experiments case by case, and sends the writes an
-evaluation needs. Open it to learn what a comparison page promises, how a
-case is found, or what the evaluation writes send to the backend.
+dataset, compares experiments case by case, sends the writes an evaluation
+needs, and creates a project's first dataset or test suite from an evaluation
+starter. Open it to learn what a comparison page promises, how a case is
+found, what the evaluation writes send to the backend, or how a starter
+becomes a set.
 
 ## What it does now
 
@@ -27,6 +29,9 @@ case is found, or what the evaluation writes send to the backend.
 
 - `read('dataset')` returns the record without items. A dataset created at
   workspace level has no UI page, and the answer says so (`dataset_links`).
+  A test suite also gets `assertions`: the sentences its newest version
+  stores, read with one more call. If that call fails, `assertions` is
+  `{"error": …}` and the record still arrives.
 - `list('dataset_item', dataset_id=…)` lists the dataset's cases. Columns
   are the `data` keys found on the page, capped, with omitted keys named.
   Cells share a page budget and every cut is stated.
@@ -90,9 +95,54 @@ case is found, or what the evaluation writes send to the backend.
 - The rest use the generic [writes](../writes/design-doc.md) pipeline. The
   [skills](../skills/design-doc.md) run evaluations; this server does not.
 
+### Evaluation starters
+
+A starter is a goal for a first dataset or test suite, from a fixed list
+opik-backend keeps. The backend decides what a project is offered and whether
+a starter makes a dataset or a test suite; this server passes that on and
+sends the user's choice back. The steps an agent follows are in the
+`opik-evaluate` skill, `references/starters.md`.
+
+- `read('project')` carries the offer as `evaluation_starters`
+  ([project-overview](../project-overview/design-doc.md)).
+- `read('starter', id, project_name=…)` returns the guide the caller picks
+  traces with: `pick` and `check` in the backend's words, `max_cases`, and
+  `candidates`, recent trace ids with the `signal` that listed each. `next`
+  names the cheapest calls that show what the starter is judged on: a trace
+  page where a page can (`MAX_TRACES`), with scores where they tell a good
+  case; a read each with spans for `right_tools` and `grounded`, a few of each
+  signal, and a thread read for `remembers` (`MAX_WHOLE_READS`). `find_and_fix` reads on to 60
+  when its first page is small, as a wrong answer that logged no error is on
+  no list of candidates.
+  `trace_url` is one link template for all of them.
+- `write('starter.create', …)` creates the set with its cases and checks in
+  one backend call. Every case is written from the code (`input`) or every
+  case is a trace the caller picked (`trace_id`); mixing the two is
+  `case_source_invalid`, and so is an `expected_output` on a trace case, which
+  the backend would drop. The body's `flow` says which: `code` or `traces`. A
+  case may carry its own `assertions`, which the backend stores on that case
+  of a test suite.
+- The create answer does not echo the proposal. It has the set's `id`, `name`
+  and `url`; for a test suite `stored_checks`, the assertion sentences the
+  backend kept, and `cases_with_own_assertions`; and `run_yourself`, the
+  checks the set does not store: every check of a dataset. A test suite takes
+  assertions only, and stores them.
+- A create sent without an `idempotency_key` gets one made from its content
+  (`content_key`), so the same call repeated answers with the set the first
+  made. The backend refuses a key it saw with another project, starter or name.
+- `write('starter.dismiss', …)` records that the user wants no
+  starters offered for the project. The project is sent as a query parameter.
+- On an Opik without starters, the guide read and both writes say so and point
+  to the SDK path (`has_no_starters`).
+- Both writes take `project_id` or `project_name`; a name is resolved to the id
+  the backend requires, and an unknown one is refused before any write.
+
 ## How it works
 
 ```
+read('starter') → entities/evaluation_starter.py fetch_guide
+write starter.* → writes/operations/starters/ (models.py, hooks in __init__.py)
+    prepare_scope (project name → id) → build_* → backend → confirm
 list/read → read_list/registry.py → entities/experiment.py
                                    → entities/dataset/__init__.py
   dataset_item, no experiment_ids → items.py (list_items, fetch_item)
@@ -131,6 +181,15 @@ write → writes/registry.py → writes/operations/evaluation.py build hooks
 - Filters and sorts the backend accepts and then ignores are refused, or the
   page would look filtered or sorted when it is not (#190, #196).
 
+- A starter's set is created by one backend route, not by `dataset.create`
+  plus `dataset_item.upsert`, so the backend picks the type and a failed
+  create leaves no half-made set.
+- `stored_checks` is read from the backend's answer, not from the request, so
+  it says what was stored.
+- The two starter description lines on `write` are short on purpose: the
+  surface budget in `tests/conformance/test_tool_inventory.py` had no room
+  for more, and the flow is in the skill.
+
 ### Traps
 
 - An experiment run with no scorers, compared with one that has scorers,
@@ -159,8 +218,22 @@ write → writes/registry.py → writes/operations/evaluation.py build hooks
   `tests/writes/test_dispatch.py`, `tests/writes/test_models.py`; over stdio and
   HTTP: `tests/hermetic/writes/test_evaluation.py`.
 
+- Starter writes, their bodies, the trimmed answer, validation codes and
+  backend errors: `tests/writes/test_starters.py`; over stdio and HTTP:
+  `tests/hermetic/writes/test_starters.py`.
+- The guide read and its next step: `tests/read_list/test_evaluation_starter.py`;
+  over stdio and HTTP: `tests/hermetic/reads/test_evaluation_starter.py`.
+- A test suite's `assertions`: `tests/read_list/test_test_suite_assertions.py`,
+  `tests/hermetic/reads/test_dataset.py`.
+
 ## Log
 
+- 2026-12-23: the guide's `next` follows the starter and not only the signals, so spans, conversations and scores are in what the caller reads; a page of a suite's cases no longer loads the suite's assertions.
+- 2026-12-23: `starter.create` makes its own idempotency key. Agents in separate sessions made up nearly the same UUID, and a key that repeats would answer with the earlier set.
+- 2026-12-22: the caller picks a starter's traces itself, with its own key, from a guide the backend keeps. An earlier draft had Opik's assistant build the proposal; that needed Ollie, ran with the workspace owner's key, and left the caller polling. The cost is that the caller reads the traces, so the guide caps how many and names the cheapest calls.
+- 2026-12-15: evaluation starters: one write that creates the set with its cases and checks, a dismissal that the same operation undoes; `read('dataset')` shows a test suite's assertions.
+- 2026-12-15: a starters write on an Opik without starters (turned off, or from before them) is refused with one sentence that points to the SDK path, told apart from an unknown project by reading the offer and the project.
+- 2026-12-15: review follow-ups. A set a starter already has is linked in the project read. A dismissed project's block names no starter, which keeps about nine entries out of every read of that project. The starter ids are a fixed list here, so `schema()` can name them: a starter the backend adds is offered by the project read but refused by the writes until this server ships it. That is accepted; the alternative, a free string, would leave the agent to guess the ids.
 - 2026-09-23: experiment rows and dataset reads carry a working UI link (#201).
 - 2026-09-21: `direction unknown` marker and `errored` cells, so the table does not mislead (#195).
 - 2026-09-21: full experiment record in `list('experiment')`, so no read per row is needed (#192).

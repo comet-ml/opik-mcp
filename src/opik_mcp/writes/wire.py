@@ -34,12 +34,14 @@ class WireRequest:
     """One HTTP request, as an operation describes it.
 
     ``method`` is optional: an operation that does not override it takes the
-    registry entry's, which is the usual case.
+    registry entry's, which is the usual case. ``query`` is sent apart from the
+    path, which takes ids only.
     """
 
     path: str
     body: dict[str, Any] | list[Any] = field(default_factory=dict)
     method: str | None = None
+    query: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -77,6 +79,9 @@ ValidateFn = Callable[..., None]
 #: Translate validated models into the request to send. Called on the live
 #: path and on a dry run alike, so it must not need a client.
 BuildFn = Callable[["WriteOperation", list[BaseModel], BuildContext], WireRequest]
+
+#: The idempotency key of a request whose caller sent none.
+KeyFn = Callable[[WireRequest], str]
 
 #: Resolve, before the request goes out, what the wire needs but the caller does
 #: not carry, or refuse the call. Returns anything the builder and decorator need

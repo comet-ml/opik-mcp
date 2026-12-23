@@ -149,6 +149,11 @@ from opik_mcp.server import mcp
 #           routing line join `read_skill`, whose intro says the same in
 #           fewer words so the line fits the host's cut. -20 bytes; 25,743
 #           with send_feedback, 257 under the ceiling.
+#   +84     2026-12-22, evaluation starters (OPIK-9738): `starter` on the
+#           `read` enum, `starter.create` and `starter.dismiss` on `write` and
+#           `schema`. The `write` note on the shape of `data` went, which the
+#           `data` argument states itself; without that cut it is +324. The
+#           flow is in `opik-evaluate`'s references/starters.md.
 #
 # The ceiling used to sit ~400 bytes above the measurement. That proved to be
 # the wrong slack: it was hit three times inside one ticket, and each time the
@@ -225,6 +230,7 @@ EXPECTED_ENTITY_ENUM: dict[str, tuple[str, ...]] = {
         "project",
         "prompt",
         "span",
+        "starter",
         "thread",
         "trace",
     ),
@@ -428,6 +434,8 @@ def test_budget_report_names_the_biggest_tool_first() -> None:
 # `dashboard.update`, generated from the registry, +36 bytes.
 # OPIK-9266 PR 5: the read_skill line lists `opik-build-dashboards`, +23 bytes:
 # 5,049 by default and 5,235 in an AI Spend workspace.
+# 2026-12-22, evaluation starters: the write line names two more operations, and
+# the read_skill line loses a clause of the same length: +0 bytes.
 INSTRUCTIONS_BUDGET_BYTES = 5_300
 
 

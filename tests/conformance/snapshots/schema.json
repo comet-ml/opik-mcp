@@ -20,6 +20,8 @@
         "agent_insights_issue.reopen",
         "agent_insights_job.enable",
         "agent_insights_job.trigger",
+        "starter.dismiss",
+        "starter.create",
         "annotation_queue.create",
         "annotation_queue.update",
         "dashboard.create",

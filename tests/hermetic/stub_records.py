@@ -42,6 +42,9 @@ PROMPT_NAME = "refund-answer"
 ISSUE_ID = "0199c6a4-3a4c-7f1e-9d2b-000000000050"
 ANNOTATION_QUEUE_ID = "0199c6a4-3a4c-7f1e-9d2b-000000000060"
 ANNOTATION_QUEUE_NAME = "reply-review"
+STARTER_BUILD_ID = "0199c6a4-3a4c-7f1e-9d2b-000000000070"
+#: The set the stub says a starter build became.
+STARTER_DATASET_ID = "0199c6a4-3a4c-7f1e-9d2b-000000000071"
 ANNOTATOR_VIEW_HTML = "<script>kit.mount(({ trace }) => kit.card(trace.output));</script>"
 WORKSPACE_DASHBOARD_ID = "0199c6a4-3a4c-7f1e-9d2b-000000000070"
 PROJECT_DASHBOARD_ID = "0199c6a4-3a4c-7f1e-9d2b-000000000071"
@@ -73,6 +76,7 @@ _IDS: dict[str, object] = {
     "annotation_queue_name": ANNOTATION_QUEUE_NAME,
     "annotator_view_html": ANNOTATOR_VIEW_HTML,
     "suite_id": SUITE_ID,
+    "starter_build_id": STARTER_BUILD_ID,
     "test_suite_method": TEST_SUITE_METHOD,
 }
 
@@ -167,6 +171,18 @@ def prompt_version(index: int) -> dict[str, object]:
 def dataset(dataset_id: str) -> dict[str, object]:
     name = SUITE_NAME if dataset_id == SUITE_ID else OTHER_SUITE_NAME
     return fill("dataset", dataset_id=dataset_id, dataset_name=name)
+
+
+def dataset_version(dataset_id: str) -> dict[str, object]:
+    return fill("dataset_version", dataset_id=dataset_id)
+
+
+def starter_build() -> dict[str, object]:
+    """What a create answers: the record of the set, as ``EvaluationStarterBuild`` serialises it."""
+    return fill("evaluation_starter_build") | {
+        "proposal": fill("evaluation_starter_proposal"),
+        "dataset_id": STARTER_DATASET_ID,
+    }
 
 
 def dataset_item(index: int) -> dict[str, object]:

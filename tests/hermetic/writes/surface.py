@@ -52,6 +52,8 @@ class WriteCase:
     arrange: Callable[[StubBackend], None] | None = None
     #: Keys the success envelope must carry beyond the common ones.
     extra_keys: frozenset[str] = field(default_factory=frozenset)
+    #: What the request carried after ``?``.
+    query: str = ""
 
 
 @dataclass(frozen=True)

@@ -27,6 +27,7 @@ from opik_mcp.writes.operations import (
     diagnostics,
     evaluation,
     observability,
+    starters,
     threads,
 )
 from opik_mcp.writes.scopes import (
@@ -34,6 +35,7 @@ from opik_mcp.writes.scopes import (
     SCOPE_ANNOTATION_QUEUE_EDIT,
     SCOPE_DASHBOARD_CREATE,
     SCOPE_DASHBOARD_EDIT,
+    SCOPE_DATASET_CREATE,
     SCOPE_DATASET_EDIT,
     SCOPE_EXPERIMENT_CREATE,
     SCOPE_PROJECT_DATA_VIEW,
@@ -47,6 +49,7 @@ from opik_mcp.writes.wire import (
     DecorateFn,
     DryRunNoteFn,
     FactsFn,
+    KeyFn,
     PrepareFn,
     RetryFn,
     ValidateFn,
@@ -93,6 +96,9 @@ class WriteOperation:
     """Turn validated models into the request. Defaults to the endpoint plus
     an ``exclude_none`` dump of the single item, which is right for the plain
     creates and wrong for anything with a batch envelope or a path id."""
+    key_fn: KeyFn | None = None
+    """The idempotency key when the caller sends none, for a create that would
+    otherwise be refused or doubled when it is repeated."""
     prepare_fn: PrepareFn | None = None
     """Resolve an identifier the wire needs but the caller does not carry, or
     refuse the call. Live path only: a dry run touches no network."""
@@ -420,6 +426,46 @@ _REGISTRY: dict[str, WriteOperation] = {
             "diagnostics_unavailable",
             "diagnostics_not_enabled",
         ),
+    ),
+    "starter.dismiss": WriteOperation(
+        name="starter.dismiss",
+        build_fn=starters.build_dismiss,
+        prepare_fn=starters.prepare_scope,
+        retry_fn=starters.retry,
+        pydantic_model=starters.models.EvaluationStarterDismiss,
+        endpoint="/v1/private/evaluation-starters/dismissal",
+        method="PUT",
+        oauth_scope=SCOPE_DATASET_CREATE,
+        supports_batch=False,
+        description="Stop offering a project's evaluation starters, or resume.",
+        example=starters.EVALUATION_STARTER_DISMISS_EXAMPLE,
+        failure_modes=("project_scope_missing", "starters_unavailable"),
+    ),
+    "starter.create": WriteOperation(
+        name="starter.create",
+        build_fn=starters.build_create,
+        key_fn=starters.content_key,
+        prepare_fn=starters.prepare_scope,
+        retry_fn=starters.retry,
+        confirm_fn=starters.confirm,
+        pydantic_model=starters.models.EvaluationStarterCreate,
+        endpoint="/v1/private/evaluation-starters/proposals",
+        method="POST",
+        oauth_scope=SCOPE_DATASET_CREATE,
+        supports_batch=False,
+        description=(
+            "Create a starter's dataset or test suite on the user's yes; "
+            "read_skill('opik-evaluate') first."
+        ),
+        example=starters.EVALUATION_STARTER_CREATE_EXAMPLE,
+        failure_modes=(
+            "project_scope_missing",
+            "check_text_missing",
+            "check_name_missing",
+            "case_source_invalid",
+            "starters_unavailable",
+        ),
+        envelope_items_key="cases",
     ),
     "annotation_queue.create": WriteOperation(
         name="annotation_queue.create",

@@ -1,7 +1,7 @@
 {
   "properties": {
     "entity_type": {
-      "description": "One of: agent_insights_issue, annotation_queue, dashboard, dataset, dataset_item, experiment, project, prompt, span, thread, trace.",
+      "description": "One of: agent_insights_issue, annotation_queue, dashboard, dataset, dataset_item, experiment, project, prompt, span, starter, thread, trace.",
       "enum": [
         "agent_insights_issue",
         "annotation_queue",
@@ -12,6 +12,7 @@
         "project",
         "prompt",
         "span",
+        "starter",
         "thread",
         "trace"
       ],

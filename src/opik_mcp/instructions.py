@@ -93,7 +93,7 @@ Schema + bundled example). Operations: \
 {write_operations}. tools/list has what this connection advertises.
 - read_skill: Opik's own agent skills ({skill_names}) ship with this server. \
 Load the relevant one BEFORE instrumenting, evaluating, or debugging an Opik \
-task — unless it's already in your context, in which case use what you have.
+task — unless it's already in your context.
 
 Links: a read carries the `url` of what it returned, a list page carries \
 one `url_template` or a `url` per row, and none of them is ever guessed — a \

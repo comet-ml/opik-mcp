@@ -50,3 +50,31 @@ async def test_a_project_scoped_record_links_to_its_page(backend: StubBackend) -
     assert isinstance(url, str), "read('dataset') returned no url"
     assert f"/projects/{PROJECT_ID}/datasets/{SUITE_ID}" in url, url
     assert live_project_url(url), url
+
+
+async def test_a_test_suite_read_shows_the_assertions_its_newest_version_stores(
+    backend: StubBackend,
+) -> None:
+    async with stdio_session(backend) as session:
+        answer = await text(session, "read", {"entity_type": "dataset", "id": SUITE_ID})
+
+    assert payload(answer)["assertions"] == [
+        "Does not promise a delivery date.",
+        "Answers in the customer's language.",
+    ]
+    assert backend.one(f"/v1/private/datasets/{SUITE_ID}/versions").query == {
+        "page": ["1"],
+        "size": ["1"],
+    }
+
+
+async def test_assertions_that_fail_to_load_leave_the_suite_readable(backend: StubBackend) -> None:
+    backend.failing.add("/versions")
+    async with stdio_session(backend) as session:
+        answer = await text(session, "read", {"entity_type": "dataset", "id": SUITE_ID})
+    suite = payload(answer)
+
+    assert suite["id"] == SUITE_ID
+    failed = suite["assertions"]
+    assert isinstance(failed, dict), "a list here would read as a suite that checks nothing"
+    assert "stub failure" not in answer

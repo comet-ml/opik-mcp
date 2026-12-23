@@ -58,6 +58,7 @@ from tests.hermetic.stub_records import (
     WORKSPACE_DASHBOARD_ID,
     annotation_queue_row,
     dataset,
+    dataset_version,
     fill,
     fill_list,
     issue_details,
@@ -67,6 +68,7 @@ from tests.hermetic.stub_records import (
     project_dashboard,
     prompt_version,
     span,
+    starter_build,
     thread,
     traces,
     workspace_dashboard,
@@ -131,6 +133,8 @@ def _issue() -> dict[str, object]:
     """One Diagnostics issue, as the list page ranks them."""
     return fill("issue")
 
+
+_STARTERS = "/v1/private/evaluation-starters"
 
 #: Where a test that turns analytics on sends the server's events.
 ANALYTICS_PATH = "/notify/event/"
@@ -197,6 +201,10 @@ class StubBackend:
     #: Diagnostics issues the project has, newest-seen first. Keyed by status
     #: so a probe can ask for the closed ones the default page leaves out.
     issues: list[dict[str, object]] = field(default_factory=lambda: [_issue()])
+    #: What the project is offered as its first dataset or test suite, by the
+    #: offer's ``state``; ``None`` is an Opik from before evaluation starters,
+    #: where every starter route answers Jersey's 404 for an unmatched path.
+    evaluation_starters_state: str | None = "starters"
     #: Bearer tokens the backend no longer accepts. Every route, token
     #: introspection included, answers 401 to a request that carries one. A
     #: test adds a token here partway through a session to expire it.
@@ -281,6 +289,8 @@ class StubBackend:
             return 403, {"message": "stub forbids this path"}
         if not self.has_agent_insights_api and path.startswith("/v1/private/agent-insights/"):
             return 404, {"code": 404, "message": "HTTP 404 Not Found"}
+        if self.evaluation_starters_state is None and path.startswith(_STARTERS):
+            return 404, {"code": 404, "message": "HTTP 404 Not Found"}
         if method == "GET" and path == "/v1/private/auth/workspace":
             if self.auth_check_body is not None:
                 return self.auth_check_status, self.auth_check_body
@@ -345,6 +355,8 @@ class StubBackend:
             "/v1/private/agent-insights/issues": lambda: self._issue_page(query),
             "/v1/private/annotation-queues": lambda: page([annotation_queue_row()]),
             queue: self._annotation_queue,
+            _STARTERS: lambda: fill("evaluation_starters", state=self.evaluation_starters_state),
+            f"{_STARTERS}/guide": lambda: fill("evaluation_starter_guide"),
             "/v1/private/dashboards": lambda: page([workspace_dashboard()]),
             f"/v1/private/dashboards/{WORKSPACE_DASHBOARD_ID}": workspace_dashboard,
             "/v1/private/insights-views": lambda: page([project_dashboard()]),
@@ -382,6 +394,8 @@ class StubBackend:
             return comparison.one_item(path.rsplit("/", 1)[-1])
         if path.startswith("/v1/private/datasets/") and path.endswith("/items"):
             return 200, comparison.items_page(query)
+        if path.startswith("/v1/private/datasets/") and path.endswith("/versions"):
+            return 200, page([dataset_version(path.split("/")[-2])])
         if path.startswith("/v1/private/datasets/") and path.count("/") == 4:
             return 200, dataset(path.rsplit("/", 1)[-1])
         return None
@@ -394,7 +408,7 @@ class StubBackend:
         Statuses are the ones opik-backend's OpenAPI spec declares for each
         route. A create answers 201 with no body and most of the rest 204, so
         a success envelope's ``backend_body`` is empty for all of them except
-        a prompt version, which echoes what was stored.
+        a prompt version and a starter's set, which echo what was stored.
 
         Two routes answer by what the stub holds rather than always
         succeeding, because the server does something different on each
@@ -411,6 +425,8 @@ class StubBackend:
             return 201, None
         if method == "POST" and path == "/v1/private/prompts/versions":
             return 200, prompt_version(self.prompt_version_count)
+        if method == "POST" and path == f"{_STARTERS}/proposals":
+            return 201, starter_build()
         # A dashboard create and update answer with the stored record, which the
         # server reads the new id and sections from.
         if method == "POST" and path == "/v1/private/insights-views":
@@ -484,6 +500,8 @@ _WRITE_ROUTES: tuple[tuple[str, re.Pattern[str], int], ...] = tuple(
         ("POST", "/v1/private/annotation-queues", 201),
         ("PATCH", f"/v1/private/annotation-queues/{_UUID}", 204),
         ("PATCH", f"/v1/private/agent-insights/issues/{_UUID}", 204),
+        ("PUT", "/v1/private/evaluation-starters/dismissal", 204),
+        ("DELETE", "/v1/private/evaluation-starters/dismissal", 204),
     )
 )
 _THREAD_COMMENT = re.compile("/v1/private/traces/threads/[^/]+/comments")

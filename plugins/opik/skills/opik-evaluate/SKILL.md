@@ -3,7 +3,7 @@ name: opik-evaluate
 description: Build an LLM evaluation and run it against the app, returning an Opik experiment with scores and its link. Picks a test suite with judge assertions or a dataset with metrics, sources cases from traces or synthetic data, scores heuristics-first then one-failure-mode judges, runs client-side via the SDK or server-side for prompt-only targets, and reads the scores back. Covers RAG evaluation, error analysis, writing and validating LLM judges against human labels, and auditing an existing eval pipeline. Use for "evaluate my agent", "measure quality", "build an eval", "write an LLM judge for hallucinations", "audit our evaluation pipeline", "how good is my RAG", "set up evals for this". Not for before/after on an existing suite (use compare), one regression case (use test), scoring production traffic (use online-eval), or the ship/hold decision (use verify).
 compatibility: Tested with Claude Code; works with any Agent Skills-compatible host (Cursor, VS Code Copilot, Codex). Requires a Python or TypeScript project with Opik configured. Install the `opik` skill alongside this one — it holds the shared test-suite, dataset, and metric references; without it, this skill falls back to the public docs.
 metadata:
-  last_updated: "2026-09-15"
+  last_updated: "2026-12-14"
   source_commit: "2.0.0"
   argument-hint: "[optional: what to evaluate, or a dataset/suite name]"
 ---
@@ -27,6 +27,8 @@ Ask only at a genuine, non-inferable blocker (see **Blockers**).
 ### 1. Resolve the target
 Confirm Opik is reachable (`~/.opik.config` or `OPIK_API_KEY`; otherwise → **Blocker**). Find the entrypoint to evaluate (the function a trace's root span names, or the one the user points at). Check what already exists — `client.get_test_suites(project_name=…)`, `client.get_datasets()` — and reuse before creating.
 In Python, LLM judges (suite assertions, LLM metrics, `evaluate_prompt`) need the `evaluation` extra: install `opik[evaluation]`, not `opik`.
+
+**Nothing exists yet?** With the Opik MCP, start from a starter (`references/starters.md`): it picks the type, builds the cases with the user and creates the set in one call. It replaces steps 2 to 5, their trace reading included: make the offer from `read('project')` alone, and after the user picks read the few traces the starter's guide names. Then continue from step 6.
 
 **Have an eval already?** Audit it first (`references/eval-audit.md`): unvalidated judges, no error analysis, vanity metrics. Fix the worst gap, then run.
 

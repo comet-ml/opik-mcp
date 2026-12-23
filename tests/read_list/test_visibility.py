@@ -71,6 +71,7 @@ def test_the_default_views_are_what_they_were_before_features_existed() -> None:
         "agent_insights_issue",
         "annotation_queue",
         "dashboard",
+        "starter",
     )
     assert DEFAULT_LISTABLE_TYPES == (
         "project",

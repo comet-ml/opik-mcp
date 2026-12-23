@@ -102,6 +102,8 @@ async def run_write(
 
     ctx = BuildContext(is_batch=is_batch, prepared=prepared, dry_run=dry_run)
     request = _build(op, items, ctx)
+    if effective_idem is None and op.key_fn is not None:
+        effective_idem = op.key_fn(request)
     # The registry's method, unless the operation's builder overrode it.
     method = request.method or op.method
 
@@ -116,6 +118,8 @@ async def run_write(
             # operation's builder translated before committing the live call.
             "body": request.body,
         }
+        if request.query is not None:
+            would_call["query"] = request.query
         if op.dry_run_note_fn is not None:
             note = op.dry_run_note_fn(op, items, prepared)
             if note is not None:
@@ -127,6 +131,7 @@ async def run_write(
         method,
         request.path,
         request.body,
+        query=request.query,
         idempotency_key=effective_idem,
         events=max(_rows_sent(op=op, items=items, body=request.body), 1),
     )

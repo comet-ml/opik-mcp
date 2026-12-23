@@ -18,10 +18,13 @@ other's fields, so the vocabulary is declared per call rather than per entity.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
+from opik_mcp.client.dataset import TEST_SUITE_ON_WIRE
 from opik_mcp.client.protocols import OpikListClient, OpikReadClient
 from opik_mcp.config import Settings
+from opik_mcp.read_list.decorations import block
 from opik_mcp.read_list.entities.dataset.compare import run_compare
 from opik_mcp.read_list.entities.dataset.items import fetch_item, list_items, project_items
 from opik_mcp.read_list.entities.dataset.vocabulary import CASES, COMPARED
@@ -33,8 +36,37 @@ from opik_mcp.read_list.uri import opik_uri
 __all__ = ["HANDLER", "ITEM_HANDLER", "dataset_links", "fetch_item", "list_items", "project_items"]
 
 
-async def fetch(client: OpikReadClient, entity_id: str) -> dict[str, Any]:
+def stored_assertions(version: Mapping[str, object] | None) -> list[str]:
+    """The sentences a test suite's judge checks on every case, from its newest version."""
+    evaluators = (version or {}).get("evaluators")
+    assertions: list[str] = []
+    for evaluator in evaluators if isinstance(evaluators, list) else []:
+        config = evaluator.get("config") if isinstance(evaluator, dict) else None
+        schema = config.get("schema") if isinstance(config, dict) else None
+        for entry in schema if isinstance(schema, list) else []:
+            name = entry.get("name") if isinstance(entry, dict) else None
+            if isinstance(name, str):
+                assertions.append(name)
+    return assertions
+
+
+async def fetch_record(client: OpikReadClient, entity_id: str) -> dict[str, object]:
+    """The record alone, for a page of cases that only links to it."""
     return await client.get_dataset(entity_id)
+
+
+async def fetch(client: OpikReadClient, entity_id: str) -> dict[str, Any]:
+    dataset = await fetch_record(client, entity_id)
+    if dataset.get("type") == TEST_SUITE_ON_WIRE:
+
+        async def load() -> list[str]:
+            version = await client.get_dataset_latest_version(str(dataset["id"]))
+            return stored_assertions(version)
+
+        # A suite's assertions live on its version, not on the record: without them
+        # a reader cannot tell what the suite checks.
+        dataset["assertions"] = await block("this test suite's assertions", load)
+    return dataset
 
 
 async def search_by_name(client: OpikReadClient, name: str) -> list[dict[str, Any]]:
@@ -83,7 +115,7 @@ ITEM_HANDLER = EntityHandler(
     list_record_schema="DatasetItem_Public",
     read_record_schema="DatasetItem_Public",
     fetch_fn=fetch_item,
-    parent_page=ParentPage(fetch=fetch, area="datasets", subpath="items", noun="dataset"),
+    parent_page=ParentPage(fetch=fetch_record, area="datasets", subpath="items", noun="dataset"),
     list_fn=list_items,
     list_projection_fn=project_items,
     list_required_kwargs=("dataset_id",),
