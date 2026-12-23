@@ -108,6 +108,25 @@ token uses what introspection stored for it, an inbound API key is a miss, and
 stdio resolves the install's own key through `src/opik_mcp/identity/account.py`
 on cloud Comet only.
 
+### Refusal log
+
+Every refused request writes one warning to the `opik_mcp.refusals` logger:
+`refused reason=<reason> client=<address> peer=<address> user_agent="<…>"`.
+It never carries the credential or the refused value. `client` is the last
+`X-Forwarded-For` entry, the one the nearest proxy appended; `peer` is the
+socket address. Reasons:
+
+- An auth rejection, under the same bucket as the analytics event
+  (`missing_header`, `token_rejected`, …).
+- `unsafe_path`: an id holding a dot-segment, a control character or a URL
+  scheme, or a path `_checked_url` refuses. A real client never sends one.
+- `not_uuid`: an id that is not a UUID but reads as a name, such as a mistyped one.
+  Both id reasons also cover ids refused before any backend call: a write's
+  `target_id`, a `project_id` and a malformed `opik://` id.
+- `feedback_rate_limited`: a caller over its feedback limit.
+
+The log is for alerting on probing; the analytics event stays for BI.
+
 ## How it works
 
 ```
@@ -188,12 +207,16 @@ chart, [tool-surface](../tool-surface/design-doc.md) the instructions and links.
   `test_a_forwarded_api_key_bearer_is_not_resolved_as_our_own`;
   the install's own key: `tests/identity/test_account_identity.py`.
 - Rejection buckets and skipped paths: `tests/analytics/test_auth_rejected.py`.
+- The refusal log names the caller and never the token, and only a path-shaped id
+  is `unsafe_path`: `tests/server/test_refusal_log.py`.
 - No-auth mode, request-derived links, the Host check and the AS guard:
   `tests/server/test_no_auth_mode.py`; over a socket:
   `tests/hermetic/test_http_no_auth.py`.
 
 ## Log
 
+- 2026-12-22: each refused request writes one warning line with its reason and the caller's address, so probing can be alerted on.
+- 2026-12-22: ids refused before a backend call (write `target_id`, `project_id`, `opik://` ids) are logged too.
 - 2026-12-18: the key check always names a workspace, and only opik-backend's own JSON 403 counts as a real key.
 - 2026-12-18: API keys are checked with opik-backend before any tool runs, so tools that never call it are not open to any string.
 - 2026-12-14: `OPIK_MCP_AUTH=none` with request-derived links, for the server packaged with open-source Opik (OPIK-8918).

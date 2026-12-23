@@ -13,7 +13,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
-from opik_mcp.client.base import uuid_segment
+from opik_mcp.client.base import log_refused_id, uuid_segment
 from opik_mcp.config import Settings
 from opik_mcp.read_list.entities.thread import thread_page_url
 from opik_mcp.read_list.entities.trace import trace_page_url
@@ -123,6 +123,7 @@ class _AnnotationTarget(_StrictBase):
                 # locally-valid id is always BE-valid on the wire.
                 self.target_id = str(UUID(self.target_id))
             except ValueError:
+                log_refused_id(self.target_id)
                 raise ValueError(
                     f"target_id_not_uuid: target={self.target!r} needs a UUID "
                     f"target_id; got {self.target_id!r}."

@@ -25,6 +25,7 @@ from typing import Any
 
 import httpx
 
+from opik_mcp.client.base import log_refused_id
 from opik_mcp.client.errors import (
     OpikAuthError,
     OpikNotFoundError,
@@ -220,6 +221,7 @@ def refuse_non_uuid_project_id(project_id: str | None) -> None:
     # which reads as "not found" rather than "you passed a name".
     if project_id is None or is_uuid(project_id):
         return
+    log_refused_id(project_id)
     if len(project_id) <= _ECHO_LIMIT:
         raise EntityArgValidationError(
             f"project_id must be a UUID; got {project_id!r}. "
