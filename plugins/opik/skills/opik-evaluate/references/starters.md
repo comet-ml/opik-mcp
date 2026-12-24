@@ -1,5 +1,5 @@
 ---
-last_updated: "2026-12-23"
+last_updated: "2026-12-24"
 source_commit: "2.0.0"
 ---
 
@@ -16,6 +16,7 @@ dataset or test suite yet, or the user asks to set evaluation up. It needs the O
 - `state`: `few_traces` (cases come from the code, section 2), `starters` (the project has enough traces, section 3)
   or `dismissed` (the user said no before: offer nothing unless they ask; the block then names no starter, only the
   sets the project already has).
+- `offer`: there when something is suggested. Offer it even when the user only asked how the project is doing.
 - `suggested`: up to three starters the project's own data supports, most pressing first, each with `id`, `name`,
   `type` (`dataset` or `test_suite`) and a `reason` with the numbers behind it. Offer these first, with the reason.
 - `more`: the other starters, in no order. Show them only when the user asks for more options.
@@ -83,8 +84,10 @@ traces and draft the set yourself.
    size. The limit covers every trace whose content you see, on a list page or one by one, and it holds for a small
    project too: do not list the whole project because it fits on a page. It is 10 for `right_tools` and `grounded`,
    where each trace is read with its spans (the tool calls and documents are there), and 10 conversations for
-   `remembers`, where one read shows every turn. Only `find_and_fix` may go on to 60, and only when its
-   guide's `next` says so: a wrong answer that logged no error shows only when read. Never pick a trace you have not
+   `remembers`. A thread read lists every turn, but in a long conversation the later ones come without their text:
+   read those by `trace_id` before you use them. Only `find_and_fix` may read more, and only as its guide's `next`
+   says: on to 60 where traces are short, or one trace per conversation where they are long. A wrong answer that
+   logged no error shows only when read. Never pick a trace you have not
    read. For `follows_prompt`, read the system prompt in the code first. For `find_and_fix`, also use the example
    traces of open Diagnostics issues (`list('agent_insights_issue', project_name=…)`), within the same limit. A first
    set is a start, and it can grow.

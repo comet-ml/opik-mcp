@@ -43,7 +43,8 @@ The answer is one JSON object:
   rest without a reason. A starter that already has a set is in neither: it
   is under `created` with its `dataset_id` and the set's `url`. A `dismissed` project's block carries only
   `state`, `how` and `created`. `type` says "test_suite" where the
-  backend says `evaluation_suite`. `how` names the skill file with the steps.
+  backend says `evaluation_suite`. `offer`, there when something is suggested,
+  asks the caller to offer the first one. `how` names the skill file with the steps.
   An Opik without the endpoint (a 404) gets no block.
   What the starters lead to is in
   [experiment-flows](../experiment-flows/design-doc.md#evaluation-starters).
@@ -174,6 +175,7 @@ Where to start:
 
 ## Log
 
+- 2026-12-24: the starters block carries `offer`. Agents that got the list on a question about the project's health never mentioned it.
 - 2026-12-15: `read('project')` carries `evaluation_starters`, so an agent can offer a first dataset or test suite from the overview it already reads.
 - 2026-09-23: list pages of all four entities carry a UI link note; optimization links use the shared URL builder (#201).
 - 2026-09-21: vocabulary adds `experiment_metadata_keys`, sampled from recent experiments, to filter experiments on (#192).
