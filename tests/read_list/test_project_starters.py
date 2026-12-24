@@ -102,6 +102,15 @@ async def test_suggested_starters_keep_the_backends_order_and_carry_their_reason
 
 
 @pytest.mark.anyio
+async def test_the_block_asks_for_an_offer_only_when_something_is_suggested() -> None:
+    suggested = _starter("find_and_fix", suggested=True, reason="31 of 240 traces failed")
+
+    assert "offer" in await _block(_offer(suggested))
+    assert "offer" not in await _block(_offer(_starter("find_and_fix")))
+    assert "offer" not in await _block(_offer(suggested, state="dismissed"))
+
+
+@pytest.mark.anyio
 async def test_a_test_suite_starter_is_typed_in_the_word_the_caller_writes() -> None:
     """The backend still spells a test suite ``evaluation_suite``."""
     block = await _block(_offer(_starter("follows_prompt", type="evaluation_suite")))
