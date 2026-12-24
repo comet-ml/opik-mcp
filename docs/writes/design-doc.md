@@ -14,7 +14,9 @@ promises, what comes back on success and failure, and where to change or add an 
   name gets the `unknown_operation` error.
 - `data` is an object for one write, or an array for a batch where the
   operation allows it (`supports_batch`). `dataset_item.upsert` and
-  `experiment_item.create` carry their records inside an envelope object.
+  `experiment_item.create` carry their records inside an envelope object and
+  refuse a top-level array
+  (`test_a_list_of_experiment_item_envelopes_is_refused_not_cut_to_the_first`).
 - `idempotency_key` is sent as the `Idempotency-Key` header. Without one, an
   operation with a `key_fn` makes its own from the request. If an item's own
   `id` differs, the tool-level key wins and a warning is logged.
@@ -194,9 +196,6 @@ description and `schema` follow. Also:
 
 ### Traps
 
-- `experiment_item.create` has `supports_batch=True` and no `build_fn`, so for a
-  top-level array of envelopes the default builder sends only `items[0]` and
-  drops the rest without an error. Known bug, not fixed here.
 - `BatchPartialFailureError` is defined but never raised; each batch is one
   request. Its error kind is `validation`, with no HTTP status.
 - A `trace.update` batch goes out as a POST to the batch route, overriding
