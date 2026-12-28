@@ -23,7 +23,8 @@ def backend() -> Iterator[StubBackend]:
 @pytest.fixture(scope="package")
 def http_server() -> Iterator[tuple[StubBackend, HttpServer]]:
     """One HTTP server for the package: its sessions are cheap, its startup is not."""
-    with stub_with_http_server() as running:
+    # Outlives the package: a key re-checked while a test rejects every route is a 401.
+    with stub_with_http_server(OPIK_MCP_OAUTH_VALIDATION_CACHE_TTL_S="600") as running:
         yield running
 
 
