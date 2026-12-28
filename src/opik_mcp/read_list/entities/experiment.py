@@ -19,7 +19,7 @@ from opik_mcp.read_list.handler import (
     ParamField,
     Vocabulary,
 )
-from opik_mcp.read_list.paging import name_candidates
+from opik_mcp.read_list.paging import NAME_LOOKUP_SIZE, name_candidates, named_exactly
 from opik_mcp.read_list.sample import is_thin
 from opik_mcp.read_list.ui_links import experiments_compare_url
 from opik_mcp.read_list.uri import UriMatch, UriPattern, is_web_link, opik_uri
@@ -55,7 +55,9 @@ def _with_next_step(record: dict[str, Any], entity_id: str) -> dict[str, Any]:
 
 
 async def search_by_name(client: OpikReadClient, name: str) -> list[dict[str, Any]]:
-    return name_candidates(await client.list_experiments(name=name, size=5))
+    return named_exactly(
+        name_candidates(await client.list_experiments(name=name, size=NAME_LOOKUP_SIZE)), name
+    )
 
 
 async def list_page(client: OpikListClient, **kw: Any) -> dict[str, Any]:

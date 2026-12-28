@@ -427,6 +427,7 @@ def test_the_declared_refusal_codes_are_the_ones_bi_knows() -> None:
     declared = declared_refusal_codes()
 
     assert declared == {
+        "assertions_unsupported",
         "automation_conflict",
         "automation_missing",
         "automation_unsupported",

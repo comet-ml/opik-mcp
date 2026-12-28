@@ -125,7 +125,7 @@ async def block[T](what: str, load: Callable[[], Awaitable[T]]) -> T | dict[str,
             "error": (
                 f"Could not load {what}: the backend took longer than "
                 f"{limit:g}s, so it was left out rather than holding up the "
-                "rest of the answer. Retry, or ask for it on its own."
+                "rest of the answer. Repeat the read to try again."
             )
         }
     except BLOCK_ERRORS as exc:

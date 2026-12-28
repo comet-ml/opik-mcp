@@ -260,6 +260,7 @@ _REGISTRY: dict[str, WriteOperation] = {
             "dataset_parent_missing",
             "dataset_parent_conflict",
             "data_field_conflict",
+            "assertions_unsupported",
         ),
     ),
     "experiment.create": WriteOperation(

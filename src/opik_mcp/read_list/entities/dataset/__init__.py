@@ -29,7 +29,7 @@ from opik_mcp.read_list.entities.dataset.compare import run_compare
 from opik_mcp.read_list.entities.dataset.items import fetch_item, list_items, project_items
 from opik_mcp.read_list.entities.dataset.vocabulary import CASES, COMPARED
 from opik_mcp.read_list.handler import EntityHandler, ParentPage
-from opik_mcp.read_list.paging import name_candidates
+from opik_mcp.read_list.paging import NAME_LOOKUP_SIZE, name_candidates, named_exactly
 from opik_mcp.read_list.ui_links import scoped_entity_links
 from opik_mcp.read_list.uri import opik_uri
 
@@ -70,7 +70,9 @@ async def fetch(client: OpikReadClient, entity_id: str) -> dict[str, Any]:
 
 
 async def search_by_name(client: OpikReadClient, name: str) -> list[dict[str, Any]]:
-    return name_candidates(await client.list_datasets(name=name, size=5))
+    return named_exactly(
+        name_candidates(await client.list_datasets(name=name, size=NAME_LOOKUP_SIZE)), name
+    )
 
 
 async def list_page(client: OpikListClient, **kw: Any) -> dict[str, Any]:

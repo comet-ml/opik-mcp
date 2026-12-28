@@ -22,7 +22,7 @@ from opik_mcp.config import Settings
 from opik_mcp.read_list.entities.project.read import fetch_project, project_links
 from opik_mcp.read_list.entities.project.summary import WINDOW_DAYS
 from opik_mcp.read_list.handler import EntityHandler, ReadWindow, Vocabulary
-from opik_mcp.read_list.paging import name_candidates
+from opik_mcp.read_list.paging import NAME_LOOKUP_SIZE, name_candidates, named_exactly
 from opik_mcp.read_list.ui_links import project_page_url
 from opik_mcp.read_list.uri import opik_uri
 
@@ -32,7 +32,9 @@ _SLOT: Final = "0PROJECTSLOT0"
 
 
 async def search_by_name(client: OpikReadClient, name: str) -> list[dict[str, Any]]:
-    return name_candidates(await client.list_projects(name=name, size=5))
+    return named_exactly(
+        name_candidates(await client.list_projects(name=name, size=NAME_LOOKUP_SIZE)), name
+    )
 
 
 async def list_page(client: OpikListClient, **kw: Any) -> dict[str, Any]:
