@@ -9,6 +9,7 @@ import pytest
 from mcp.server.fastmcp.exceptions import ToolError
 
 from opik_mcp.read_list.entities.evaluation_starter import (
+    MAX_CONVERSATIONS_READING_ON,
     MAX_TRACES,
     MAX_TRACES_READING_ON,
     MAX_WHOLE_READS,
@@ -61,7 +62,7 @@ async def test_the_guide_is_the_backends_for_that_project_and_starter() -> None:
 
 @pytest.mark.anyio
 async def test_recent_traces_are_read_as_one_page_and_not_one_by_one() -> None:
-    step = str((await _read(_client("recent", "recent")))["next"])
+    step = str((await _read(_client("recent", "recent"), "follows_prompt"))["next"])
 
     assert f"list('trace', project_id='{PROJECT}'" in step
     assert "read('trace'" not in step
@@ -100,6 +101,17 @@ async def test_find_and_fix_reads_on_to_its_own_limit_only_when_pages_are_small(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("signals", [("recent",), ("error", "recent")])
+async def test_find_and_fix_reads_long_traces_by_conversation(signals: tuple[str, ...]) -> None:
+    step = str((await _read(_client(*signals)))["next"])
+
+    _, long_traces = step.split("Otherwise")
+    assert "fields=['thread_id']" in long_traces
+    assert "read('trace', id" in long_traces
+    assert f"{MAX_CONVERSATIONS_READING_ON} at most" in long_traces
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     ("starter", "signal"),
     [("right_tools", "failed_tool_call"), ("right_tools", "recent"), ("grounded", "recent")],
@@ -128,6 +140,14 @@ async def test_a_starter_judged_on_earlier_turns_reads_the_conversation() -> Non
     step = str((await _read(_client("later_turn"), "remembers"))["next"])
 
     assert f"read('thread', thread_id, project_id='{PROJECT}')" in step
+
+
+@pytest.mark.anyio
+async def test_turns_a_long_thread_drops_are_one_call_away() -> None:
+    step = str((await _read(_client("later_turn"), "remembers"))["next"])
+
+    assert "messageBodies" in step
+    assert "read('trace', trace_id, fields=['trace.input','trace.output'])" in step
 
 
 @pytest.mark.anyio

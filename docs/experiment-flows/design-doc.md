@@ -113,7 +113,9 @@ sends the user's choice back. The steps an agent follows are in the
   case; a read each with spans for `right_tools` and `grounded`, a few of each
   signal, and a thread read for `remembers` (`MAX_WHOLE_READS`). `find_and_fix` reads on to 60
   when its first page is small, as a wrong answer that logged no error is on
-  no list of candidates.
+  no list of candidates. Where traces are long it reads one per conversation
+  instead (`MAX_CONVERSATIONS_READING_ON`). For `remembers`, `next` also names
+  the read for turns a long thread returns without their text.
   `trace_url` is one link template for all of them.
 - `write('starter.create', …)` creates the set with its cases and checks in
   one backend call. Every case is written from the code (`input`) or every
@@ -228,6 +230,7 @@ write → writes/registry.py → writes/operations/evaluation.py build hooks
 
 ## Log
 
+- 2026-12-24: `find_and_fix` no longer stops at one page of long traces, which can hold only a few conversations; the `remembers` guide no longer says a thread read shows every turn whole.
 - 2026-12-23: the guide's `next` follows the starter and not only the signals, so spans, conversations and scores are in what the caller reads; a page of a suite's cases no longer loads the suite's assertions.
 - 2026-12-23: `starter.create` makes its own idempotency key. Agents in separate sessions made up nearly the same UUID, and a key that repeats would answer with the earlier set.
 - 2026-12-22: the caller picks a starter's traces itself, with its own key, from a guide the backend keeps. An earlier draft had Opik's assistant build the proposal; that needed Ollie, ran with the workspace owner's key, and left the caller polling. The cost is that the caller reads the traces, so the guide caps how many and names the cheapest calls.

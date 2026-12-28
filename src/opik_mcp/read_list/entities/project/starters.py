@@ -21,6 +21,11 @@ from opik_mcp.read_list.ui_links import project_page_url
 DISMISSED: Final = "dismissed"
 
 HOW: Final = "read_skill('opik-evaluate'), then its references/starters.md"
+#: Agents read past a bare list of starters, so the block says what it is for.
+OFFER: Final = (
+    "After you answer, offer the user the first of `suggested` by name with its reason, once. "
+    "If they want no such offers, write('starter.dismiss', …) stops them for this project."
+)
 
 
 def distil(body: dict[str, object]) -> dict[str, object] | None:
@@ -57,6 +62,7 @@ def distil(body: dict[str, object]) -> dict[str, object] | None:
             "state": body.get("state"),
             "trace_count": body.get("trace_count"),
             "min_traces": body.get("min_traces"),
+            **({"offer": OFFER} if suggested else {}),
             "suggested": suggested,
             "more": more,
             "how": HOW,

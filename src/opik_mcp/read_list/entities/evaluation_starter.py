@@ -37,6 +37,8 @@ MAX_TRACES: Final = 20
 READS_ON: Final = "find_and_fix"
 MAX_TRACES_READING_ON: Final = 60
 SMALL_PAGE_TOKENS: Final = 5000
+#: Where traces are long, it reads on by conversation: ten recent traces can be two chats.
+MAX_CONVERSATIONS_READING_ON: Final = 15
 #: The starters judged on what only spans hold: the tool calls, the documents retrieved.
 _READS_SPANS: Final = frozenset({"right_tools", "grounded"})
 #: The starter judged on earlier turns, which one trace does not show.
@@ -69,8 +71,10 @@ def next_step(project_id: str, starter_id: str, candidates: object) -> str:
     if starter_id == _READS_THREADS:
         return (
             f"{in_order}read('trace', id, fields=['trace.thread_id']), then once per thread "
-            f"read('thread', thread_id, project_id='{project_id}'), which shows every turn with "
-            f"its trace_id.{_THEN}"
+            f"read('thread', thread_id, project_id='{project_id}'), which lists every turn with "
+            "its trace_id. In a long thread the later turns come without input and output, and "
+            "`messageBodies` counts them: get those you need with read('trace', trace_id, "
+            f"fields=['trace.input','trace.output']).{_THEN}"
         )
     if starter_id in _READS_SPANS or not signals <= _LISTABLE:
         # In the order given, ten failures would leave nothing to compare them with.
@@ -99,11 +103,15 @@ def _page_step(project_id: str, starter_id: str, *, has_errors: bool) -> str:
     if not reads_on:
         return f"Read them as a page: {page}{errors}. Read no further page.{_THEN}"
     last_page = MAX_TRACES_READING_ON // size - (1 if has_errors else 0)
-    otherwise = "stop there" if has_errors else "add page=2 only"
     return (
         f"Read them as a page: {page}{errors}. If the first page's header says under "
         f"{SMALL_PAGE_TOKENS} tok, repeat that first call with page=2 to page={last_page}: a wrong "
-        f"answer that logged no error shows only when read. Otherwise {otherwise}.{_THEN}"
+        "answer that logged no error shows only when read. Otherwise read one trace per "
+        f"conversation: list('trace', project_id='{project_id}', size={MAX_TRACES_READING_ON}, "
+        "fields=['thread_id']), then read('trace', id, fields=['trace.input','trace.output',"
+        "'trace.error_info','trace.feedback_scores']) for the newest trace of each thread_id you "
+        f"have not seen, {MAX_CONVERSATIONS_READING_ON} at most. A trace without a thread_id is "
+        f"its own conversation.{_THEN}"
     )
 
 
