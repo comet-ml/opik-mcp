@@ -143,6 +143,60 @@ async def test_a_starter_judged_on_earlier_turns_reads_the_conversation() -> Non
 
 
 @pytest.mark.anyio
+async def test_a_conversation_that_names_its_thread_needs_no_call_to_find_it() -> None:
+    client = _client("later_turn")
+    assert client.starter_guide is not None
+    client.starter_guide["candidates"] = [
+        {"trace_id": TRACE, "signal": "later_turn", "thread_id": "chat-1"}
+    ]
+
+    step = str((await _read(client, "remembers"))["next"])
+
+    assert "trace.thread_id" not in step
+    assert f"{MAX_WHOLE_READS} conversations at most" in step
+
+
+@pytest.mark.anyio
+async def test_an_opik_that_names_no_thread_still_gets_the_call_that_finds_it() -> None:
+    step = str((await _read(_client("later_turn"), "remembers"))["next"])
+
+    assert "read('trace', id, fields=['trace.thread_id'])" in step
+
+
+OFFERED: dict[str, object] = {
+    "starters": [
+        {"id": "find_and_fix", "name": "Find and fix failures"},
+        {"id": "remembers", "name": "Remember the conversation"},
+    ]
+}
+
+
+@pytest.mark.anyio
+async def test_a_starter_is_read_by_the_name_the_user_was_shown() -> None:
+    client = _client("later_turn")
+    client.evaluation_starters = OFFERED
+    client.unknown_starters = {"remember the conversation"}
+
+    body = await _read(client, "remember the conversation")
+
+    assert client.starter_guides_asked[-1] == (PROJECT, "remembers")
+    assert "read('thread'" in str(body["next"]), "the step is the named starter's"
+
+
+@pytest.mark.anyio
+async def test_an_unknown_starter_is_refused_with_the_ids_to_choose_from() -> None:
+    client = _client("recent")
+    client.evaluation_starters = OFFERED
+    client.unknown_starters = {"speed"}
+
+    with pytest.raises(ToolError) as refused:
+        await _read(client, "speed")
+
+    assert "'remembers' (Remember the conversation)" in str(refused.value)
+    assert f"read('starter', 'find_and_fix', project_id='{PROJECT}')" in str(refused.value)
+
+
+@pytest.mark.anyio
 async def test_turns_a_long_thread_drops_are_one_call_away() -> None:
     step = str((await _read(_client("later_turn"), "remembers"))["next"])
 

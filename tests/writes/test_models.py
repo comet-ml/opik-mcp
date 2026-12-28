@@ -216,6 +216,22 @@ async def test_dataset_item_upsert_both_parent_conflict() -> None:
 
 
 @pytest.mark.anyio
+async def test_a_case_with_assertions_is_refused_and_not_stored_without_them() -> None:
+    from opik_mcp.writes.dispatch import run_write
+
+    with pytest.raises(ValidationFailedError) as exc_info:
+        await run_write(
+            operation="dataset_item.upsert",
+            data={
+                "dataset_name": "x",
+                "items": [{"input": {"q": "a"}, "assertions": ["Answers the question"]}],
+            },
+        )
+    body = json.loads(exc_info.value.to_json())
+    assert any("assertions_unsupported" in i.get("code", "") for i in body["issues"])
+
+
+@pytest.mark.anyio
 async def test_dataset_item_upsert_rejects_data_field_conflict() -> None:
     """Same key on both ``data: {…}`` and the top level fails Stage 2 loudly.
 

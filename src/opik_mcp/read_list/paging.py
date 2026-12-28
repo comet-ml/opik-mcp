@@ -9,6 +9,7 @@ them without importing the table of all entities.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 #: How many rows a page carries when the caller does not choose, and the most
@@ -83,6 +84,17 @@ def rest_of(noun: str, *, inlined: int, total: int | None, call: str) -> str:
     return f"{have} inlined; the rest: {call}"
 
 
+#: A name search matches substrings, so the exact name may sit behind many longer ones.
+NAME_LOOKUP_SIZE = 100
+
+
+def named_exactly[Row: Mapping[str, object]](candidates: list[Row], name: str) -> list[Row]:
+    """The candidates called ``name``: by exact case, else ignoring case, else all of them."""
+    exact = [c for c in candidates if c.get("name") == name]
+    folded = [c for c in candidates if str(c.get("name")).casefold() == name.casefold()]
+    return exact or folded or candidates
+
+
 def name_candidates(page_body: dict[str, Any]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for item in page_items(page_body):
@@ -96,11 +108,13 @@ def name_candidates(page_body: dict[str, Any]) -> list[dict[str, Any]]:
 __all__ = [
     "DEFAULT_PAGE_SIZE",
     "MAX_PAGE_SIZE",
+    "NAME_LOOKUP_SIZE",
     "clamp_size",
     "collection_total",
     "collection_truncated",
     "continuation",
     "name_candidates",
+    "named_exactly",
     "page_items",
     "rest_of",
     "short_list",

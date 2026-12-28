@@ -11,8 +11,7 @@ what happens when one of its calls fails, and why a metric request was refused.
 ### read('project', id_or_name, since=…, until=…)
 
 A name is looked up as in [tool-surface](../tool-surface/design-doc.md#read).
-For a project, `search_by_name` asks for 5 candidates, and more than one is
-refused even when one matches exactly
+Projects that only contain the name are refused as candidates
 (`test_read_project_by_ambiguous_name_lists_candidates`). No match, or a failed
 lookup, ends in the not-found error for the name. Unverified: the backend
 matches substrings (the test uses a fake client).
@@ -175,6 +174,7 @@ Where to start:
 
 ## Log
 
+- 2026-12-28: a project's exact name reads that project, also when longer names contain it.
 - 2026-12-24: the starters block carries `offer`. Agents that got the list on a question about the project's health never mentioned it.
 - 2026-12-15: `read('project')` carries `evaluation_starters`, so an agent can offer a first dataset or test suite from the overview it already reads.
 - 2026-09-23: list pages of all four entities carry a UI link note; optimization links use the shared URL builder (#201).

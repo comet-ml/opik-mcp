@@ -14,10 +14,12 @@ from opik_mcp.config import Settings
 from opik_mcp.read_list.decorations import BLOCK_ERRORS, describe_child_failure
 from opik_mcp.read_list.handler import EntityHandler, ParentPage
 from opik_mcp.read_list.paging import (
+    NAME_LOOKUP_SIZE,
     collection_total,
     collection_truncated,
     continuation,
     name_candidates,
+    named_exactly,
     page_items,
     rest_of,
 )
@@ -70,7 +72,9 @@ async def fetch(
 
 
 async def search_by_name(client: OpikReadClient, name: str) -> list[dict[str, Any]]:
-    return name_candidates(await client.list_prompts(name=name, size=5))
+    return named_exactly(
+        name_candidates(await client.list_prompts(name=name, size=NAME_LOOKUP_SIZE)), name
+    )
 
 
 async def list_page(client: OpikListClient, **kw: Any) -> dict[str, Any]:

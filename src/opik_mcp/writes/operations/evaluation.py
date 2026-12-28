@@ -84,6 +84,17 @@ class DatasetItem(BaseModel):
     metadata: Metadata = Field(default=None)
 
     @model_validator(mode="after")
+    def _refuse_assertions(self) -> DatasetItem:
+        # The backend ignores the key, so the case would be stored without its checks.
+        if "assertions" in (self.model_extra or {}):
+            raise ValueError(
+                "assertions_unsupported: this operation stores no `assertions`. Add the case with "
+                "the SDK, `suite.insert([{'data': {…}, 'assertions': ['…']}])`, or make a new "
+                "test suite with its cases through `starter.create`."
+            )
+        return self
+
+    @model_validator(mode="after")
     def _validate_no_data_conflict(self) -> DatasetItem:
         if self.data is None:
             return self

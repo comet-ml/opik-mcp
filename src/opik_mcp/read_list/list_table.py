@@ -308,7 +308,7 @@ def _cell(item: dict[str, Any], col: str) -> Any:
     """
     if col in item:
         val = item[col]
-        if isinstance(val, list) and val and all(isinstance(s, dict) for s in val):
+        if isinstance(val, list) and val and all(isinstance(s, dict) and "value" in s for s in val):
             return _score_summary(val)
         return val
     if col == "error_type":

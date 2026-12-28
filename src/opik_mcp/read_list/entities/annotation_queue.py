@@ -16,7 +16,7 @@ from typing import cast
 from opik_mcp.client.protocols import AnnotationQueueClient, OpikListClient, OpikReadClient
 from opik_mcp.config import Settings
 from opik_mcp.read_list.handler import EntityHandler, Vocabulary
-from opik_mcp.read_list.paging import name_candidates, page_items
+from opik_mcp.read_list.paging import NAME_LOOKUP_SIZE, name_candidates, named_exactly, page_items
 from opik_mcp.read_list.project_scope import scope_of
 from opik_mcp.read_list.size import estimate_tokens
 from opik_mcp.read_list.ui_links import (
@@ -69,7 +69,9 @@ async def fetch(client: AnnotationQueueClient, entity_id: str) -> dict[str, obje
 async def search_by_name(client: OpikReadClient, name: str) -> list[dict[str, object]]:
     """Queues are named per project, so a candidate carries its project's name:
     two projects' "Reply review" queues would otherwise read as one name twice."""
-    page = await cast(AnnotationQueueClient, client).list_annotation_queues(name=name, size=5)
+    page = await cast(AnnotationQueueClient, client).list_annotation_queues(
+        name=name, size=NAME_LOOKUP_SIZE
+    )
     projects = {
         row.get("id"): row.get("project_name") for row in page_items(page) if isinstance(row, dict)
     }
@@ -77,7 +79,7 @@ async def search_by_name(client: OpikReadClient, name: str) -> list[dict[str, ob
         {**candidate, "project": projects[candidate["id"]]}
         if isinstance(projects.get(candidate["id"]), str)
         else candidate
-        for candidate in name_candidates(page)
+        for candidate in named_exactly(name_candidates(page), name)
     ]
 
 

@@ -111,12 +111,17 @@ sends the user's choice back. The steps an agent follows are in the
   names the cheapest calls that show what the starter is judged on: a trace
   page where a page can (`MAX_TRACES`), with scores where they tell a good
   case; a read each with spans for `right_tools` and `grounded`, a few of each
-  signal, and a thread read for `remembers` (`MAX_WHOLE_READS`). `find_and_fix` reads on to 60
+  signal, and a thread read for `remembers` (`MAX_WHOLE_READS`), by the
+  candidate's `thread_id`; a backend from before that field gets one more call to find it. `find_and_fix` reads on to 60
   when its first page is small, as a wrong answer that logged no error is on
   no list of candidates. Where traces are long it reads one per conversation
   instead (`MAX_CONVERSATIONS_READING_ON`). For `remembers`, `next` also names
   the read for turns a long thread returns without their text.
   `trace_url` is one link template for all of them.
+- A starter's name works in place of its id. Any other word is refused with the
+  ids and names (`_starter_id_named`).
+- `dataset_item.upsert` refuses `assertions` (`assertions_unsupported`): the
+  backend would store the case without them.
 - `write('starter.create', …)` creates the set with its cases and checks in
   one backend call. Every case is written from the code (`input`) or every
   case is a trace the caller picked (`trace_id`); mixing the two is
@@ -230,6 +235,7 @@ write → writes/registry.py → writes/operations/evaluation.py build hooks
 
 ## Log
 
+- 2026-12-28: a `remembers` candidate is a conversation with its `thread_id`; a starter reads by name; `dataset_item.upsert` refuses `assertions` instead of dropping them; "not now" no longer dismisses starters for the whole project.
 - 2026-12-24: `find_and_fix` no longer stops at one page of long traces, which can hold only a few conversations; the `remembers` guide no longer says a thread read shows every turn whole.
 - 2026-12-23: the guide's `next` follows the starter and not only the signals, so spans, conversations and scores are in what the caller reads; a page of a suite's cases no longer loads the suite's assertions.
 - 2026-12-23: `starter.create` makes its own idempotency key. Agents in separate sessions made up nearly the same UUID, and a key that repeats would answer with the earlier set.

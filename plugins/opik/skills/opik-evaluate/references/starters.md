@@ -1,5 +1,5 @@
 ---
-last_updated: "2026-12-24"
+last_updated: "2026-12-28"
 source_commit: "2.0.0"
 ---
 
@@ -79,7 +79,8 @@ traces and draft the set yourself.
    the starters and ask the user to pick one.
 2. **Read its guide.** `read('starter', '<id>', project_name='<project>')` gives `pick` (which traces make good
    cases), `check` (what the checks look for), `max_cases`, and `candidates`: recent traces, each with the `signal`
-   that put it on the list. A signal is a hint and not a verdict.
+   that put it on the list, and for `remembers` conversations, each with its `thread_id`. A signal is a hint and not
+   a verdict.
 3. **Read the candidates, 20 traces at most.** Use the calls the guide's `next` names, with its fields and its page
    size. The limit covers every trace whose content you see, on a list page or one by one, and it holds for a small
    project too: do not list the whole project because it fits on a page. It is 10 for `right_tools` and `grounded`,
@@ -183,8 +184,10 @@ Report the result in the starter's terms:
 
 ## When the user says no
 
-"Not now" ends it: `write('starter.dismiss', {"project_name": "<project>"})`, and do not offer starters
-again. The project then reads as `dismissed` and names no starter. If the user later asks for an evaluation set
+"Not now" ends it for this session: go on with what they asked, do not offer starters again, and write nothing.
+
+Only when they want no such offers at all, `write('starter.dismiss', {"project_name": "<project>"})`. It holds for
+everyone who works on the project, which then reads as `dismissed` and names no starter. If the user later asks for an evaluation set
 themselves, go on as usual with a starter from the table in section 2, or any id that
 `schema('starter.create')` lists. If they ask to be offered starters again, the same call with
 `"dismissed": false` undoes it, and the next read of the project lists them.

@@ -84,6 +84,7 @@ class FakeOpikClient:
     fail_evaluation_starters_with: Exception | None = None
     starter_guide: dict[str, object] | None = None
     starter_guides_asked: list[tuple[str, str]] = field(default_factory=list)
+    unknown_starters: set[str] = field(default_factory=set)
     dataset_versions: dict[str, dict[str, object]] = field(default_factory=dict)
     fail_dataset_versions_with: Exception | None = None
 
@@ -229,6 +230,8 @@ class FakeOpikClient:
         self, project_id: str, starter_id: str
     ) -> dict[str, object]:
         self.starter_guides_asked.append((project_id, starter_id))
+        if self.starter_guide is not None and starter_id in self.unknown_starters:
+            raise OpikValidationError(f"Unknown evaluation starter: '{starter_id}'")
         if self.starter_guide is None:
             raise OpikNotFoundError(f"evaluation starter {starter_id!r} not found (404).")
         return dict(self.starter_guide)
@@ -453,7 +456,7 @@ async def test_read_project_by_ambiguous_name_lists_candidates() -> None:
     fake = FakeOpikClient(
         projects_by_name={
             "demo": [
-                {"id": PROJECT_1, "name": "demo"},
+                {"id": PROJECT_1, "name": "demo-1"},
                 {"id": PROJECT_2, "name": "demo-2"},
             ]
         },
@@ -464,6 +467,50 @@ async def test_read_project_by_ambiguous_name_lists_candidates() -> None:
     assert PROJECT_1 in str(exc.value)
     assert PROJECT_2 in str(exc.value)
     assert isinstance(exc.value.__cause__, EntityArgValidationError)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("others", [["demo-2", "my demo"], ["Demo", "demo-2"]])
+async def test_an_exact_name_wins_over_the_names_that_only_match_it(others: list[str]) -> None:
+    matches = [{"id": f"p-{i}", "name": name} for i, name in enumerate(others)]
+    fake = FakeOpikClient(
+        projects_by_id={PROJECT_1: {"id": PROJECT_1, "name": "demo"}},
+        projects_by_name={"demo": [*matches, {"id": PROJECT_1, "name": "demo"}]},
+    )
+
+    assert _payload(await run_read("project", "demo", client=fake))["project"]["id"] == PROJECT_1
+
+
+@pytest.mark.anyio
+async def test_a_name_in_another_case_wins_when_no_name_has_that_case() -> None:
+    fake = FakeOpikClient(
+        projects_by_id={PROJECT_1: {"id": PROJECT_1, "name": "Demo"}},
+        projects_by_name={
+            "demo": [{"id": PROJECT_2, "name": "demo-2"}, {"id": PROJECT_1, "name": "Demo"}]
+        },
+    )
+
+    assert _payload(await run_read("project", "demo", client=fake))["project"]["id"] == PROJECT_1
+
+
+@pytest.mark.anyio
+async def test_two_records_of_the_same_name_are_listed_without_the_longer_names() -> None:
+    fake = FakeOpikClient(
+        projects_by_name={
+            "demo": [
+                {"id": PROJECT_1, "name": "demo"},
+                {"id": PROJECT_2, "name": "demo"},
+                {"id": "p-longer", "name": "demo-2"},
+            ]
+        },
+    )
+
+    with pytest.raises(ToolError) as refused:
+        await run_read("project", "demo", client=fake)
+
+    assert PROJECT_1 in str(refused.value)
+    assert PROJECT_2 in str(refused.value)
+    assert "p-longer" not in str(refused.value)
 
 
 @pytest.mark.anyio

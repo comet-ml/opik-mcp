@@ -64,7 +64,10 @@ project if set, tool selection, the link rule, and today's UTC date.
   `opik://` URI or a pasted Opik link: each entity declares its `uri_patterns`,
   and `parse` in `src/opik_mcp/read_list/uri.py` tries them by `uri_precedence`. A
   URI or link overrides `entity_type`, and a project-scoped one the project.
-  Several name matches are refused with the candidates. No match falls through
+  A name that matches exactly wins, by case first, then ignoring it
+  (`named_exactly`, on one page of `NAME_LOOKUP_SIZE`; dashboards have their
+  own rule). Several matches
+  otherwise are refused with the candidates. No match falls through
   to a 404.
 - Refused with the call that works: an unknown or list-only type, thread or
   agent_insights_issue without a project, and a window on an entity without
@@ -354,6 +357,8 @@ Boundaries:
 
 ## Log
 
+- 2026-12-28: an exact name wins over longer names that contain it, for projects, datasets, experiments, prompts and annotation queues (OPIK-9738).
+- 2026-12-28: a cell of a named list whose entries have no `value`, such as a case's `evaluators`, shows the entry (OPIK-9738).
 - 2026-12-22: `starter` joins the `read` enum, `starter.create` and `starter.dismiss` the `write` and `schema` enums. To fit, the `write` description no longer repeats the payload shape its `data` argument states (OPIK-9738).
 - 2026-12-17: `search_takes_project` passes the caller's project to an entity's name search, and a candidate may carry `fetch_args` for the fetch, so a dashboard name is found inside a project and read from its search row without a root table (OPIK-9266).
 - 2026-12-10: a projected trace read whose fields name no span no longer calls the spans endpoint; instructions and skills send many-trace questions to `list` (OPIK-9681).

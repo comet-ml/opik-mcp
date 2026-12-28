@@ -185,6 +185,27 @@ async def test_list_renders_a_row_missing_a_key_as_an_empty_cell() -> None:
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("column", ["evaluators", "evaluators.llm_judge"])
+async def test_a_case_shows_the_checks_of_its_evaluators(column: str) -> None:
+    judge = {"schema": [{"name": "Remembers the budget", "type": "BOOLEAN"}]}
+    case = {
+        **_item("i-1", q="q1"),
+        "evaluators": [{"name": "llm_judge", "type": "llm_judge", "config": judge}],
+    }
+
+    out = await run_list(
+        "dataset_item",
+        dataset_id=DATASET,
+        fields=[column],
+        client=FakeOpikClient(dataset_items=_page(case)),
+    )
+
+    assert "Remembers the budget" in out
+    assert "llm_judge=None" not in out
+    assert "not set: evaluators" not in out
+
+
+@pytest.mark.anyio
 async def test_list_cuts_long_values_and_declares_the_cut() -> None:
     long = "x" * 5_000
     page = _page(*(_item(f"i-{n}", q=long, a="short") for n in range(20)))

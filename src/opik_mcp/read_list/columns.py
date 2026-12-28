@@ -20,7 +20,8 @@ def resolve(item: dict[str, Any], column: str) -> Any:
     A flat key wins outright. A dotted name reads one level in: a dict by
     key, a list of named entries (``[{name, value}, …]``) by name — the shape
     feedback scores arrive in, so ``feedback_scores.accuracy`` is the score
-    called accuracy rather than a key that does not exist.
+    called accuracy rather than a key that does not exist. An entry with no
+    ``value`` (an evaluator) is returned whole.
     """
     if column in item:
         return item[column]
@@ -33,7 +34,7 @@ def resolve(item: dict[str, Any], column: str) -> Any:
     if isinstance(container, list):
         for entry in container:
             if isinstance(entry, dict) and entry.get("name") == key:
-                return entry.get("value")
+                return entry.get("value", entry)
     return None
 
 

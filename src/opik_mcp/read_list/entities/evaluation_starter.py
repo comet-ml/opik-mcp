@@ -69,12 +69,21 @@ def next_step(project_id: str, starter_id: str, candidates: object) -> str:
         f"{MAX_WHOLE_READS} at most: "
     )
     if starter_id == _READS_THREADS:
+        # A backend from before `thread_id` lists two turns of a conversation and not its id.
+        has_threads = all(isinstance(e, dict) and e.get("thread_id") for e in candidates)
+        find_thread = (
+            ""
+            if has_threads
+            else "read('trace', id, fields=['trace.thread_id']), then once per thread "
+        )
         return (
-            f"{in_order}read('trace', id, fields=['trace.thread_id']), then once per thread "
+            "Read the candidates' conversations in the order given until you have enough cases, "
+            f"{MAX_WHOLE_READS} conversations at most: {find_thread}"
             f"read('thread', thread_id, project_id='{project_id}'), which lists every turn with "
-            "its trace_id. In a long thread the later turns come without input and output, and "
-            "`messageBodies` counts them: get those you need with read('trace', trace_id, "
-            f"fields=['trace.input','trace.output']).{_THEN}"
+            "its trace_id. Any later turn can be the case. In a long thread the later turns come "
+            "without input and output, and `messageBodies` counts them: get those you need with "
+            "read('trace', trace_id, fields=['trace.input','trace.output'])."
+            f"{_THEN}"
         )
     if starter_id in _READS_SPANS or not signals <= _LISTABLE:
         # In the order given, ten failures would leave nothing to compare them with.
@@ -134,6 +143,29 @@ async def has_no_starters(client: OpikReadClient, project_id: str) -> bool:
     return True
 
 
+async def _starter_id_named(client: OpikReadClient, project_id: str, name: str) -> str | None:
+    """The id of the starter called ``name``; ``None`` when ``name`` is an id already.
+
+    The offer names starters by title, so a title is what a user asks for.
+    """
+    rows = (await client.get_evaluation_starters(project_id)).get("starters")
+    names = {
+        str(row["id"]): str(row.get("name"))
+        for row in (rows if isinstance(rows, list) else [])
+        if isinstance(row, dict) and row.get("id")
+    }
+    if name in names or not names:
+        return None
+    for starter_id, title in names.items():
+        if title.casefold() == name.strip().casefold():
+            return starter_id
+    known = "; ".join(f"'{starter_id}' ({title})" for starter_id, title in names.items())
+    raise EntityArgValidationError(
+        f"No evaluation starter {name!r}. Read one by its id: {known}. "
+        f"E.g. read('starter', '{next(iter(names))}', project_id='{project_id}')."
+    )
+
+
 async def fetch_guide(
     client: OpikReadClient,
     entity_id: str,
@@ -143,7 +175,14 @@ async def fetch_guide(
 ) -> dict[str, object]:
     resolved = project_id or await resolve_project_id(client, str(project_name))
     try:
-        guide: dict[str, object] = await client.get_evaluation_starter_guide(resolved, entity_id)
+        try:
+            guide = await client.get_evaluation_starter_guide(resolved, entity_id)
+        except OpikValidationError:
+            named = await _starter_id_named(client, resolved, entity_id)
+            if named is None:
+                raise
+            entity_id = named
+            guide = await client.get_evaluation_starter_guide(resolved, entity_id)
     except OpikNotFoundError as missing:
         if await has_no_starters(client, resolved):
             raise EntityArgValidationError(NO_STARTERS) from missing
