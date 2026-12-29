@@ -140,11 +140,9 @@ class Settings(BaseSettings):
     # ingress URL where MCP hosts reach this opik-mcp instance.
     opik_mcp_resource_uri: str | None = None
 
-    # Timeout for the one-shot OAuth token introspection (POST /opik/auth-oauth)
-    # used to resolve the authorized workspace name for the per-session
-    # ``initialize`` instructions blob. Bounded so a slow/unreachable backend
-    # cannot stall the MCP handshake — the call fails soft (the blob falls back
-    # to the static workspace), so a short ceiling is safe.
+    # Timeout for asking opik-backend about an inbound bearer, OAuth token or
+    # API key. Past it the request is refused with a retryable 503, so it bounds
+    # how long a slow backend can hold a request.
     opik_mcp_oauth_introspect_timeout_s: float = 5.0
 
     # How long a "valid" answer from that introspection is trusted before the
@@ -341,8 +339,8 @@ def opik_rest_base(settings: Settings) -> str | None:
     Single source of truth for the rule: an explicit ``OPIK_URL`` override wins;
     otherwise derive from ``COMET_URL_OVERRIDE + "/opik/api"``. Shared by
     ``resolve_opik_config`` (which treats ``None`` as a fatal misconfig) and
-    ``identity.oauth.introspect_oauth_token`` (which treats ``None`` as "skip,
-    fall back to the static workspace"), so both agree on where Opik lives.
+    ``identity.oauth.introspect_oauth_token`` (which treats ``None`` as "not
+    checked, refuse"), so both agree on where Opik lives.
     """
     if settings.opik_url:
         return settings.opik_url.rstrip("/")

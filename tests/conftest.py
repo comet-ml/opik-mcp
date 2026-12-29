@@ -123,11 +123,10 @@ def _disable_workspace_introspection() -> Generator[None]:
     opik-backend's ``/opik/auth-oauth`` (``server.introspect_oauth_token``).
     Left live, every test that sends a session-less OAuth bearer to ``/mcp`` would
     fire a real network call — slow, flaky, and able to land in another test's
-    ``@respx.mock`` window. Stubbed to ``unknown`` by default — the fail-open
-    outcome, so the request is forwarded exactly as with no introspection at
-    all (mirrors the analytics default above); tests that exercise validation
-    ``monkeypatch.setattr`` the real function back, and the ``identity.oauth``
-    unit tests call it directly.
+    ``@respx.mock`` window. Stubbed to a ``valid`` that names nobody by default,
+    so the request is forwarded (mirrors the analytics default above); tests
+    that exercise validation ``monkeypatch.setattr`` the real function back, and
+    the ``identity.oauth`` unit tests call it directly.
 
     Uses a standalone ``pytest.MonkeyPatch()`` rather than the ``monkeypatch``
     *fixture* on purpose: depending on that fixture from an autouse fixture pulls
@@ -139,16 +138,16 @@ def _disable_workspace_introspection() -> Generator[None]:
 
     from opik_mcp.identity.oauth import Introspection
 
-    async def _unknown(*_args: object, **_kwargs: object) -> Introspection:
-        return Introspection(status="unknown")
+    async def _token_valid(*_args: object, **_kwargs: object) -> Introspection:
+        return Introspection(status="valid")
 
-    async def _key_unknown(*_args: object, **_kwargs: object) -> str:
-        return "unknown"
+    async def _key_valid(*_args: object, **_kwargs: object) -> str:
+        return "valid"
 
     mp = pytest.MonkeyPatch()
-    mp.setattr("opik_mcp.server.http.middleware.introspect_oauth_token", _unknown)
-    # The API-key check is the same call for a key, and fails open the same way.
-    mp.setattr("opik_mcp.server.http.middleware.check_api_key", _key_unknown)
+    mp.setattr("opik_mcp.server.http.middleware.introspect_oauth_token", _token_valid)
+    # The API-key check is the same call for a key.
+    mp.setattr("opik_mcp.server.http.middleware.check_api_key", _key_valid)
     try:
         yield
     finally:

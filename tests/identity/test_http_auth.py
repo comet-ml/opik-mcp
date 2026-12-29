@@ -4,8 +4,8 @@ Two bearer shapes, two contracts. An ``opik_mcp_at_``-prefixed OAuth token is
 validated against opik-backend on every request and rejected with an
 ``invalid_token`` 401 when dead (OPIK-8252; see
 ``test_oauth_token_validation.py`` for that contract). Any other well-formed
-``Authorization: Bearer …`` is an API key: accepted and forwarded verbatim to
-opik-backend, which is its single point of enforcement. Requests that carry no
+``Authorization: Bearer …`` is an API key, checked with opik-backend (see
+``test_api_key_check.py``) and forwarded verbatim. Requests that carry no
 usable bearer at all (missing header or a non-Bearer scheme) get a 401 so MCP
 hosts bootstrap the OAuth dance.
 """
@@ -44,16 +44,11 @@ async def test_non_bearer_scheme_returns_401(http_client: httpx.AsyncClient) -> 
 
 @pytest.mark.anyio
 async def test_api_key_bearer_initializes(http_client: httpx.AsyncClient) -> None:
-    """A bearer whose check gets no answer is accepted and forwarded: conftest
-    stubs the API-key check to ``unknown``, the fail-open outcome.
-    (The OAuth-shaped bearer below is still accepted here only because conftest
-    stubs introspection to ``unknown`` — the fail-open outcome.)
-    """
     r = await http_client.post(
         "/mcp",
         json=INITIALIZE,
         headers={
-            "Authorization": f"Bearer {OAUTH_ACCESS_TOKEN_PREFIX}anything",
+            "Authorization": "Bearer some-api-key",
             "Accept": "application/json, text/event-stream",
         },
     )

@@ -73,38 +73,97 @@ async def test_expired_oauth_token_gets_401_with_invalid_token_challenge(
     assert r.json()["error"] == "invalid_token"
 
 
+#: ``schema`` never calls the backend, so only this check can stop it.
+CALL_SCHEMA = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {"name": "schema", "arguments": {"operation": "dataset.create"}},
+}
+
+
 @pytest.mark.anyio
+@pytest.mark.parametrize("request_body", [INITIALIZE, CALL_SCHEMA], ids=["initialize", "schema"])
 @pytest.mark.parametrize(
     "outcome",
     [
+        httpx.Response(500),
         httpx.Response(503),
+        httpx.Response(403),
+        httpx.Response(404),
+        httpx.Response(429),
+        httpx.ReadTimeout("slow"),
         httpx.ConnectError("backend down"),
         httpx.Response(200, text="<html>not json</html>"),
         httpx.Response(200, json=["not", "an", "object"]),
     ],
-    ids=["5xx", "connection-error", "non-json-200", "non-object-200"],
+    ids=[
+        "500",
+        "503",
+        "403",
+        "404",
+        "429",
+        "timeout",
+        "connection-error",
+        "non-json",
+        "non-object",
+    ],
 )
-async def test_introspection_failure_fails_open(
-    http_client: httpx.AsyncClient, outcome: httpx.Response | Exception
+async def test_a_token_the_backend_could_not_check_is_refused_without_logging_the_host_out(
+    http_client: httpx.AsyncClient,
+    caplog: pytest.LogCaptureFixture,
+    outcome: httpx.Response | Exception,
+    request_body: dict[str, object],
 ) -> None:
-    """A backend hiccup must not log out every connected host: only a definite
-    401 from introspection is a rejection; anything else forwards as before."""
-    with respx.mock(assert_all_called=True) as mock:
-        route = mock.post(_introspection_url())
-        if isinstance(outcome, Exception):
-            route.mock(side_effect=outcome)
-        else:
-            route.mock(return_value=outcome)
-        r = await http_client.post("/mcp", json=INITIALIZE, headers=OAUTH_HEADERS)
+    """A 401 here would make every connected host drop its token on a backend hiccup."""
+    with respx.mock(assert_all_called=True) as mock, caplog.at_level("WARNING"):
+        mock.post(_introspection_url()).mock(side_effect=[outcome])
+        r = await http_client.post("/mcp", json=request_body, headers=OAUTH_HEADERS)
 
-    assert r.status_code == 200
-    assert "opik-mcp" in r.text
+    assert r.status_code == 503, r.text
+    assert int(r.headers["Retry-After"]) > 0
+    assert "www-authenticate" not in r.headers
+    [line] = [rec.getMessage() for rec in caplog.records if rec.name == "opik_mcp.refusals"]
+    assert line.startswith("refused reason=credential_unchecked "), line
+    assert OAUTH_HEADERS["Authorization"].removeprefix("Bearer ") not in caplog.text
+
+
+@pytest.mark.anyio
+async def test_an_accepted_token_keeps_working_while_the_backend_fails(
+    http_client: httpx.AsyncClient,
+) -> None:
+    with respx.mock(assert_all_called=True) as mock:
+        mock.post(_introspection_url()).mock(
+            side_effect=[_valid_introspection(), httpx.Response(500)]
+        )
+        first = await http_client.post("/mcp", json=INITIALIZE, headers=OAUTH_HEADERS)
+        cached = await http_client.post("/mcp", json=INITIALIZE, headers=OAUTH_HEADERS)
+        other = {**OAUTH_HEADERS, "Authorization": f"Bearer {OAUTH_ACCESS_TOKEN_PREFIX}other"}
+        unchecked = await http_client.post("/mcp", json=INITIALIZE, headers=other)
+
+    assert [first.status_code, cached.status_code, unchecked.status_code] == [200, 200, 503]
+
+
+@pytest.mark.anyio
+async def test_a_token_that_cannot_be_sent_as_a_header_gets_401(
+    http_client: httpx.AsyncClient,
+) -> None:
+    r = await http_client.post(
+        "/mcp",
+        json=INITIALIZE,
+        headers={
+            b"Authorization": f"Bearer {OAUTH_ACCESS_TOKEN_PREFIX}токен".encode(),
+            b"Accept": b"application/json, text/event-stream",
+        },
+    )
+
+    assert r.status_code == 401, r.text
+    assert r.json()["error"] == "invalid_token"
 
 
 @pytest.mark.anyio
 async def test_api_key_bearer_is_never_introspected(http_client: httpx.AsyncClient) -> None:
-    """Validation is for OAuth tokens only. API-key bearers keep the legacy
-    passthrough: opik-backend's AuthFilter is their single point of enforcement."""
+    """An API key has its own check (``test_api_key_check.py``)."""
     with respx.mock(assert_all_called=False) as mock:
         route = mock.post(_introspection_url()).mock(return_value=httpx.Response(401))
         r = await http_client.post(

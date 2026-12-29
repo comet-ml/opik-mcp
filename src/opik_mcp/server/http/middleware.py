@@ -39,6 +39,8 @@ from opik_mcp.server.http.paths import _is_unauth_path
 
 logger = logging.getLogger("opik_mcp")
 
+_CHECK_RETRY_AFTER_S = 5
+
 
 class BearerAuthMiddleware(BaseHTTPMiddleware):
     """Bearer-shape check, OAuth token validation, and per-request bearer-capture.
@@ -47,7 +49,8 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
     OAuth token is validated against opik-backend's introspection endpoint on
     every request and answered with an ``invalid_token`` 401 when dead — the
     resource-server duty the MCP authorization spec puts on us, and the only
-    signal a host has to refresh (OPIK-8252). Any other well-formed
+    signal a host has to refresh (OPIK-8252). Either bearer gets a retryable 503
+    when opik-backend gave no verdict on it. Any other well-formed
     ``Authorization: Bearer …`` is an API key: it is checked against
     opik-backend once per cache window (``identity.api_key``) and answered with
     the same ``invalid_token`` 401 when refused, then captured into a ContextVar
@@ -134,12 +137,14 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
         identity = None
         workspace = request.headers.get("comet-workspace")
         if auth_mode == "oauth":
-            outcome = await self._validate_oauth_bearer(auth, oauth_token)
+            outcome = await self._validate_oauth_bearer(request, auth, oauth_token)
             if isinstance(outcome, Response):
                 return outcome
             identity = outcome
-        elif not await self._api_key_accepted(auth, workspace):
-            return self._invalid_token()
+        else:
+            refusal = await self._api_key_refusal(request, auth, workspace)
+            if refusal is not None:
+                return refusal
 
         # Capture the inbound auth + workspace headers for the duration of
         # this request so the outbound :class:`OpikClient` can forward them.
@@ -184,15 +189,15 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
                 resolved_workspace_name.reset(resolved_token)
 
     async def _validate_oauth_bearer(
-        self, auth: str, oauth_token: str
+        self, request: Request, auth: str, oauth_token: str
     ) -> Response | ResolvedIdentity | None:
-        """Validate an OAuth bearer: the 401 to send, or the identity it stands for.
+        """Validate an OAuth bearer: the refusal to send, or the identity it stands for.
 
         Cache first, opik-backend's introspection endpoint on a miss. A definite
         "invalid" (cached expiry, or a 401 from introspection) is answered with
-        ``_invalid_token``; ``unknown`` (no REST base, network, 5xx) falls
-        through and caches nothing — a backend hiccup must degrade to "forward
-        as before", never to a mass logout. A "valid" answer is remembered for
+        ``_invalid_token``; ``unknown`` (no REST base, network, 5xx) with
+        ``_credential_unchecked``, since a 401 on a backend hiccup would log
+        every host out. A "valid" answer is remembered for
         the configured TTL, capped at the backend's ``expires_at``. The identity
         (``None`` when the backend named nobody) is remembered against the
         token: the analytics layer builds events in the MCP session task and
@@ -209,46 +214,53 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
         if introspection.status == "invalid":
             forget_validation(oauth_token)
             return self._invalid_token()
-        if introspection.status == "valid":
-            remember_validation(
-                oauth_token,
-                ttl_s=settings.opik_mcp_oauth_validation_cache_ttl_s,
-                expires_in_s=introspection.expires_in_s,
+        if introspection.status == "unknown":
+            return self._credential_unchecked(request)
+        remember_validation(
+            oauth_token,
+            ttl_s=settings.opik_mcp_oauth_validation_cache_ttl_s,
+            expires_in_s=introspection.expires_in_s,
+        )
+        # RFC 8707 audience check, observe-only for now: the AS and opik-mcp
+        # are configured independently, and a strict reject on a mismatch
+        # would lock every host out in one deploy. Compared exactly as
+        # configured — a trailing-slash difference is precisely what a
+        # strict check would trip on, so the warning must show it.
+        expected_resource = settings.opik_mcp_resource_uri
+        if (
+            introspection.resource
+            and expected_resource
+            and introspection.resource != expected_resource
+        ):
+            logger.warning(
+                "OAuth token bound to resource %r but this server is %r",
+                introspection.resource,
+                expected_resource,
             )
-            # RFC 8707 audience check, observe-only for now: the AS and opik-mcp
-            # are configured independently, and a strict reject on a mismatch
-            # would lock every host out in one deploy. Compared exactly as
-            # configured — a trailing-slash difference is precisely what a
-            # strict check would trip on, so the warning must show it.
-            expected_resource = settings.opik_mcp_resource_uri
-            if (
-                introspection.resource
-                and expected_resource
-                and introspection.resource != expected_resource
-            ):
-                logger.warning(
-                    "OAuth token bound to resource %r but this server is %r",
-                    introspection.resource,
-                    expected_resource,
-                )
         if introspection.identity is not None:
             remember_identity(oauth_token, introspection.identity)
         return introspection.identity
 
-    async def _api_key_accepted(self, auth: str, workspace: str | None) -> bool:
-        """False only when opik-backend refused the key. Acceptance is cached like OAuth's.
+    async def _api_key_refusal(
+        self, request: Request, auth: str, workspace: str | None
+    ) -> Response | None:
+        """The response to refuse with, ``None`` for a key opik-backend accepted.
 
         Keyed with the workspace: the backend answers 401 for a key asking for
         a workspace it is not in, and that must not decide the key's own one.
+        Acceptance is cached like OAuth's, so a key in use outlasts a short outage.
         """
         settings = get_settings()
         cache_key = f"{auth}\n{workspace or ''}"
         if lookup_validation(cache_key) == "valid":
-            return True
+            return None
         status = await check_api_key(auth, workspace=workspace, settings=settings)
         if status == "valid":
             remember_validation(cache_key, ttl_s=settings.opik_mcp_oauth_validation_cache_ttl_s)
-        return status != "invalid"
+            return None
+        if status == "invalid":
+            return self._invalid_token()
+        return self._credential_unchecked(request)
 
     def _unauthorized(self) -> Response:
         # No credentials presented: RFC 6750 §3.1 says the challenge carries no
@@ -271,6 +283,25 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
             {"error": "invalid_token", "error_description": description},
             status_code=401,
             headers=self._challenge_headers(error="invalid_token", error_description=description),
+        )
+
+    def _credential_unchecked(self, request: Request) -> Response:
+        # Logged here: AuthRejectionMiddleware sees only the status, and a 503
+        # can also come from a route that refused nobody.
+        log_refusal(
+            "credential_unchecked",
+            headers=request.headers,
+            peer=request.client.host if request.client else None,
+        )
+        # No challenge: it would send the host to re-authenticate, and the
+        # credential may be good.
+        return JSONResponse(
+            {
+                "error": "temporarily_unavailable",
+                "error_description": "Opik could not check the credential, retry shortly",
+            },
+            status_code=503,
+            headers={"Retry-After": str(_CHECK_RETRY_AFTER_S)},
         )
 
     def _challenge_headers(self, **params: str) -> dict[str, str]:
