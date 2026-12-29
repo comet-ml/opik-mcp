@@ -45,10 +45,11 @@ question in [runtime](../runtime/design-doc.md#credential-and-workspace).
   as `{"code": 403, "message": …}`) is let through; each data call is refused.
   A 403 with any other body, such as a firewall page, is a refusal.
   Any other 4xx from the check (a 429, an oversized header) is a refusal too.
-- An API key opik-backend could not check (a 5xx, a timeout, no REST base) gets
-  503 `temporarily_unavailable` with `Retry-After` and no challenge, so the host
-  retries instead of re-authenticating. Nothing runs. A key accepted within the
-  cache window keeps working.
+- A bearer of either kind that opik-backend could not check (a 5xx, a timeout,
+  no REST base) gets 503 `temporarily_unavailable` with `Retry-After` and no
+  challenge, so the host retries instead of re-authenticating. Nothing runs. A
+  bearer accepted within the cache window keeps working.
+- A bearer that cannot be sent as a header gets the `invalid_token` 401.
 - `/.well-known/oauth-protected-resource` serves the RFC 9728 document. The
   paths in `_PROXIED_OAUTH_PATHS` are proxied to `OPIK_MCP_AS_URL`. Both
   answer 503 when that setting is unset.
@@ -86,9 +87,9 @@ Each tool call uses the credentials of its own request, never the handshake's.
   (`introspect_oauth_token` in `src/opik_mcp/identity/oauth.py`).
 - 200 is valid and 401 is invalid. Anything else (no REST base, network
   error, timeout, another status, a body that is not a JSON object) is
-  unknown: the request is forwarded unchecked and nothing is cached. Each
-  unknown case logs a WARNING, "failed open", except a missing REST base,
-  which fails open silently.
+  unknown: the request gets the 503 above, nothing is cached, and a WARNING
+  names the cause. A 403 or 404 is unknown and not a refusal of the token: it
+  means the REST base does not lead to opik-backend, which refreshing cannot fix.
 - A valid answer is cached for `OPIK_MCP_OAUTH_VALIDATION_CACHE_TTL_S`, never
   past `expires_at` minus `EXPIRY_SKEW_MARGIN_S`. A cached token whose
   `expires_at` has passed gets 401 without a backend call.
@@ -126,8 +127,8 @@ socket address. Reasons:
 - `not_uuid`: an id that is not a UUID but reads as a name, such as a mistyped one.
   Both id reasons also cover ids refused before any backend call: a write's
   `target_id`, a `project_id` and a malformed `opik://` id.
-- `api_key_unchecked`: an API key refused with the 503 above. It has no
-  analytics event, because the caller did nothing wrong.
+- `credential_unchecked`: an API key or OAuth token refused with the 503 above.
+  It has no analytics event, because the caller did nothing wrong.
 - `feedback_rate_limited`: a caller over its feedback limit.
 
 The log is for alerting on probing; the analytics event stays for BI.
@@ -164,8 +165,10 @@ chart, [tool-surface](../tool-surface/design-doc.md) the instructions and links.
   401 for an expired token, the host's only signal to refresh. A dead token
   used to come back inside HTTP 200, and users lost the connector about an
   hour after connecting (OPIK-8252, #182).
-- OAuth introspection fails open, so a backend outage does not log out every host.
-  Only valid answers are cached, so a refreshed token works on first use (#182).
+- An OAuth token that could not be checked gets a 503, never a 401, so a backend
+  outage does not log out every host. opik-backend accepts these tokens on data
+  calls only in the versions, and with the setting, that also serve introspection,
+  so no working install lacks the endpoint. Only valid answers are cached, so a refreshed token works on first use (#182).
 - Credentials are bound again on every `tools/call`, because the SDK forks the
   session task from `initialize` and a tool would forward the handshake's token
   after a refresh (#182).
@@ -203,7 +206,7 @@ chart, [tool-surface](../tool-surface/design-doc.md) the instructions and links.
   a cached one keeps working: `tests/identity/test_api_key_check.py`.
 - An API key keeps its wording on a backend 401:
   `test_upstream_401_in_api_key_mode_keeps_the_api_key_wording`.
-- `invalid_token`, fail-open, the cache and its eviction:
+- `invalid_token`, the 503, the cache and its eviction:
   `tests/identity/test_oauth_token_validation.py`, `tests/identity/test_oauth_identity.py`.
 - A refreshed token is the one forwarded: `tests/identity/test_oauth_token_rotation.py`.
 - Prefix detection: `test_resolve_opik_config_oauth_detection_is_prefix_not_substring`.
@@ -223,7 +226,7 @@ chart, [tool-surface](../tool-surface/design-doc.md) the instructions and links.
 
 ## Log
 
-- 2026-12-29: an API key that could not be checked is refused with 503 instead of served.
+- 2026-12-29: an API key or OAuth token that could not be checked is refused with 503 instead of served.
 - 2026-12-22: each refused request writes one warning line with its reason and the caller's address, so probing can be alerted on.
 - 2026-12-22: ids refused before a backend call (write `target_id`, `project_id`, `opik://` ids) are logged too.
 - 2026-12-18: the key check always names a workspace, and only opik-backend's own JSON 403 counts as a real key.

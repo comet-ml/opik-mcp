@@ -375,31 +375,6 @@ async def test_tool_call_on_a_dead_token_is_answered_401(
     assert inbound_authorization.get() is None
 
 
-@pytest.mark.anyio
-async def test_failed_introspection_leaves_the_handshake_working(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A backend hiccup (network, 5xx: ``unknown``) must never cost a session —
-    only a definite ``invalid`` answer is a rejection."""
-    from opik_mcp.identity.store import lookup_identity
-
-    async def _resolve(*_a: object, **_k: object) -> Introspection:
-        return Introspection(status="unknown")
-
-    monkeypatch.setattr("opik_mcp.server.http.middleware.introspect_oauth_token", _resolve)
-
-    token = f"{OAUTH_ACCESS_TOKEN_PREFIX}unresolvable"
-    mw = _build_middleware()
-    request = _make_request({"authorization": f"Bearer {token}"})
-
-    async def call_next(_r: Request) -> Response:
-        return JSONResponse({"ok": True})
-
-    resp = await mw.dispatch(request, call_next)
-    assert resp.status_code == 200
-    assert lookup_identity(token) is None
-
-
 # --- pairing the minted session id to the credential ----------------------- #
 #
 # The session id exists only on the RESPONSE to `initialize`, and the task that

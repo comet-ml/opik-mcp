@@ -957,9 +957,10 @@ access token is **validated on every request** against opik-backend's token
 introspection endpoint (cached, see `OPIK_MCP_OAUTH_VALIDATION_CACHE_TTL_S`);
 an expired or revoked token gets an HTTP 401 with
 `WWW-Authenticate: Bearer error="invalid_token"`, which is what MCP hosts key
-their silent `refresh_token` grant on. An Opik API key is **not validated
-locally**: it is forwarded verbatim to opik-backend, which is its single point
-of enforcement. Pick the transport by deployment shape:
+their silent `refresh_token` grant on. An Opik API key is checked with
+opik-backend the same way, with the same cache, and a refused one gets the same
+401. When opik-backend can't be reached to check either one, the answer is an
+HTTP 503 with `Retry-After`. Pick the transport by deployment shape:
 
 | Scenario | Transport |
 |---|---|

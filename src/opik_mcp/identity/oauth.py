@@ -16,10 +16,10 @@ OPIK-8252 the same call is also how opik-mcp discharges its resource-server duty
 every request carrying an OAuth bearer (cached, see ``identity.store``)
 and answers ``invalid_token`` 401 when the backend says the token is dead.
 
-The outcome is three-way on purpose — see :data:`IntrospectionStatus`. A
-definite 401 is the only rejection; any failure to get an answer (unconfigured
-base, non-200, network error, malformed body) is ``unknown``, so the request
-is forwarded as before and the blob falls back to the static workspace.
+The outcome is three-way on purpose — see :data:`IntrospectionStatus`. Any
+failure to get an answer (unconfigured base, a status other than 200 or 401,
+network error, malformed body) is ``unknown``, and the request is refused as
+retryable.
 """
 
 from __future__ import annotations
@@ -42,9 +42,9 @@ IntrospectionStatus = Literal["valid", "invalid", "unknown"]
 ``valid`` — 200, the token is live; ``invalid`` — 401, the token is unknown,
 expired or revoked and the caller MUST be answered with HTTP 401 (MCP
 authorization spec, Token Handling); ``unknown`` — we could not get an answer
-(no REST base, network error, timeout, 5xx, malformed body). ``unknown`` is
-deliberately distinct from ``invalid``: a backend hiccup must degrade to
-"forward as before", never to a mass logout of every connected host.
+(no REST base, network error, timeout, another status, malformed body).
+``unknown`` is deliberately distinct from ``invalid``: a backend hiccup must
+ask the host to retry, never log out every connected host.
 """
 
 
@@ -77,11 +77,13 @@ async def introspect_oauth_token(authorization: str, settings: Settings) -> Intr
     the token shape and resolves it server-side. Never raises.
 
     A 200 is ``valid`` (with the identity when the body names anyone); a 401 is
-    ``invalid``; everything else is ``unknown``. See :data:`IntrospectionStatus`
-    for why the last two must not be conflated.
+    ``invalid``, as is a token no request can carry; everything else is
+    ``unknown``. See :data:`IntrospectionStatus` for why the last two must not be
+    conflated.
     """
     base = opik_rest_base(settings)
     if base is None:
+        logger.warning("OAuth token not checked: neither OPIK_URL nor COMET_URL_OVERRIDE is set")
         return Introspection(status="unknown")
     url = f"{base}{_VALIDATE_TOKEN_PATH}"
     headers = {
@@ -97,19 +99,14 @@ async def introspect_oauth_token(authorization: str, settings: Settings) -> Intr
         if resp.status_code == 401:
             return Introspection(status="invalid")
         if resp.status_code != 200:
-            # WARNING, not DEBUG: an ``unknown`` here means the request is
-            # forwarded UNVALIDATED (fail-open). A run of these in production is
-            # the difference between "the token died inside the cache window"
-            # and "the resource server cannot reach its introspection endpoint"
-            # — invisible at the default INFO level otherwise.
-            logger.warning(
-                "OAuth token introspection failed open: %s %s returned %s",
-                "POST",
-                url,
-                resp.status_code,
-            )
+            # The status is what tells an outage (5xx) from an address that is
+            # not opik-backend's (403, 404), which no retry fixes.
+            logger.warning("OAuth token not checked: POST %s returned %s", url, resp.status_code)
             return Introspection(status="unknown")
         body = resp.json()
+    except UnicodeEncodeError:
+        # httpx sends header text as ASCII, so no retry can get this one checked.
+        return Introspection(status="invalid")
     except Exception as exc:
         # Must NEVER raise: this runs inside the auth middleware on every
         # request. Catch broadly on purpose — beyond httpx.HTTPError + the
@@ -117,16 +114,16 @@ async def introspect_oauth_token(authorization: str, settings: Settings) -> Intr
         # httpx.InvalidURL (a direct Exception subclass, NOT an HTTPError) for a
         # malformed REST base, which would otherwise 500 the request.
         logger.warning(
-            "OAuth token introspection failed open: POST %s raised %s",
+            "OAuth token not checked: POST %s raised %s",
             url,
             type(exc).__name__,
         )
         return Introspection(status="unknown")
     if not isinstance(body, dict):
         # A 200 whose body is not the ValidatedToken object is malformed, and a
-        # malformed answer is no answer: fail open and cache nothing.
+        # malformed answer is no answer.
         logger.warning(
-            "OAuth token introspection failed open: POST %s returned a %s, not an object",
+            "OAuth token not checked: POST %s returned a %s, not an object",
             url,
             type(body).__name__,
         )

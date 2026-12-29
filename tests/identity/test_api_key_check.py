@@ -131,5 +131,5 @@ async def test_an_unchecked_key_is_logged_once_and_never_by_value(
         await _post(http_client, INITIALIZE)
 
     [line] = [r.getMessage() for r in caplog.records if r.name == "opik_mcp.refusals"]
-    assert line.startswith("refused reason=api_key_unchecked "), line
+    assert line.startswith("refused reason=credential_unchecked "), line
     assert KEY_CANARY not in caplog.text

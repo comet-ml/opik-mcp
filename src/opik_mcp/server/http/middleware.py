@@ -49,11 +49,12 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
     OAuth token is validated against opik-backend's introspection endpoint on
     every request and answered with an ``invalid_token`` 401 when dead — the
     resource-server duty the MCP authorization spec puts on us, and the only
-    signal a host has to refresh (OPIK-8252). Any other well-formed
+    signal a host has to refresh (OPIK-8252). Either bearer gets a retryable 503
+    when opik-backend gave no verdict on it. Any other well-formed
     ``Authorization: Bearer …`` is an API key: it is checked against
     opik-backend once per cache window (``identity.api_key``) and answered with
-    the same ``invalid_token`` 401 when refused, or a 503 when opik-backend gave
-    no verdict, then captured into a ContextVar and forwarded verbatim on every outbound call (see
+    the same ``invalid_token`` 401 when refused, then captured into a ContextVar
+    and forwarded verbatim on every outbound call (see
     :mod:`opik_mcp.identity.context`). OSS installs without backend auth accept
     any key, so they are as open via MCP as via their own REST API.
 
@@ -136,7 +137,7 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
         identity = None
         workspace = request.headers.get("comet-workspace")
         if auth_mode == "oauth":
-            outcome = await self._validate_oauth_bearer(auth, oauth_token)
+            outcome = await self._validate_oauth_bearer(request, auth, oauth_token)
             if isinstance(outcome, Response):
                 return outcome
             identity = outcome
@@ -188,15 +189,15 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
                 resolved_workspace_name.reset(resolved_token)
 
     async def _validate_oauth_bearer(
-        self, auth: str, oauth_token: str
+        self, request: Request, auth: str, oauth_token: str
     ) -> Response | ResolvedIdentity | None:
-        """Validate an OAuth bearer: the 401 to send, or the identity it stands for.
+        """Validate an OAuth bearer: the refusal to send, or the identity it stands for.
 
         Cache first, opik-backend's introspection endpoint on a miss. A definite
         "invalid" (cached expiry, or a 401 from introspection) is answered with
-        ``_invalid_token``; ``unknown`` (no REST base, network, 5xx) falls
-        through and caches nothing — a backend hiccup must degrade to "forward
-        as before", never to a mass logout. A "valid" answer is remembered for
+        ``_invalid_token``; ``unknown`` (no REST base, network, 5xx) with
+        ``_credential_unchecked``, since a 401 on a backend hiccup would log
+        every host out. A "valid" answer is remembered for
         the configured TTL, capped at the backend's ``expires_at``. The identity
         (``None`` when the backend named nobody) is remembered against the
         token: the analytics layer builds events in the MCP session task and
@@ -213,28 +214,29 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
         if introspection.status == "invalid":
             forget_validation(oauth_token)
             return self._invalid_token()
-        if introspection.status == "valid":
-            remember_validation(
-                oauth_token,
-                ttl_s=settings.opik_mcp_oauth_validation_cache_ttl_s,
-                expires_in_s=introspection.expires_in_s,
+        if introspection.status == "unknown":
+            return self._credential_unchecked(request)
+        remember_validation(
+            oauth_token,
+            ttl_s=settings.opik_mcp_oauth_validation_cache_ttl_s,
+            expires_in_s=introspection.expires_in_s,
+        )
+        # RFC 8707 audience check, observe-only for now: the AS and opik-mcp
+        # are configured independently, and a strict reject on a mismatch
+        # would lock every host out in one deploy. Compared exactly as
+        # configured — a trailing-slash difference is precisely what a
+        # strict check would trip on, so the warning must show it.
+        expected_resource = settings.opik_mcp_resource_uri
+        if (
+            introspection.resource
+            and expected_resource
+            and introspection.resource != expected_resource
+        ):
+            logger.warning(
+                "OAuth token bound to resource %r but this server is %r",
+                introspection.resource,
+                expected_resource,
             )
-            # RFC 8707 audience check, observe-only for now: the AS and opik-mcp
-            # are configured independently, and a strict reject on a mismatch
-            # would lock every host out in one deploy. Compared exactly as
-            # configured — a trailing-slash difference is precisely what a
-            # strict check would trip on, so the warning must show it.
-            expected_resource = settings.opik_mcp_resource_uri
-            if (
-                introspection.resource
-                and expected_resource
-                and introspection.resource != expected_resource
-            ):
-                logger.warning(
-                    "OAuth token bound to resource %r but this server is %r",
-                    introspection.resource,
-                    expected_resource,
-                )
         if introspection.identity is not None:
             remember_identity(oauth_token, introspection.identity)
         return introspection.identity
@@ -258,14 +260,7 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
             return None
         if status == "invalid":
             return self._invalid_token()
-        # Logged here: AuthRejectionMiddleware sees only the status, and a 503
-        # can also come from a route that refused nobody.
-        log_refusal(
-            "api_key_unchecked",
-            headers=request.headers,
-            peer=request.client.host if request.client else None,
-        )
-        return self._credential_unchecked()
+        return self._credential_unchecked(request)
 
     def _unauthorized(self) -> Response:
         # No credentials presented: RFC 6750 §3.1 says the challenge carries no
@@ -290,7 +285,14 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
             headers=self._challenge_headers(error="invalid_token", error_description=description),
         )
 
-    def _credential_unchecked(self) -> Response:
+    def _credential_unchecked(self, request: Request) -> Response:
+        # Logged here: AuthRejectionMiddleware sees only the status, and a 503
+        # can also come from a route that refused nobody.
+        log_refusal(
+            "credential_unchecked",
+            headers=request.headers,
+            peer=request.client.host if request.client else None,
+        )
         # No challenge: it would send the host to re-authenticate, and the
         # credential may be good.
         return JSONResponse(

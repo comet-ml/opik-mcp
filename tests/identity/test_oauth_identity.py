@@ -4,7 +4,7 @@
 ``/opik/auth-oauth`` endpoint and reads the ``ValidatedToken`` response into a
 three-way outcome: ``valid`` (with whatever identity the body names),
 ``invalid`` (a definite 401), or ``unknown`` (no answer could be had). Only the
-second may ever be turned into a rejection; the third fails open.
+second may be answered as a dead token; the third is refused as retryable.
 """
 
 import httpx
@@ -178,15 +178,17 @@ async def test_returns_none_when_base_unconfigured() -> None:
 
 @pytest.mark.anyio
 @respx.mock
-async def test_fail_open_is_logged_at_warning(caplog: pytest.LogCaptureFixture) -> None:
-    """An ``unknown`` outcome forwards the request unvalidated. That must be
+async def test_a_token_that_could_not_be_checked_is_logged_at_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An ``unknown`` outcome refuses every new caller. Its cause must be
     visible at the default INFO level, or a resource server that cannot reach
     its introspection endpoint looks identical to one whose tokens simply expire."""
     respx.post("https://opik.test/api/opik/auth-oauth").mock(return_value=httpx.Response(503))
     with caplog.at_level("WARNING", logger="opik_mcp"):
         assert (await introspect_oauth_token(AUTH, _settings())).status == "unknown"
     assert any(
-        "failed open" in rec.message and "503" in rec.message
+        "not checked" in rec.message and "503" in rec.message
         for rec in caplog.records
         if rec.levelname == "WARNING"
     )
