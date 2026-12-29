@@ -12,6 +12,7 @@ import pytest
 from tests.hermetic.stub_records import (
     PROJECT_ID,
     PROJECT_NAME,
+    SPAN_ID,
     THREAD_ID,
     THREAD_MODEL_ID,
     TRACE_ID,
@@ -149,6 +150,41 @@ CASES: tuple[WriteCase, ...] = (
             ),
         ),
         url_suffix=f"{LOGS}?logsType=traces&trace={TRACE_ID}",
+    ),
+    WriteCase(
+        case_id="score.create-batch",
+        operation="score.create",
+        data=[
+            {
+                "target": "span",
+                "target_id": span_id,
+                "project_id": PROJECT_ID,
+                "name": "helpfulness",
+                "value": 0.8,
+            }
+            for span_id in (SPAN_ID, NEW_SPAN_ID)
+        ],
+        # The batch route reads the project's name only, so the id is looked up.
+        sent=(
+            Sent(
+                "PUT",
+                "/v1/private/spans/feedback-scores",
+                {
+                    "scores": [
+                        {
+                            "id": span_id,
+                            "project_name": PROJECT_NAME,
+                            "name": "helpfulness",
+                            "value": 0.8,
+                            "source": "sdk",
+                        }
+                        for span_id in (SPAN_ID, NEW_SPAN_ID)
+                    ]
+                },
+            ),
+        ),
+        url_suffix=LOGS,
+        item_count=2,
     ),
     WriteCase(
         case_id="score.create-thread",

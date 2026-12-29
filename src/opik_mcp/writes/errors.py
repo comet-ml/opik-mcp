@@ -15,7 +15,13 @@ from typing import Any, ClassVar, Final, Literal
 
 import httpx
 
-from opik_mcp.client.errors import backend_reason
+from opik_mcp.client.errors import (
+    OpikAuthError,
+    OpikRateLimitError,
+    OpikServerError,
+    OpikValidationError,
+    backend_reason,
+)
 from opik_mcp.client.errors.hints import credential_hint
 from opik_mcp.client.rate_limit import RateLimitRefusal
 from opik_mcp.config import DOCS_WORKSPACE
@@ -186,6 +192,18 @@ class BackendError(WriteError):
             resp.status_code,
             backend_message=backend_reason(resp),
             refusal=refusal,
+        )
+
+    @classmethod
+    def of_failed_read(
+        cls, operation: str, err: OpikAuthError | OpikValidationError | OpikServerError
+    ) -> BackendError:
+        """A read a write needed before sending, failed: the same envelope as the write itself."""
+        return cls.build(
+            operation,
+            err.http_status or 502,
+            backend_message=err.backend_reason if isinstance(err, OpikValidationError) else None,
+            refusal=err.refusal if isinstance(err, OpikRateLimitError) else None,
         )
 
     @classmethod

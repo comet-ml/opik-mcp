@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from functools import partial
 
 import anyio
 import pytest
@@ -185,6 +186,51 @@ async def test_a_score_lands_on_its_trace(mcp: Live, run_prefix: str) -> None:
     assert [(s.get("name"), s.get("value")) for s in scores if isinstance(s, dict)] == [
         ("live_suite", 0.5)
     ]
+
+
+@pytest.mark.parametrize("scope", ["project_name", "project_id"])
+async def test_a_batch_of_scores_lands_on_its_traces_spans_and_threads(
+    mcp: Live, run_prefix: str, scope: str
+) -> None:
+    """The batch routes answer 204 for a score they file under the wrong project,
+    so only reading the records back shows where it went."""
+    threads = [f"{run_prefix}-{scope}-batch-thread-{n}" for n in range(2)]
+    traces = [await _trace(mcp, run_prefix, thread, thread_id=thread) for thread in threads]
+    spans = [await _span(mcp, run_prefix, trace_id, f"{run_prefix}-batch") for trace_id in traces]
+    project = run_prefix if scope == "project_name" else await _project_id(mcp, run_prefix)
+
+    async def read_thread(thread_id: str) -> dict[str, object]:
+        answer = await mcp.read("thread", thread_id, project_name=run_prefix)
+        return {} if answer.is_error else _body(answer, "thread")
+
+    async def thread_exists(thread_id: str) -> bool:
+        return bool(await read_thread(thread_id))
+
+    for thread_id in threads:
+        await _eventually(partial(thread_exists, thread_id), f"thread {thread_id} appearing")
+
+    for target, ids, read in (
+        ("trace", traces, partial(_read_trace, mcp)),
+        ("span", spans, partial(_read_span, mcp)),
+        ("thread", threads, read_thread),
+    ):
+        name = f"batch_{target}"
+        await mcp.write(
+            "score.create",
+            [
+                {"target": target, "target_id": i, "name": name, "value": 0.5, scope: project}
+                for i in ids
+            ],
+        )
+        for target_id in ids:
+            record = await _settled(
+                partial(read, target_id), lambda r: bool(r.get("feedback_scores"))
+            )
+            scores = record.get("feedback_scores")
+            assert isinstance(scores, list), f"no scores on {target} {target_id}"
+            assert [(s.get("name"), s.get("value")) for s in scores if isinstance(s, dict)] == [
+                (name, 0.5)
+            ]
 
 
 async def test_a_comment_lands_on_its_trace(mcp: Live, run_prefix: str) -> None:
