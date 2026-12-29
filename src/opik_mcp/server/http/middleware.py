@@ -39,6 +39,8 @@ from opik_mcp.server.http.paths import _is_unauth_path
 
 logger = logging.getLogger("opik_mcp")
 
+_CHECK_RETRY_AFTER_S = 5
+
 
 class BearerAuthMiddleware(BaseHTTPMiddleware):
     """Bearer-shape check, OAuth token validation, and per-request bearer-capture.
@@ -50,8 +52,8 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
     signal a host has to refresh (OPIK-8252). Any other well-formed
     ``Authorization: Bearer …`` is an API key: it is checked against
     opik-backend once per cache window (``identity.api_key``) and answered with
-    the same ``invalid_token`` 401 when refused, then captured into a ContextVar
-    and forwarded verbatim on every outbound call (see
+    the same ``invalid_token`` 401 when refused, or a 503 when opik-backend gave
+    no verdict, then captured into a ContextVar and forwarded verbatim on every outbound call (see
     :mod:`opik_mcp.identity.context`). OSS installs without backend auth accept
     any key, so they are as open via MCP as via their own REST API.
 
@@ -138,8 +140,10 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
             if isinstance(outcome, Response):
                 return outcome
             identity = outcome
-        elif not await self._api_key_accepted(auth, workspace):
-            return self._invalid_token()
+        else:
+            refusal = await self._api_key_refusal(request, auth, workspace)
+            if refusal is not None:
+                return refusal
 
         # Capture the inbound auth + workspace headers for the duration of
         # this request so the outbound :class:`OpikClient` can forward them.
@@ -235,20 +239,33 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
             remember_identity(oauth_token, introspection.identity)
         return introspection.identity
 
-    async def _api_key_accepted(self, auth: str, workspace: str | None) -> bool:
-        """False only when opik-backend refused the key. Acceptance is cached like OAuth's.
+    async def _api_key_refusal(
+        self, request: Request, auth: str, workspace: str | None
+    ) -> Response | None:
+        """The response to refuse with, ``None`` for a key opik-backend accepted.
 
         Keyed with the workspace: the backend answers 401 for a key asking for
         a workspace it is not in, and that must not decide the key's own one.
+        Acceptance is cached like OAuth's, so a key in use outlasts a short outage.
         """
         settings = get_settings()
         cache_key = f"{auth}\n{workspace or ''}"
         if lookup_validation(cache_key) == "valid":
-            return True
+            return None
         status = await check_api_key(auth, workspace=workspace, settings=settings)
         if status == "valid":
             remember_validation(cache_key, ttl_s=settings.opik_mcp_oauth_validation_cache_ttl_s)
-        return status != "invalid"
+            return None
+        if status == "invalid":
+            return self._invalid_token()
+        # Logged here: AuthRejectionMiddleware sees only the status, and a 503
+        # can also come from a route that refused nobody.
+        log_refusal(
+            "api_key_unchecked",
+            headers=request.headers,
+            peer=request.client.host if request.client else None,
+        )
+        return self._credential_unchecked()
 
     def _unauthorized(self) -> Response:
         # No credentials presented: RFC 6750 §3.1 says the challenge carries no
@@ -271,6 +288,18 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
             {"error": "invalid_token", "error_description": description},
             status_code=401,
             headers=self._challenge_headers(error="invalid_token", error_description=description),
+        )
+
+    def _credential_unchecked(self) -> Response:
+        # No challenge: it would send the host to re-authenticate, and the
+        # credential may be good.
+        return JSONResponse(
+            {
+                "error": "temporarily_unavailable",
+                "error_description": "Opik could not check the credential, retry shortly",
+            },
+            status_code=503,
+            headers={"Retry-After": str(_CHECK_RETRY_AFTER_S)},
         )
 
     def _challenge_headers(self, **params: str) -> dict[str, str]:

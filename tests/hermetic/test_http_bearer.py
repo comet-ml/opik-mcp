@@ -116,11 +116,13 @@ async def test_a_refused_api_key_gets_401_before_any_tool_can_run(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(("check_status", "served_status"), [(429, 401), (431, 401), (503, 200)])
-async def test_only_a_backend_failure_lets_an_unchecked_key_through(
+@pytest.mark.parametrize(
+    ("check_status", "served_status"), [(429, 401), (431, 401), (500, 503), (503, 503)]
+)
+async def test_a_key_is_refused_whenever_its_check_does_not_accept_it(
     server: HttpServer, backend: StubBackend, check_status: int, served_status: int
 ) -> None:
-    """A throttled or oversized check is a refusal; only a 5xx fails open."""
+    """A throttled or oversized check is a 401; a backend failure is a 503 to retry."""
     backend.auth_check_status = check_status
     key = f"unchecked-key-{check_status}"
     response = await post_initialize(server, headers={"Authorization": f"Bearer {key}"})

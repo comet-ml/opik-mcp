@@ -142,13 +142,13 @@ def _disable_workspace_introspection() -> Generator[None]:
     async def _unknown(*_args: object, **_kwargs: object) -> Introspection:
         return Introspection(status="unknown")
 
-    async def _key_unknown(*_args: object, **_kwargs: object) -> str:
-        return "unknown"
+    async def _key_valid(*_args: object, **_kwargs: object) -> str:
+        return "valid"
 
     mp = pytest.MonkeyPatch()
     mp.setattr("opik_mcp.server.http.middleware.introspect_oauth_token", _unknown)
-    # The API-key check is the same call for a key, and fails open the same way.
-    mp.setattr("opik_mcp.server.http.middleware.check_api_key", _key_unknown)
+    # The API-key check is the same call for a key, but refuses on ``unknown``.
+    mp.setattr("opik_mcp.server.http.middleware.check_api_key", _key_valid)
     try:
         yield
     finally:
