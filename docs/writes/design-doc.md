@@ -194,9 +194,12 @@ description and `schema` follow. Also:
 - A list of scores names its project. The backend's batch score routes group by
   `project_name` alone: a score without one, or with only a `project_id`, goes to
   Default Project and the answer is still 204. So `score.create` refuses a list
-  of several scores where an item has no project (`batch_project_missing`), looks
-  a `project_id` up to send its name, and sends a list of one trace or span
-  score to the single route, which finds the project from the record.
+  of several scores where an item has no project (`batch_project_missing`), and
+  looks a `project_id` up to send its name, refusing one that disagrees with the
+  `project_name` beside it (`project_xor`). A list of one trace or span score
+  goes to the single route and its project fields are dropped, as for a single
+  object: that route finds the project from the record, while the batch one
+  creates a project for a mistyped name and answers 204.
 
 ### Traps
 

@@ -190,6 +190,7 @@ _REGISTRY: dict[str, WriteOperation] = {
             "heterogeneous_targets",
             "batch_project_missing",
             "project_not_found",
+            "project_xor",
             "target_id_not_uuid",
             "thread_project_missing",
         ),

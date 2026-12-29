@@ -296,8 +296,26 @@ def build_span_create(op: WriteOperation, items: list[BaseModel], ctx: BuildCont
 
 def _takes_score_batch_route(items: list[BaseModel]) -> bool:
     """One trace or span score takes the single route even when it came in a
-    list: that route finds the project from the record, the batch one does not."""
+    list: that route finds the project from the record, while the batch one
+    files the score wherever the caller says and checks nothing."""
     return len(items) > 1 or getattr(items[0], "target", None) == "thread"
+
+
+def _given_project_name(item: BaseModel) -> str | None:
+    """``None`` for a blank name too: the backend reads it as Default Project."""
+    return (getattr(item, "project_name", None) or "").strip() or None
+
+
+def _refuse_score_list(
+    op: WriteOperation, field: str, message: str, code: str
+) -> ValidationFailedError:
+    """The example is a list whose score names its project; the operation's own is neither."""
+    return ValidationFailedError.build(
+        op.name,
+        [ValidationIssue(field, "", code)],
+        example=[{**op.example, "project_name": "demo"}],
+        message=message,
+    )
 
 
 async def name_score_projects(
@@ -312,20 +330,47 @@ async def name_score_projects(
     names: dict[str, str] = {}
     if not _takes_score_batch_route(items):
         return names
-    for project_id in sorted({found for item in items if (found := _id_of(item, "project_id"))}):
-        try:
-            project = await client.get_project(project_id)
-        except OpikNotFoundError as e:
-            raise refuse(
+    for index, item in enumerate(items):
+        project_id = _id_of(item, "project_id")
+        if project_id is None:
+            continue
+        if project_id not in names:
+            names[project_id] = await _project_name(op, project_id, client, index=index)
+        given = _given_project_name(item)
+        # The backend matches a project name stripped and in any case.
+        if given and given.casefold() != names[project_id].casefold():
+            raise _refuse_score_list(
                 op,
-                "project_id",
-                f"No project {project_id} in this workspace; list('project') shows them.",
-                "project_not_found",
-            ) from e
-        except (OpikAuthError, OpikValidationError, OpikServerError) as e:
-            raise BackendError.of_failed_read(op.name, e) from e
-        names[project_id] = str(project["name"])
+                f"[{index}].project_name",
+                f"[{index}] names two projects: project_id {project_id} is "
+                f"{names[project_id]!r}, not {given!r}. Pass the one its target is in.",
+                "project_xor",
+            )
     return names
+
+
+async def _project_name(
+    op: WriteOperation, project_id: str, client: OpikClient, *, index: int
+) -> str:
+    try:
+        name = (await client.get_project(project_id)).get("name")
+    except OpikNotFoundError as e:
+        raise _refuse_score_list(
+            op,
+            f"[{index}].project_id",
+            f"No project {project_id} in this workspace; list('project') shows them.",
+            "project_not_found",
+        ) from e
+    except (OpikAuthError, OpikValidationError, OpikServerError) as e:
+        raise BackendError.of_failed_read(op.name, e) from e
+    if not isinstance(name, str) or not name.strip():
+        raise _refuse_score_list(
+            op,
+            f"[{index}].project_id",
+            f"Opik gave no name for project {project_id}; pass its project_name instead.",
+            "project_not_found",
+        )
+    return name.strip()
 
 
 def score_dry_run_note(
@@ -361,21 +406,17 @@ def build_score_create(
     if _takes_score_batch_route(items):
         scores = [_score_batch_item(dump(m), target) for m in items]
         if not ctx.dry_run:
-            project_names = ctx.prepared if isinstance(ctx.prepared, dict) else {}
+            assert isinstance(ctx.prepared, dict)
             for score in scores:
                 if "project_id" in score:
-                    score["project_name"] = project_names[score.pop("project_id")]
+                    score["project_name"] = ctx.prepared[score.pop("project_id")]
         return WireRequest(f"/v1/private/{target_path}/feedback-scores", {"scores": scores})
     single = dump(first)
     target_id = single.pop("target_id")
     single.pop("target", None)
-    # ``project_name``/``project_id`` are only consulted by the thread route;
-    # the single-trace/span routes ignore them, so strip them to keep the body
-    # minimal. (Thread scores always take the batch path, so this branch is
-    # trace/span only in practice.)
-    if target != "thread":
-        single.pop("project_name", None)
-        single.pop("project_id", None)
+    # The single routes take the project from the record and ignore these two.
+    single.pop("project_name", None)
+    single.pop("project_id", None)
     target_segment = uuid_segment(target_id, what=target)
     return WireRequest(f"/v1/private/{target_path}/{target_segment}/feedback-scores", single)
 
@@ -442,20 +483,14 @@ def validate_scores(
         if not _takes_score_batch_route(items):
             return
         for index, item in enumerate(items):
-            if getattr(item, "project_name", None) or _id_of(item, "project_id"):
+            if _given_project_name(item) or _id_of(item, "project_id"):
                 continue
-            raise ValidationFailedError.build(
-                op.name,
-                [
-                    ValidationIssue(
-                        f"[{index}].project_name",
-                        "a list of scores needs project_name or project_id on every item: "
-                        "Opik files a score without one under Default Project, where its "
-                        "trace or span is not.",
-                        "batch_project_missing",
-                    )
-                ],
-                example=[{**example, "project_name": "demo"}],
+            raise _refuse_score_list(
+                op,
+                f"[{index}].project_name",
+                "A list of scores needs project_name or project_id on every item: without "
+                "one Opik files the score under Default Project, wherever its trace or span is.",
+                "batch_project_missing",
             )
         return
 
