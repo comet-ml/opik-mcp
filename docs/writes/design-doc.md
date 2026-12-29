@@ -199,7 +199,9 @@ description and `schema` follow. Also:
   `project_name` beside it (`project_xor`). A list of one trace or span score
   goes to the single route and its project fields are dropped, as for a single
   object: that route finds the project from the record, while the batch one
-  creates a project for a mistyped name and answers 204.
+  creates a project for a mistyped name and answers 204. A list of one
+  `suite_assertion` still takes the batch route, the only one that stores it as
+  an assertion result.
 
 ### Traps
 

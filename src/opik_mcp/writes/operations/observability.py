@@ -297,8 +297,13 @@ def build_span_create(op: WriteOperation, items: list[BaseModel], ctx: BuildCont
 def _takes_score_batch_route(items: list[BaseModel]) -> bool:
     """One trace or span score takes the single route even when it came in a
     list: that route finds the project from the record, while the batch one
-    files the score wherever the caller says and checks nothing."""
-    return len(items) > 1 or getattr(items[0], "target", None) == "thread"
+    files the score wherever the caller says and checks nothing. A suite
+    assertion is the exception: the single route saves it as an ordinary score."""
+    return (
+        len(items) > 1
+        or getattr(items[0], "target", None) == "thread"
+        or getattr(items[0], "category_name", None) == "suite_assertion"
+    )
 
 
 def _given_project_name(item: BaseModel) -> str | None:
@@ -403,7 +408,7 @@ def build_score_create(
     assert isinstance(first, ScoreCreate)
     target = first.target
     target_path = TARGET_PATH[target]
-    if _takes_score_batch_route(items):
+    if ctx.is_batch and _takes_score_batch_route(items):
         scores = [_score_batch_item(dump(m), target) for m in items]
         if not ctx.dry_run:
             assert isinstance(ctx.prepared, dict)

@@ -1406,6 +1406,39 @@ async def test_a_list_of_one_score_goes_where_its_record_is(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("target", ["trace", "span"])
+async def test_a_list_of_one_suite_assertion_is_stored_as_an_assertion(target: str) -> None:
+    """Only the batch route does that; the single one saves an ordinary score."""
+    assertion = _scores(target, category_name="suite_assertion")[:1]
+    scoped = [{**assertion[0], "project_id": _SCORE_PROJECT_ID}]
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        mock.get(f"/v1/private/projects/{_SCORE_PROJECT_ID}").mock(
+            return_value=httpx.Response(200, json={"id": _SCORE_PROJECT_ID, "name": "checkout"})
+        )
+        route = mock.put(f"/v1/private/{target}s/feedback-scores").mock(
+            return_value=httpx.Response(204)
+        )
+        await run_write(operation="score.create", data=scoped, client=_client())
+        with pytest.raises(ValidationFailedError, match="batch_project_missing"):
+            await run_write(operation="score.create", data=assertion, client=_client())
+    assert route.call_count == 1
+    [sent] = json.loads(route.calls.last.request.read())["scores"]
+    assert (sent["project_name"], sent["category_name"]) == ("checkout", "suite_assertion")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("target", ["trace", "span"])
+async def test_one_suite_assertion_outside_a_list_keeps_the_single_route(target: str) -> None:
+    [assertion] = _scores(target, category_name="suite_assertion")[:1]
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        route = mock.put(f"/v1/private/{target}s/{_SCORED_IDS[0]}/feedback-scores").mock(
+            return_value=httpx.Response(204)
+        )
+        await run_write(operation="score.create", data=assertion, client=_client())
+    assert route.called
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     "answer",
     [
