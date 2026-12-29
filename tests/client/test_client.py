@@ -1,3 +1,6 @@
+import asyncio
+from collections.abc import AsyncIterator
+
 import httpx
 import pytest
 import respx
@@ -597,3 +600,51 @@ def test_an_unset_workspace_still_falls_back_to_default() -> None:
     s = Settings(opik_api_key="k", comet_workspace=None)
     _base, _api, ws = resolve_opik_config(s)
     assert ws == DEFAULT_WORKSPACE
+
+
+# --- whole-response deadline ---------------------------------------------- #
+
+
+class _Trickle(httpx.AsyncByteStream):
+    """A body that never ends, one byte at a time: each read is quick, so
+    httpx's per-read timeout alone never fires."""
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        while True:
+            await asyncio.sleep(0.01)
+            yield b" "
+
+
+@pytest.mark.anyio
+async def test_a_trickling_body_times_out_as_a_whole() -> None:
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        mock.get(f"/v1/private/traces/{TRACE_ID}").mock(
+            return_value=httpx.Response(
+                200, headers={"content-type": "application/json"}, stream=_Trickle()
+            )
+        )
+        client = OpikClient(base_url=OPIK_BASE, api_key="k", workspace="ws", timeout=0.3)
+        # Without the deadline this would hang; the outer bound fails it instead.
+        async with asyncio.timeout(5):
+            with pytest.raises(httpx.ReadTimeout, match=r"within 0\.3s"):
+                await client.get_trace(TRACE_ID)
+
+
+@pytest.mark.anyio
+async def test_a_slow_but_finished_body_is_returned() -> None:
+    class _Slow(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            for chunk in (b'{"id": "', TRACE_ID.encode(), b'"}'):
+                await asyncio.sleep(0.01)
+                yield chunk
+
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        mock.get(f"/v1/private/traces/{TRACE_ID}").mock(
+            return_value=httpx.Response(
+                200, headers={"content-type": "application/json"}, stream=_Slow()
+            )
+        )
+        client = OpikClient(base_url=OPIK_BASE, api_key="k", workspace="ws", timeout=5)
+        trace = await client.get_trace(TRACE_ID)
+
+    assert trace["id"] == TRACE_ID

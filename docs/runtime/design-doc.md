@@ -157,6 +157,10 @@ Tests: `tests/client/test_rate_limits.py`, and the `spansError`,
 - Each backend request has the client timeout `_DEFAULT_TIMEOUT`. A `list`
   call with free-text `search` uses `_SEARCH_TIMEOUT_S`, since a cold backend
   search was measured to outlast the default (#185).
+- That limit bounds each response as a whole, body included
+  (`send_within_budget`). httpx applies its own timeout per read, so on its
+  own a body that keeps arriving a few bytes at a time would never time out.
+  Rate-limit waits are not counted against it.
 - A read or list opens one `httpx.AsyncClient` for the whole call
   (`client_for_call`) and closes it when the call ends, also on error. A client
   passed in by the caller is never closed.
