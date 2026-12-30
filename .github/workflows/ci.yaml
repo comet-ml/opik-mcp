@@ -293,10 +293,21 @@ jobs:
       - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
         with:
           version: v3.16.2
+      - name: Helm dependencies
+        run: helm dependency update helm/opik-mcp
       - name: Helm lint
         run: helm lint helm/opik-mcp -f helm/opik-mcp/values.yaml
       - name: Helm template
         run: helm template opik-mcp helm/opik-mcp -f helm/opik-mcp/values.yaml > /dev/null
+      - name: Helm template with an external secret
+        run: >-
+          helm template opik-mcp helm/opik-mcp -f helm/opik-mcp/values.yaml
+          --set externalSecrets.enabled=true
+          --set externalSecrets.secrets[0].name=opik-mcp
+          --set externalSecrets.secrets[0].dataFrom[0].extract.key=example/opik-mcp
+          --set envFrom[0].secretRef.name=opik-mcp
+          --set envFrom[0].secretRef.optional=true
+          | grep -q "kind: ExternalSecret"
 
   # release.yaml publishes server.json to the MCP Registry, which takes each
   # version once and only after PyPI has it. An invalid file found there costs
