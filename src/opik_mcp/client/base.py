@@ -192,7 +192,12 @@ class OpikClientBase:
         scope = budget_scope(workspace=self._workspace, credential=self._api_key)
         request_started()
         resp = await send_within_budget(
-            http, request, scope=scope, budget=self._wait_budget, events=events
+            http,
+            request,
+            scope=scope,
+            budget=self._wait_budget,
+            events=events,
+            deadline=self._timeout,
         )
         request_answered(resp.status_code)
         return resp

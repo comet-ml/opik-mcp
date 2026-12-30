@@ -230,10 +230,14 @@ async def send_within_budget(
     scope: BudgetScope,
     budget: WaitBudget,
     events: int = 1,
+    deadline: float | None = None,
 ) -> httpx.Response:
     """Send, waiting first for a bucket known to be short and again after a 429,
     while the waits fit ``budget``. A bucket known to stay short past the budget
-    gets a 429 built here, unsent; otherwise the last response is returned."""
+    gets a 429 built here, unsent; otherwise the last response is returned.
+
+    ``deadline`` bounds each response as a whole, body included; the waits on
+    the budget are not counted against it."""
     endpoint = endpoint_key(request)
     closed = closed_bucket(scope, endpoint, events=events)
     if closed is not None:
@@ -243,7 +247,7 @@ async def send_within_budget(
     # After a 429 its own RateLimit-Reset is the wait; the bucket reading it
     # also carries says the same thing and must not be slept a second time.
     while True:
-        resp = await http.send(request)
+        resp = await _send_by(http, request, deadline)
         note_response(scope, endpoint, resp)
         if resp.status_code != 429:
             return resp
@@ -251,6 +255,25 @@ async def send_within_budget(
         if reset is None or not budget.allows(reset):
             return resp
         await budget.spend(reset)
+
+
+async def _send_by(
+    http: httpx.AsyncClient, request: httpx.Request, deadline: float | None
+) -> httpx.Response:
+    """httpx's timeout is per read, so a body that keeps arriving a few bytes at
+    a time never trips it. This bounds the whole response, and raises the same
+    ``httpx.ReadTimeout`` the callers already turn into a tool error."""
+    if deadline is None:
+        return await http.send(request)
+    try:
+        async with asyncio.timeout(deadline) as cm:
+            return await http.send(request)
+    except TimeoutError as err:
+        if not cm.expired():
+            raise
+        raise httpx.ReadTimeout(
+            f"Opik did not finish answering within {deadline:g}s", request=request
+        ) from err
 
 
 def reset_rate_limit_state_for_tests() -> None:
