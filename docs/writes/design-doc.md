@@ -196,12 +196,14 @@ description and `schema` follow. Also:
   Default Project and the answer is still 204. So `score.create` refuses a list
   of several scores where an item has no project (`batch_project_missing`), and
   looks a `project_id` up to send its name, refusing one that disagrees with the
-  `project_name` beside it (`project_xor`). A list of one trace or span score
-  goes to the single route and its project fields are dropped, as for a single
-  object: that route finds the project from the record, while the batch one
-  creates a project for a mistyped name and answers 204. A list of one
-  `suite_assertion` still takes the batch route, the only one that stores it as
-  an assertion result.
+  `project_name` beside it (`project_xor`). A name is looked up too, and an
+  unknown one is refused (`project_not_found`): the batch route creates a project
+  for it and answers 204. A real project that is not the record's is not caught,
+  since that would take a read per score: the answer is ok and the score does not
+  show on its record. A list of one trace or span score goes to the single route
+  and its project fields are dropped, as for a single object: that route finds
+  the project from the record. A list of one `suite_assertion` still takes the
+  batch route, the only one that stores it as an assertion result.
 
 ### Traps
 

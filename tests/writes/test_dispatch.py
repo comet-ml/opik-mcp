@@ -50,6 +50,14 @@ def _client() -> OpikClient:
     return OpikClient(base_url=OPIK_BASE, api_key="key-abc", workspace="ws")
 
 
+def _stub_projects(mock: respx.MockRouter, *names: str) -> respx.Route:
+    return mock.get("/v1/private/projects").mock(
+        return_value=httpx.Response(
+            200, json={"content": [{"id": f"id-of-{name}", "name": name} for name in names]}
+        )
+    )
+
+
 # --- path-encoded target routing (score.create) ------------------------- #
 
 
@@ -63,6 +71,7 @@ async def test_score_create_routes_per_target() -> None:
     """
     target_id = "00000000-0000-0000-0000-000000000001"
     with respx.mock(base_url=OPIK_BASE) as mock:
+        _stub_projects(mock, "demo")
         trace_route = mock.put(f"/v1/private/traces/{target_id}/feedback-scores").mock(
             return_value=httpx.Response(204)
         )
@@ -116,6 +125,7 @@ async def test_score_create_routes_per_target() -> None:
 async def test_score_thread_accepts_string_thread_id() -> None:
     """A thread score uses the thread_id STRING (not a UUID) as target_id."""
     with respx.mock(base_url=OPIK_BASE) as mock:
+        _stub_projects(mock, "support-bot")
         route = mock.put("/v1/private/traces/threads/feedback-scores").mock(
             return_value=httpx.Response(204)
         )
@@ -1264,6 +1274,7 @@ def _scores(target: str, **scope: str) -> list[dict[str, object]]:
 @pytest.mark.parametrize("target", ["trace", "span"])
 async def test_a_score_batch_names_the_project_of_every_score(target: str) -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
+        lookup = _stub_projects(mock, "checkout", "checkout-2")
         route = mock.put(f"/v1/private/{target}s/feedback-scores").mock(
             return_value=httpx.Response(204)
         )
@@ -1284,6 +1295,23 @@ async def test_a_score_batch_names_the_project_of_every_score(target: str) -> No
             for target_id in _SCORED_IDS
         ]
     }
+    assert lookup.call_count == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("target", ["trace", "span", "thread"])
+async def test_a_score_batch_whose_project_name_is_unknown_is_refused_unsent(target: str) -> None:
+    """The batch routes create a project for a name they don't know and answer 204."""
+    known = _scores(target, project_name="checkout")[0]
+    mistyped = _scores(target, project_name="chekout")[1]
+    with respx.mock(base_url=OPIK_BASE, assert_all_called=False) as mock:
+        _stub_projects(mock, "checkout")
+        route = mock.put(path__regex=r"/feedback-scores$").mock(return_value=httpx.Response(204))
+        with pytest.raises(ValidationFailedError) as exc_info:
+            await run_write(operation="score.create", data=[known, mistyped], client=_client())
+    assert not route.called
+    [issue] = json.loads(exc_info.value.to_json())["issues"]
+    assert (issue["field"], issue["code"]) == ("[1].project_name", "project_not_found")
 
 
 @pytest.mark.anyio
@@ -1320,6 +1348,7 @@ async def test_a_score_batch_across_projects_sends_each_score_to_its_own() -> No
     second["project_id"] = _OTHER_PROJECT_ID
     named = _scores("trace", project_name="search")[0]
     with respx.mock(base_url=OPIK_BASE) as mock:
+        _stub_projects(mock, "search")
         lookups = [
             mock.get(f"/v1/private/projects/{project_id}").mock(
                 return_value=httpx.Response(200, json={"id": project_id, "name": name})
@@ -1455,6 +1484,7 @@ async def test_a_score_batch_whose_project_id_gives_no_name_is_refused_unsent(
     named = _scores("trace", project_name="checkout")[0]
     by_id = _scores("trace", project_id=_SCORE_PROJECT_ID)[1]
     with respx.mock(base_url=OPIK_BASE) as mock:
+        _stub_projects(mock, "checkout")
         mock.get(f"/v1/private/projects/{_SCORE_PROJECT_ID}").mock(return_value=answer)
         with pytest.raises(ValidationFailedError) as exc_info:
             await run_write(operation="score.create", data=[named, by_id], client=_client())
@@ -1467,17 +1497,23 @@ async def test_a_score_batch_whose_project_id_gives_no_name_is_refused_unsent(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("status", [401, 403, 429, 500])
+@pytest.mark.parametrize(
+    ("scope", "path"),
+    [
+        ({"project_id": _SCORE_PROJECT_ID}, f"/v1/private/projects/{_SCORE_PROJECT_ID}"),
+        ({"project_name": "checkout"}, "/v1/private/projects"),
+    ],
+    ids=["by id", "by name"],
+)
 async def test_a_score_batch_reports_a_failed_project_lookup_as_a_backend_error(
-    status: int,
+    scope: dict[str, str], path: str, status: int
 ) -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        mock.get(f"/v1/private/projects/{_SCORE_PROJECT_ID}").mock(
-            return_value=httpx.Response(status)
-        )
+        mock.get(path).mock(return_value=httpx.Response(status))
         with pytest.raises(BackendError) as exc_info:
             await run_write(
                 operation="score.create",
-                data=_scores("trace", project_id=_SCORE_PROJECT_ID),
+                data=_scores("trace", **scope),
                 client=_client(),
             )
     assert json.loads(exc_info.value.to_json())["backend_error"] == {"status": status}

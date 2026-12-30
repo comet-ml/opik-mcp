@@ -24,6 +24,8 @@ from opik_mcp.client.opik import OpikClient
 from opik_mcp.config import Settings
 from opik_mcp.read_list.entities.thread import thread_page_url
 from opik_mcp.read_list.entities.trace import trace_page_url
+from opik_mcp.read_list.errors import EntityArgValidationError
+from opik_mcp.read_list.project_scope import resolve_project_id
 from opik_mcp.read_list.ui_links import project_page_url
 from opik_mcp.writes.errors import BackendError, ValidationFailedError, ValidationIssue
 from opik_mcp.writes.models import (
@@ -330,18 +332,21 @@ async def name_score_projects(
 
     The backend groups a batch by ``project_name`` alone. It accepts a
     ``project_id``, ignores it, files the score under Default Project and
-    answers 204, so an id has to reach it as a name.
+    answers 204, so an id has to reach it as a name. For a name it does not
+    know it creates a project and answers 204 too, so a name is looked up.
     """
     names: dict[str, str] = {}
     if not _takes_score_batch_route(items):
         return names
     for index, item in enumerate(items):
         project_id = _id_of(item, "project_id")
+        given = _given_project_name(item)
         if project_id is None:
+            if given:
+                await _refuse_unknown_project(op, given, client, index=index)
             continue
         if project_id not in names:
             names[project_id] = await _project_name(op, project_id, client, index=index)
-        given = _given_project_name(item)
         # The backend matches a project name stripped and in any case.
         if given and given.casefold() != names[project_id].casefold():
             raise _refuse_score_list(
@@ -352,6 +357,17 @@ async def name_score_projects(
                 "project_xor",
             )
     return names
+
+
+async def _refuse_unknown_project(
+    op: WriteOperation, project_name: str, client: OpikClient, *, index: int
+) -> None:
+    try:
+        await resolve_project_id(client, project_name)
+    except EntityArgValidationError as e:
+        raise _refuse_score_list(op, f"[{index}].project_name", str(e), "project_not_found") from e
+    except (OpikAuthError, OpikValidationError, OpikServerError) as e:
+        raise BackendError.of_failed_read(op.name, e) from e
 
 
 async def _project_name(
@@ -493,8 +509,9 @@ def validate_scores(
             raise _refuse_score_list(
                 op,
                 f"[{index}].project_name",
-                "A list of scores needs project_name or project_id on every item: without "
-                "one Opik files the score under Default Project, wherever its trace or span is.",
+                "A list of scores needs project_name or project_id on every item: the project "
+                "its own trace or span is in. Without one Opik files the score under Default "
+                "Project.",
                 "batch_project_missing",
             )
         return
