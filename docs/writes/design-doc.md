@@ -191,6 +191,19 @@ description and `schema` follow. Also:
   a successful write look failed (#201).
 - Thread writes take the `thread_id` string plus a project, and the comment
   hook resolves the model UUID, so callers use one identifier (#152).
+- A list of scores names its project. The backend's batch score routes group by
+  `project_name` alone: a score without one, or with only a `project_id`, goes to
+  Default Project and the answer is still 204. So `score.create` refuses a list
+  of several scores where an item has no project (`batch_project_missing`), and
+  looks a `project_id` up to send its name, refusing one that disagrees with the
+  `project_name` beside it (`project_xor`). A name is looked up too, and an
+  unknown one is refused (`project_not_found`): the batch route creates a project
+  for it and answers 204. A real project that is not the record's is not caught,
+  since that would take a read per score: the answer is ok and the score does not
+  show on its record. A list of one trace or span score goes to the single route
+  and its project fields are dropped, as for a single object: that route finds
+  the project from the record. A list of one `suite_assertion` still takes the
+  batch route, the only one that stores it as an assertion result.
 
 ### Traps
 
@@ -222,6 +235,11 @@ description and `schema` follow. Also:
 - Registry, enum, models and description agree: `tests/writes/test_registry.py`,
   and over a real MCP session `tests/conformance/test_write_tool_surface.py`.
 - The dispatcher names no operation: `tests/writes/test_dispatch_stays_generic.py`.
+- A score list keeps its project: `tests/writes/test_dispatch.py`
+  (`test_a_score_batch_sends_a_project_id_as_the_projects_name` and the tests
+  around it), and read back from a real Opik,
+  `test_a_batch_of_scores_lands_on_its_traces_spans_and_threads` in
+  `tests/live/test_writes.py`.
 - Links: `tests/writes/test_write_links.py`. OAuth 401 hint: `tests/writes/test_backend_error_oauth_hint.py`.
 - A retry built from an error's example succeeds: `tests/writes/test_recovery_envelope.py`.
 - Every operation's request, link and refusal over stdio and HTTP, one file per
@@ -241,6 +259,7 @@ description and `schema` follow. Also:
 
 ## Log
 
+- 2026-12-29: a list of scores keeps its project; it used to land in Default Project with an ok answer (OPIK-10142).
 - 2026-12-18: a `facts` stage lets an operation report analytics properties of an accepted write (OPIK-9266).
 - 2026-12-17: `schema()` and `write()` answer as compact JSON, and a failing `decorate_fn` no longer turns an accepted write into an error (OPIK-9266).
 - 2026-12-17: `prepare_fn` may return any object, passed unopened to the later hooks, so an operation can carry what it read before the write; `dashboard.create` and `.update` use it (OPIK-9266).

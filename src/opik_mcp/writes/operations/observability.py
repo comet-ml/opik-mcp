@@ -14,11 +14,20 @@ from uuid import UUID
 from pydantic import BaseModel, Field, model_validator
 
 from opik_mcp.client.base import log_refused_id, uuid_segment
+from opik_mcp.client.errors import (
+    OpikAuthError,
+    OpikNotFoundError,
+    OpikServerError,
+    OpikValidationError,
+)
+from opik_mcp.client.opik import OpikClient
 from opik_mcp.config import Settings
 from opik_mcp.read_list.entities.thread import thread_page_url
 from opik_mcp.read_list.entities.trace import trace_page_url
+from opik_mcp.read_list.errors import EntityArgValidationError
+from opik_mcp.read_list.project_scope import resolve_project_id
 from opik_mcp.read_list.ui_links import project_page_url
-from opik_mcp.writes.errors import ValidationFailedError, ValidationIssue
+from opik_mcp.writes.errors import BackendError, ValidationFailedError, ValidationIssue
 from opik_mcp.writes.models import (
     EXAMPLE_TIME,
     InputOutput,
@@ -102,8 +111,8 @@ class _AnnotationTarget(_StrictBase):
 
     One uniform contract for the LLM: ``target_id`` is a UUID for trace/span
     and the ``thread_id`` string for thread. Thread annotations also need a
-    project (a thread_id is unique only within a project); trace/span ignore it
-    (their ids are globally unique). The dispatcher turns the string thread_id
+    project (a thread_id is unique only within a project); a trace or span needs
+    one only in a list of scores. The dispatcher turns the string thread_id
     into whatever each BE route needs (score sends it as-is; comment resolves it
     to the thread's model UUID), so callers never juggle two identifiers.
     """
@@ -144,6 +153,7 @@ class ScoreCreate(_AnnotationTarget):
     trace/span -> ``PUT /v1/private/{traces|spans}/{id}/feedback-scores``.
     thread -> ``PUT /v1/private/traces/threads/feedback-scores`` (batch-only on
     the BE, so the dispatcher requires the array form for target='thread').
+    In a list of several scores, every item needs project_name or project_id.
     """
 
     name: str = Field(min_length=1, max_length=200)
@@ -286,6 +296,113 @@ def build_span_create(op: WriteOperation, items: list[BaseModel], ctx: BuildCont
     return WireRequest(op.endpoint, dump(items[0]))
 
 
+def _takes_score_batch_route(items: list[BaseModel]) -> bool:
+    """One trace or span score takes the single route even when it came in a
+    list: that route finds the project from the record, while the batch one
+    files the score wherever the caller says and checks nothing. A suite
+    assertion is the exception: the single route saves it as an ordinary score."""
+    return (
+        len(items) > 1
+        or getattr(items[0], "target", None) == "thread"
+        or getattr(items[0], "category_name", None) == "suite_assertion"
+    )
+
+
+def _given_project_name(item: BaseModel) -> str | None:
+    """``None`` for a blank name too: the backend reads it as Default Project."""
+    return (getattr(item, "project_name", None) or "").strip() or None
+
+
+def _refuse_score_list(
+    op: WriteOperation, field: str, message: str, code: str
+) -> ValidationFailedError:
+    """The example is a list whose score names its project; the operation's own is neither."""
+    return ValidationFailedError.build(
+        op.name,
+        [ValidationIssue(field, "", code)],
+        example=[{**op.example, "project_name": "demo"}],
+        message=message,
+    )
+
+
+async def name_score_projects(
+    op: WriteOperation, items: list[BaseModel], client: OpikClient
+) -> dict[str, str]:
+    """The project name behind each ``project_id`` in a score batch.
+
+    The backend groups a batch by ``project_name`` alone. It accepts a
+    ``project_id``, ignores it, files the score under Default Project and
+    answers 204, so an id has to reach it as a name. For a name it does not
+    know it creates a project and answers 204 too, so a name is looked up.
+    """
+    names: dict[str, str] = {}
+    if not _takes_score_batch_route(items):
+        return names
+    for index, item in enumerate(items):
+        project_id = _id_of(item, "project_id")
+        given = _given_project_name(item)
+        if project_id is None:
+            if given:
+                await _refuse_unknown_project(op, given, client, index=index)
+            continue
+        if project_id not in names:
+            names[project_id] = await _project_name(op, project_id, client, index=index)
+        # The backend matches a project name stripped and in any case.
+        if given and given.casefold() != names[project_id].casefold():
+            raise _refuse_score_list(
+                op,
+                f"[{index}].project_name",
+                f"[{index}] names two projects: project_id {project_id} is "
+                f"{names[project_id]!r}, not {given!r}. Pass the one its target is in.",
+                "project_xor",
+            )
+    return names
+
+
+async def _refuse_unknown_project(
+    op: WriteOperation, project_name: str, client: OpikClient, *, index: int
+) -> None:
+    try:
+        await resolve_project_id(client, project_name)
+    except EntityArgValidationError as e:
+        raise _refuse_score_list(op, f"[{index}].project_name", str(e), "project_not_found") from e
+    except (OpikAuthError, OpikValidationError, OpikServerError) as e:
+        raise BackendError.of_failed_read(op.name, e) from e
+
+
+async def _project_name(
+    op: WriteOperation, project_id: str, client: OpikClient, *, index: int
+) -> str:
+    try:
+        name = (await client.get_project(project_id)).get("name")
+    except OpikNotFoundError as e:
+        raise _refuse_score_list(
+            op,
+            f"[{index}].project_id",
+            f"No project {project_id} in this workspace; list('project') shows them.",
+            "project_not_found",
+        ) from e
+    except (OpikAuthError, OpikValidationError, OpikServerError) as e:
+        raise BackendError.of_failed_read(op.name, e) from e
+    if not isinstance(name, str) or not name.strip():
+        raise _refuse_score_list(
+            op,
+            f"[{index}].project_id",
+            f"Opik gave no name for project {project_id}; pass its project_name instead.",
+            "project_not_found",
+        )
+    return name.strip()
+
+
+def score_dry_run_note(
+    _op: WriteOperation, items: list[BaseModel], _prepared: object
+) -> str | None:
+    """A dry run looks nothing up, so its body still shows the project_id."""
+    if not _takes_score_batch_route(items) or not any(_id_of(i, "project_id") for i in items):
+        return None
+    return "The live call looks up each project_id and sends the project's name in its place."
+
+
 def _score_batch_item(item: dict[str, Any], target: str) -> dict[str, Any]:
     """Reshape a per-target batch item into the BE's expected per-target body.
 
@@ -295,12 +412,7 @@ def _score_batch_item(item: dict[str, Any], target: str) -> dict[str, Any]:
     """
     target_id = item.pop("target_id")
     item.pop("target", None)
-    if target == "thread":
-        item["thread_id"] = target_id
-    else:
-        item["id"] = target_id
-        item.pop("project_name", None)
-        item.pop("project_id", None)
+    item["thread_id" if target == "thread" else "id"] = target_id
     return item
 
 
@@ -312,19 +424,20 @@ def build_score_create(
     assert isinstance(first, ScoreCreate)
     target = first.target
     target_path = TARGET_PATH[target]
-    if ctx.is_batch:
+    if ctx.is_batch and _takes_score_batch_route(items):
         scores = [_score_batch_item(dump(m), target) for m in items]
+        if not ctx.dry_run:
+            assert isinstance(ctx.prepared, dict)
+            for score in scores:
+                if "project_id" in score:
+                    score["project_name"] = ctx.prepared[score.pop("project_id")]
         return WireRequest(f"/v1/private/{target_path}/feedback-scores", {"scores": scores})
     single = dump(first)
     target_id = single.pop("target_id")
     single.pop("target", None)
-    # ``project_name``/``project_id`` are only consulted by the thread route;
-    # the single-trace/span routes ignore them, so strip them to keep the body
-    # minimal. (Thread scores always take the batch path, so this branch is
-    # trace/span only in practice.)
-    if target != "thread":
-        single.pop("project_name", None)
-        single.pop("project_id", None)
+    # The single routes take the project from the record and ignore these two.
+    single.pop("project_name", None)
+    single.pop("project_id", None)
     target_segment = uuid_segment(target_id, what=target)
     return WireRequest(f"/v1/private/{target_path}/{target_segment}/feedback-scores", single)
 
@@ -361,11 +474,13 @@ def validate_scores(
     is_batch: bool,
     example: dict[str, Any],
 ) -> None:
-    """The two rules the score model cannot express on its own.
+    """The three rules the score model cannot express on its own.
 
     A batch must be homogeneous by ``target``, because separate backend routes
     per target make a mixed batch structurally impossible to honour in one
-    HTTP call. And ``target='thread'`` has no singleton route at all, so the
+    HTTP call. Every score in it must name its project, because the backend
+    files one that does not under Default Project and still answers 204. And
+    ``target='thread'`` has no singleton route at all, so the
     single-object form fails early and points at the array form; the example
     is rebuilt from the caller's own validated fields rather than the registry
     placeholder, so one extra turn truly recovers.
@@ -385,6 +500,19 @@ def validate_scores(
                     )
                 ],
                 example=[example],
+            )
+        if not _takes_score_batch_route(items):
+            return
+        for index, item in enumerate(items):
+            if _given_project_name(item) or _id_of(item, "project_id"):
+                continue
+            raise _refuse_score_list(
+                op,
+                f"[{index}].project_name",
+                "A list of scores needs project_name or project_id on every item: the project "
+                "its own trace or span is in. Without one Opik files the score under Default "
+                "Project.",
+                "batch_project_missing",
             )
         return
 
@@ -522,15 +650,16 @@ def decorate_with_page(
         out["url"] = url
 
 
-def decorate_comment(
+def decorate_annotation(
     op: WriteOperation,
     items: list[BaseModel],
     out: dict[str, Any],
     settings: Settings,
     _prepared: object,
 ) -> None:
-    """``decorate_with_page`` without the resolved value, which for a comment is
-    a thread's model UUID and not the project id that function expects there."""
+    """``decorate_with_page`` without the prepared value, which for a comment is
+    a thread's model UUID and for a score its projects' names, not the project id
+    that function expects there."""
     decorate_with_page(op, items, out, settings, None)
 
 
@@ -540,7 +669,9 @@ __all__ = [
     "build_span_create",
     "build_trace_create",
     "build_trace_update",
-    "decorate_comment",
+    "decorate_annotation",
     "decorate_with_page",
+    "name_score_projects",
+    "score_dry_run_note",
     "validate_scores",
 ]

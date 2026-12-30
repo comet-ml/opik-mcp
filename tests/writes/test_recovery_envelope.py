@@ -155,6 +155,9 @@ async def test_score_thread_error_proposes_array_form_for_retry(
             corrected.append(patched)
 
         with respx.mock(base_url=OPIK_BASE) as mock:
+            mock.get("/v1/private/projects").mock(
+                return_value=httpx.Response(200, json={"content": [{"id": "p", "name": "demo"}]})
+            )
             route = mock.put("/v1/private/traces/threads/feedback-scores").mock(
                 return_value=httpx.Response(204)
             )

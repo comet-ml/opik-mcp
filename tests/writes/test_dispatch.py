@@ -50,6 +50,14 @@ def _client() -> OpikClient:
     return OpikClient(base_url=OPIK_BASE, api_key="key-abc", workspace="ws")
 
 
+def _stub_projects(mock: respx.MockRouter, *names: str) -> respx.Route:
+    return mock.get("/v1/private/projects").mock(
+        return_value=httpx.Response(
+            200, json={"content": [{"id": f"id-of-{name}", "name": name} for name in names]}
+        )
+    )
+
+
 # --- path-encoded target routing (score.create) ------------------------- #
 
 
@@ -63,6 +71,7 @@ async def test_score_create_routes_per_target() -> None:
     """
     target_id = "00000000-0000-0000-0000-000000000001"
     with respx.mock(base_url=OPIK_BASE) as mock:
+        _stub_projects(mock, "demo")
         trace_route = mock.put(f"/v1/private/traces/{target_id}/feedback-scores").mock(
             return_value=httpx.Response(204)
         )
@@ -116,6 +125,7 @@ async def test_score_create_routes_per_target() -> None:
 async def test_score_thread_accepts_string_thread_id() -> None:
     """A thread score uses the thread_id STRING (not a UUID) as target_id."""
     with respx.mock(base_url=OPIK_BASE) as mock:
+        _stub_projects(mock, "support-bot")
         route = mock.put("/v1/private/traces/threads/feedback-scores").mock(
             return_value=httpx.Response(204)
         )
@@ -1248,24 +1258,278 @@ async def test_prompt_version_save_wraps_in_version_envelope() -> None:
 # --- score.create batch body shape ------------------------------------- #
 
 
+_SCORED_IDS = ("00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002")
+_SCORE_PROJECT_ID = "00000000-0000-0000-0000-0000000000aa"
+_OTHER_PROJECT_ID = "00000000-0000-0000-0000-0000000000bb"
+
+
+def _scores(target: str, **scope: str) -> list[dict[str, object]]:
+    return [
+        {"target": target, "target_id": target_id, "name": "h", "value": 0.5, **scope}
+        for target_id in _SCORED_IDS
+    ]
+
+
 @pytest.mark.anyio
-async def test_score_batch_trace_uses_id_key_not_target_id() -> None:
-    target_id = "00000000-0000-0000-0000-000000000001"
+@pytest.mark.parametrize("target", ["trace", "span"])
+async def test_a_score_batch_names_the_project_of_every_score(target: str) -> None:
     with respx.mock(base_url=OPIK_BASE) as mock:
-        route = mock.put("/v1/private/traces/feedback-scores").mock(
+        lookup = _stub_projects(mock, "checkout", "checkout-2")
+        route = mock.put(f"/v1/private/{target}s/feedback-scores").mock(
             return_value=httpx.Response(204)
         )
         await run_write(
             operation="score.create",
-            data=[
-                {"target": "trace", "target_id": target_id, "name": "h", "value": 0.5},
-            ],
+            data=_scores(target, project_name="checkout"),
             client=_client(),
         )
-    body = json.loads(route.calls.last.request.read())
-    assert body["scores"][0]["id"] == target_id
-    assert "target" not in body["scores"][0]
-    assert "target_id" not in body["scores"][0]
+    assert json.loads(route.calls.last.request.read()) == {
+        "scores": [
+            {
+                "id": target_id,
+                "project_name": "checkout",
+                "name": "h",
+                "value": 0.5,
+                "source": "sdk",
+            }
+            for target_id in _SCORED_IDS
+        ]
+    }
+    assert lookup.call_count == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("target", ["trace", "span", "thread"])
+async def test_a_score_batch_whose_project_name_is_unknown_is_refused_unsent(target: str) -> None:
+    """The batch routes create a project for a name they don't know and answer 204."""
+    known = _scores(target, project_name="checkout")[0]
+    mistyped = _scores(target, project_name="chekout")[1]
+    with respx.mock(base_url=OPIK_BASE, assert_all_called=False) as mock:
+        _stub_projects(mock, "checkout")
+        route = mock.put(path__regex=r"/feedback-scores$").mock(return_value=httpx.Response(204))
+        with pytest.raises(ValidationFailedError) as exc_info:
+            await run_write(operation="score.create", data=[known, mistyped], client=_client())
+    assert not route.called
+    [issue] = json.loads(exc_info.value.to_json())["issues"]
+    assert (issue["field"], issue["code"]) == ("[1].project_name", "project_not_found")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("target", "path"),
+    [("trace", "traces"), ("span", "spans"), ("thread", "traces/threads")],
+)
+async def test_a_score_batch_sends_a_project_id_as_the_projects_name(
+    target: str, path: str
+) -> None:
+    """The batch routes accept a project_id, ignore it and answer 204."""
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        lookup = mock.get(f"/v1/private/projects/{_SCORE_PROJECT_ID}").mock(
+            return_value=httpx.Response(200, json={"id": _SCORE_PROJECT_ID, "name": "checkout"})
+        )
+        route = mock.put(f"/v1/private/{path}/feedback-scores").mock(
+            return_value=httpx.Response(204)
+        )
+        result = await run_write(
+            operation="score.create",
+            data=_scores(target, project_id=_SCORE_PROJECT_ID),
+            client=_client(),
+            settings=_UI_SETTINGS,
+        )
+    sent = json.loads(route.calls.last.request.read())["scores"]
+    assert [(s["project_name"], "project_id" in s) for s in sent] == [("checkout", False)] * 2
+    assert lookup.call_count == 1
+    assert result["url"] == f"{OPIK_BASE}/ws/projects/{_SCORE_PROJECT_ID}/logs"
+
+
+@pytest.mark.anyio
+async def test_a_score_batch_across_projects_sends_each_score_to_its_own() -> None:
+    first, second = _scores("trace", project_id=_SCORE_PROJECT_ID)
+    second["project_id"] = _OTHER_PROJECT_ID
+    named = _scores("trace", project_name="search")[0]
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        _stub_projects(mock, "search")
+        lookups = [
+            mock.get(f"/v1/private/projects/{project_id}").mock(
+                return_value=httpx.Response(200, json={"id": project_id, "name": name})
+            )
+            for project_id, name in (
+                (_SCORE_PROJECT_ID, "checkout"),
+                (_OTHER_PROJECT_ID, "billing"),
+            )
+        ]
+        route = mock.put("/v1/private/traces/feedback-scores").mock(
+            return_value=httpx.Response(204)
+        )
+        await run_write(
+            operation="score.create", data=[second, named, first, second], client=_client()
+        )
+    sent = json.loads(route.calls.last.request.read())["scores"]
+    assert [s["project_name"] for s in sent] == ["billing", "search", "checkout", "billing"]
+    assert [lookup.call_count for lookup in lookups] == [1, 1]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("target", ["trace", "span", "thread"])
+async def test_a_score_batch_whose_project_name_and_id_disagree_is_refused_unsent(
+    target: str,
+) -> None:
+    agreeing = _scores(target, project_id=_SCORE_PROJECT_ID, project_name=" Checkout ")
+    disagreeing = _scores(target, project_id=_SCORE_PROJECT_ID, project_name="billing")
+    with respx.mock(base_url=OPIK_BASE, assert_all_called=False) as mock:
+        mock.get(f"/v1/private/projects/{_SCORE_PROJECT_ID}").mock(
+            return_value=httpx.Response(200, json={"id": _SCORE_PROJECT_ID, "name": "checkout"})
+        )
+        route = mock.put(path__regex=r"/feedback-scores$").mock(return_value=httpx.Response(204))
+        with pytest.raises(ValidationFailedError) as exc_info:
+            await run_write(
+                operation="score.create", data=[agreeing[0], disagreeing[1]], client=_client()
+            )
+        assert not route.called
+        await run_write(operation="score.create", data=agreeing, client=_client())
+    issues = json.loads(exc_info.value.to_json())["issues"]
+    assert [(i["field"], i["code"]) for i in issues] == [("[1].project_name", "project_xor")]
+    sent = json.loads(route.calls.last.request.read())["scores"]
+    assert [s["project_name"] for s in sent] == ["checkout"] * 2
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("scope", [{}, {"project_name": " "}, {"project_name": "\u2003"}])
+@pytest.mark.parametrize("target", ["trace", "span"])
+async def test_a_score_batch_without_a_project_is_refused_before_anything_is_sent(
+    target: str, scope: dict[str, str]
+) -> None:
+    """A blank name counts as none: the backend reads it as Default Project."""
+    named, unnamed = _scores(target, project_name="checkout")[0], _scores(target, **scope)[1]
+    with respx.mock(base_url=OPIK_BASE) as mock, pytest.raises(ValidationFailedError) as exc_info:
+        await run_write(operation="score.create", data=[named, unnamed], client=_client())
+    assert mock.calls.call_count == 0
+    body = json.loads(exc_info.value.to_json())
+    assert [(i["field"], i["code"]) for i in body["issues"]] == [
+        ("[1].project_name", "batch_project_missing")
+    ]
+    assert body["example"][0]["project_name"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "scope", [{}, {"project_name": "checkout"}, {"project_id": _SCORE_PROJECT_ID}]
+)
+@pytest.mark.parametrize("target", ["trace", "span"])
+async def test_a_list_of_one_score_goes_where_its_record_is(
+    target: str, scope: dict[str, str]
+) -> None:
+    """The single route finds the project from the record, so nothing is looked up."""
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        route = mock.put(f"/v1/private/{target}s/{_SCORED_IDS[0]}/feedback-scores").mock(
+            return_value=httpx.Response(204)
+        )
+        await run_write(
+            operation="score.create", data=_scores(target, **scope)[:1], client=_client()
+        )
+    assert json.loads(route.calls.last.request.read()) == {
+        "name": "h",
+        "value": 0.5,
+        "source": "sdk",
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("target", ["trace", "span"])
+async def test_a_list_of_one_suite_assertion_is_stored_as_an_assertion(target: str) -> None:
+    """Only the batch route does that; the single one saves an ordinary score."""
+    assertion = _scores(target, category_name="suite_assertion")[:1]
+    scoped = [{**assertion[0], "project_id": _SCORE_PROJECT_ID}]
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        mock.get(f"/v1/private/projects/{_SCORE_PROJECT_ID}").mock(
+            return_value=httpx.Response(200, json={"id": _SCORE_PROJECT_ID, "name": "checkout"})
+        )
+        route = mock.put(f"/v1/private/{target}s/feedback-scores").mock(
+            return_value=httpx.Response(204)
+        )
+        await run_write(operation="score.create", data=scoped, client=_client())
+        with pytest.raises(ValidationFailedError, match="batch_project_missing"):
+            await run_write(operation="score.create", data=assertion, client=_client())
+    assert route.call_count == 1
+    [sent] = json.loads(route.calls.last.request.read())["scores"]
+    assert (sent["project_name"], sent["category_name"]) == ("checkout", "suite_assertion")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("target", ["trace", "span"])
+async def test_one_suite_assertion_outside_a_list_keeps_the_single_route(target: str) -> None:
+    [assertion] = _scores(target, category_name="suite_assertion")[:1]
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        route = mock.put(f"/v1/private/{target}s/{_SCORED_IDS[0]}/feedback-scores").mock(
+            return_value=httpx.Response(204)
+        )
+        await run_write(operation="score.create", data=assertion, client=_client())
+    assert route.called
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(404),
+        httpx.Response(200, json={"id": _SCORE_PROJECT_ID}),
+        httpx.Response(200, json={"id": _SCORE_PROJECT_ID, "name": None}),
+        httpx.Response(200, json={"id": _SCORE_PROJECT_ID, "name": " "}),
+    ],
+    ids=["unknown", "no name", "null name", "blank name"],
+)
+async def test_a_score_batch_whose_project_id_gives_no_name_is_refused_unsent(
+    answer: httpx.Response,
+) -> None:
+    named = _scores("trace", project_name="checkout")[0]
+    by_id = _scores("trace", project_id=_SCORE_PROJECT_ID)[1]
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        _stub_projects(mock, "checkout")
+        mock.get(f"/v1/private/projects/{_SCORE_PROJECT_ID}").mock(return_value=answer)
+        with pytest.raises(ValidationFailedError) as exc_info:
+            await run_write(operation="score.create", data=[named, by_id], client=_client())
+    body = json.loads(exc_info.value.to_json())
+    assert [(i["field"], i["code"]) for i in body["issues"]] == [
+        ("[1].project_id", "project_not_found")
+    ]
+    assert body["example"][0]["project_name"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("status", [401, 403, 429, 500])
+@pytest.mark.parametrize(
+    ("scope", "path"),
+    [
+        ({"project_id": _SCORE_PROJECT_ID}, f"/v1/private/projects/{_SCORE_PROJECT_ID}"),
+        ({"project_name": "checkout"}, "/v1/private/projects"),
+    ],
+    ids=["by id", "by name"],
+)
+async def test_a_score_batch_reports_a_failed_project_lookup_as_a_backend_error(
+    scope: dict[str, str], path: str, status: int
+) -> None:
+    with respx.mock(base_url=OPIK_BASE) as mock:
+        mock.get(path).mock(return_value=httpx.Response(status))
+        with pytest.raises(BackendError) as exc_info:
+            await run_write(
+                operation="score.create",
+                data=_scores("trace", **scope),
+                client=_client(),
+            )
+    assert json.loads(exc_info.value.to_json())["backend_error"] == {"status": status}
+
+
+@pytest.mark.anyio
+async def test_a_dry_run_of_a_score_batch_says_its_project_id_is_not_resolved_yet() -> None:
+    by_id = await run_write(
+        operation="score.create", data=_scores("trace", project_id=_SCORE_PROJECT_ID), dry_run=True
+    )
+    by_name = await run_write(
+        operation="score.create", data=_scores("trace", project_name="checkout"), dry_run=True
+    )
+    assert by_id["would_call"]["body"]["scores"][0]["project_id"] == _SCORE_PROJECT_ID
+    assert "note" in by_id["would_call"]
+    assert "note" not in by_name["would_call"]
 
 
 @pytest.mark.anyio

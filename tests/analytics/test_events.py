@@ -431,6 +431,7 @@ def test_the_declared_refusal_codes_are_the_ones_bi_knows() -> None:
         "automation_conflict",
         "automation_missing",
         "automation_unsupported",
+        "batch_project_missing",
         "batch_too_large",
         "batch_unsupported",
         "breakdown_key_missing",
